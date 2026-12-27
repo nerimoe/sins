@@ -7,7 +7,8 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
-use crate::abi::{CCommand, NOBODY};
+use crate::abi::NOBODY;
+use crate::command::CCommand;
 use crate::command::{raw_command, run, CommandRecord, Commands, Wait, OP_CLOSE, OP_OPEN};
 use crate::{
     panic_message, raise_thread_priority, slice, Ctx, Flow, Forward, Hook, MergeMode, Result,

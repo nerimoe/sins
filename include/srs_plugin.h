@@ -41,9 +41,9 @@
    undone for it, but it has to end its threads and free its memory in srs_on_stop. Until these have
    run, everything srs handed out can be used. Afterwards it is harmless, but does nothing.
 
-   srs only loads plugins made for the interface that it has. This header exports which one that
-   is along with your plugin, so there is nothing to do but to rebuild it when srs says that it is
-   for another.
+   srs only loads plugins whose functions it has. This header exports the list of them along
+   with your plugin, so there is nothing to do but to rebuild it when srs says that it uses a
+   function that is not there.
 
    Names and payloads are listed in docs/plugins.md. */
 
@@ -109,14 +109,16 @@
 
 typedef struct srs_api srs_api;
 
-typedef struct srs_ctx { const srs_api *api; } srs_ctx;
-typedef struct srs_interface { const srs_api *api; } srs_interface;
-typedef struct srs_exported { const srs_api *api; } srs_exported;
-typedef struct srs_state { const srs_api *api; } srs_state;
-typedef struct srs_subscription { const srs_api *api; } srs_subscription;
-typedef struct srs_forward { const srs_api *api; } srs_forward;
-typedef struct srs_hook { const srs_api *api; } srs_hook;
-typedef struct srs_hook_ref { const srs_api *api; } srs_hook_ref;
+/* What srs hands out. Only srs knows what is behind them. They stay valid for the life of the
+   process, and may be used from any thread. */
+typedef struct srs_ctx srs_ctx;
+typedef struct srs_interface srs_interface;
+typedef struct srs_exported srs_exported;
+typedef struct srs_state srs_state;
+typedef struct srs_subscription srs_subscription;
+typedef struct srs_forward srs_forward;
+typedef struct srs_hook srs_hook;
+typedef struct srs_hook_ref srs_hook_ref;
 
 /* One command. Framing, escaping and checksums are already handled. */
 typedef struct srs_command srs_command;
@@ -209,6 +211,9 @@ typedef struct srs_registrar {
     uint32_t struct_size;
     uint32_t abi_version;
     void *opaque; /* For the function below */
+    /* The functions that whoever registers here lists, in the order of that list: for a plugin
+       DLL, those of its `srs_plugin_functions`. It stays where it is. See srs_plugin_api. */
+    const srs_api *api;
     HRESULT (*add_plugin)(void *opaque, const char *manifest, srs_init_fn init, void *init_data);
 } srs_registrar;
 
@@ -219,10 +224,6 @@ typedef HRESULT (*srs_loader_fn)(void *user_data, const char *file, srs_registra
 
 /* Use the functions below instead of this table. */
 struct srs_api {
-    uint32_t struct_size;
-    uint32_t abi_version;
-    uint32_t srs_version;
-
     void (*log)(void *handle, const char *message); /* Any handle */
     const char *(*game_id)(srs_ctx *);
     const char *(*plugin_name)(srs_ctx *);
@@ -231,7 +232,6 @@ struct srs_api {
     srs_exported *(*open_service)(srs_ctx *, const char *name);
     HRESULT (*close_service)(srs_exported *);
     srs_interface *(*resolve_service)(srs_ctx *, const char *name);
-    size_t (*service_provider)(srs_ctx *, const char *name, char *out, size_t cap);
     int32_t (*has_member)(srs_interface *, const char *name);
 
     srs_state *(*add_state)(srs_exported *, const char *name, uint32_t merge_mode);
@@ -253,15 +253,13 @@ struct srs_api {
 
     HRESULT (*add_ref)(
             srs_exported *, const char *name, void *target_service, const char *target_member,
-            const char *transform, const uint8_t *descriptor, size_t descriptor_len);
+            const char *transform);
     HRESULT (*set_descriptor)(
             srs_exported *, const char *name, const uint8_t *descriptor, size_t descriptor_len);
 
-    srs_hook *(*add_hook)(srs_exported *, const char *name);
-    srs_hook *(*add_exclusive_hook)(srs_exported *, const char *name);
+    srs_hook *(*add_hook)(srs_exported *, const char *name, int32_t exclusive);
     srs_hook_ref *(*get_hook)(srs_interface *, const char *name);
     HRESULT (*hook_attach)(srs_hook_ref *, srs_hook_fn, void *user_data);
-    int32_t (*hook_is_empty)(srs_hook_ref *);
     size_t (*hook_count)(srs_hook_ref *);
     uint64_t (*hook_rev)(srs_hook_ref *);
     int32_t (*hook_run)(
@@ -294,46 +292,39 @@ struct srs_api {
                                const char *const *dropped, size_t dropped_count);
 };
 
+/* The functions of srs as this plugin has them, which srs_register takes from the registrar. */
+__declspec(selectany) const srs_api *srs_plugin_api = NULL;
+
 /* ---- Basics ---- */
 
 static inline void srs_log(srs_ctx *ctx, const char *message)
 {
-    ctx->api->log(ctx, message);
-}
-
-/* Version of srs, to work around its bugs: srs_version(ctx) >= SRS_VERSION(0, 3, 0)
-   To find out whether a feature exists, just try to use it. */
-#define SRS_VERSION(major, minor, patch) \
-    ((uint32_t) (major) << 24 | (uint32_t) (minor) << 16 | (uint32_t) (patch))
-
-static inline uint32_t srs_version(srs_ctx *ctx)
-{
-    return ctx->api->srs_version;
+    srs_plugin_api->log(ctx, message);
 }
 
 /* Unique ID of this plugin in startup order. */
 static inline uint32_t srs_plugin_id(srs_ctx *ctx)
 {
-    return ctx->api->plugin_id(ctx);
+    return srs_plugin_api->plugin_id(ctx);
 }
 
 /* `platform.game_id` from the config, e.g. "SDEZ" */
 static inline const char *srs_game_id(srs_ctx *ctx)
 {
-    return ctx->api->game_id(ctx);
+    return srs_plugin_api->game_id(ctx);
 }
 
 /* Runs `callback` when the plugin stops, once nothing calls into it any more. The last one added
    runs first. End your threads here, and wait for them. */
 static inline HRESULT srs_on_stop(srs_ctx *ctx, srs_stop_fn callback, void *user_data)
 {
-    return ctx->api->on_stop(ctx, callback, user_data);
+    return srs_plugin_api->on_stop(ctx, callback, user_data);
 }
 
 /* Whether it is time for threads to end. */
 static inline int srs_is_stopping(srs_ctx *ctx)
 {
-    return ctx->api->is_stopping(ctx) != 0;
+    return srs_plugin_api->is_stopping(ctx) != 0;
 }
 
 /* Runs `init` whenever all `services` are there, for services the plugin can do without. `init` gets
@@ -341,13 +332,13 @@ static inline int srs_is_stopping(srs_ctx *ctx)
 static inline HRESULT srs_when(
         srs_ctx *ctx, const char *const *services, size_t count, srs_init_fn init, void *user_data)
 {
-    return ctx->api->when(ctx, services, count, init, user_data);
+    return srs_plugin_api->when(ctx, services, count, init, user_data);
 }
 
 /* This plugin's registered name. */
 static inline const char *srs_plugin_name(srs_ctx *ctx)
 {
-    return ctx->api->plugin_name(ctx);
+    return srs_plugin_api->plugin_name(ctx);
 }
 
 /* ---- Use what another plugin offers ---- */
@@ -355,14 +346,14 @@ static inline const char *srs_plugin_name(srs_ctx *ctx)
 /* Whether the service has a state or hook of that name. */
 static inline int srs_has_member(srs_interface *from, const char *name)
 {
-    return from->api->has_member(from, name) != 0;
+    return srs_plugin_api->has_member(from, name) != 0;
 }
 
 /* This plugin's own handle on a state: connected on first write and kept until the plugin stops
    (srs_state_close does nothing to it). NULL if missing. */
 static inline srs_state *srs_get_state(srs_interface *from, const char *name)
 {
-    return from->api->open_state(from, name, "");
+    return srs_plugin_api->open_state(from, name, "");
 }
 
 /* Opens a separate labelled state connection (empty label returns srs_get_state's handle).
@@ -370,37 +361,37 @@ static inline srs_state *srs_get_state(srs_interface *from, const char *name)
 static inline srs_state *srs_open_state(
         srs_interface *from, const char *name, const char *label)
 {
-    return from->api->open_state(from, name, label);
+    return srs_plugin_api->open_state(from, name, label);
 }
 
 /* Closes a labelled state connection, removing its source and connection registration. */
 static inline void srs_state_close(srs_state *state)
 {
-    state->api->state_close(state);
+    srs_plugin_api->state_close(state);
 }
 
 /* Sets this connection's source, recomputes `value`, and queues subscriber updates asynchronously. */
 static inline uint64_t srs_state_set(srs_state *state, const void *data, size_t len)
 {
-    return state->api->state_set(state, (const uint8_t *) data, len);
+    return srs_plugin_api->state_set(state, (const uint8_t *) data, len);
 }
 
 /* Withdraws this connection's source while keeping the handle open. */
 static inline void srs_state_release(srs_state *state)
 {
-    state->api->state_release(state);
+    srs_plugin_api->state_release(state);
 }
 
 /* Invokes `callback` with the synchronously merged state value (`NULL` if absent). */
 static inline int srs_state_value(srs_state *state, srs_value_fn callback, void *user_data)
 {
-    return state->api->state_value(state, callback, user_data) != 0;
+    return srs_plugin_api->state_value(state, callback, user_data) != 0;
 }
 
 /* Calls back with every active source on `state`, highest priority first. */
 static inline void srs_state_sources(srs_state *state, srs_source_fn callback, void *user_data)
 {
-    state->api->state_sources(state, callback, user_data);
+    srs_plugin_api->state_sources(state, callback, user_data);
 }
 
 /* Subscribes to asynchronous updates on `state` (`replay != 0` first replays existing sources).
@@ -410,13 +401,13 @@ static inline srs_subscription *srs_state_subscribe(
         srs_state *state, int replay, srs_state_update_fn callback, void *user_data,
         srs_drop_fn drop_user_data)
 {
-    return state->api->state_subscribe(
+    return srs_plugin_api->state_subscribe(
             state, replay != 0, callback, user_data, drop_user_data);
 }
 
 static inline int srs_state_has_subscribers(srs_state *state)
 {
-    return state->api->state_has_subscribers(state) != 0;
+    return srs_plugin_api->state_has_subscribers(state) != 0;
 }
 
 /* Stops and frees a state subscription created by `srs_state_subscribe`. Safe to call from
@@ -424,7 +415,7 @@ static inline int srs_state_has_subscribers(srs_state *state)
 static inline void srs_state_unsubscribe(srs_subscription *sub)
 {
     if (sub) {
-        sub->api->state_unsubscribe(sub);
+        srs_plugin_api->state_unsubscribe(sub);
     }
 }
 
@@ -434,7 +425,7 @@ static inline void srs_state_unsubscribe(srs_subscription *sub)
    instead of reading the old ones. */
 static inline HRESULT srs_subscription_feeds(srs_subscription *sub, srs_state *target)
 {
-    return sub->api->subscription_feeds(sub, target);
+    return srs_plugin_api->subscription_feeds(sub, target);
 }
 
 /* Every change of `state` (a set, or a source going away) writes `payload` to `target`, one of the
@@ -444,13 +435,13 @@ static inline HRESULT srs_subscription_feeds(srs_subscription *sub, srs_state *t
 static inline srs_forward *srs_state_forward(
         srs_state *state, srs_state *target, const uint8_t *payload, size_t len)
 {
-    return state->api->state_forward(state, target, payload, len);
+    return srs_plugin_api->state_forward(state, target, payload, len);
 }
 
 static inline void srs_state_unforward(srs_forward *forward)
 {
     if (forward) {
-        forward->api->state_unforward(forward);
+        srs_plugin_api->state_unforward(forward);
     }
 }
 
@@ -460,33 +451,31 @@ static inline void srs_state_unforward(srs_forward *forward)
 static inline srs_state *srs_add_state(
         srs_exported *exported, const char *name, uint32_t merge_mode)
 {
-    return exported->api->add_state(exported, name, merge_mode);
+    return srs_plugin_api->add_state(exported, name, merge_mode);
 }
 
 /* Exports a reference onto `target_service.target_member`: a state whose storage and subscribers
    are those of the target. `transform` says how srs turns its values into those of the target, and
    back, in a line: NULL or "identity" for as they are; "bits <src_len> <dst_len> <src>:<dst> ..."
    to move single bits between masks of so many bytes; "int <offset>", with " invert" after it,
-   for a signed 16-bit number turned into an unsigned one. `descriptor` is a control descriptor,
-   NULL for none. */
+   for a signed 16-bit number turned into an unsigned one. */
 static inline HRESULT srs_add_ref(
         srs_exported *exported,
         const char *name,
         void *target_service,
         const char *target_member,
-        const char *transform,
-        const void *descriptor,
-        size_t descriptor_len)
+        const char *transform)
 {
-    return exported->api->add_ref(
-            exported, name, target_service, target_member, transform,
-            (const uint8_t *) descriptor, descriptor_len);
+    return srs_plugin_api->add_ref(exported, name, target_service, target_member, transform);
 }
 
+/* Says what a state, a reference or a hook of the service is, for whoever looks at the bus
+   (srs_graph): bytes that mean something to those who know them, such as a control descriptor,
+   and nothing to srs. */
 static inline HRESULT srs_set_descriptor(
         srs_exported *exported, const char *name, const void *descriptor, size_t descriptor_len)
 {
-    return exported->api->set_descriptor(
+    return srs_plugin_api->set_descriptor(
             exported, name, (const uint8_t *) descriptor, descriptor_len);
 }
 
@@ -508,7 +497,7 @@ static inline HRESULT srs_set_descriptor(
 static inline void srs_graph(
         srs_ctx *ctx, const char *what, srs_write_bytes_fn write_out, void *write_data)
 {
-    ctx->api->graph(ctx, what, write_out, write_data);
+    srs_plugin_api->graph(ctx, what, write_out, write_data);
 }
 
 /* Describes settings that the plugin only knows of while it runs, such as one for each thing that
@@ -519,7 +508,7 @@ static inline void srs_graph(
    them and fill in their defaults yourself. */
 static inline HRESULT srs_describe_settings(srs_ctx *ctx, const char *about)
 {
-    return ctx->api->describe_settings(ctx, about);
+    return srs_plugin_api->describe_settings(ctx, about);
 }
 
 /* Says which settings of the plugin's section, of those that are set, are nothing to it: with "*"
@@ -530,21 +519,21 @@ static inline HRESULT srs_describe_settings(srs_ctx *ctx, const char *about)
 static inline HRESULT srs_unused_settings(srs_ctx *ctx, const char *const *aside, size_t aside_count,
                                           const char *const *dropped, size_t dropped_count)
 {
-    return ctx->api->unused_settings(ctx, aside, aside_count, dropped, dropped_count);
+    return srs_plugin_api->unused_settings(ctx, aside, aside_count, dropped, dropped_count);
 }
 
 /* Runs `callback` whenever what srs_graph gives has changed, with a sequence number that grows.
    Several changes at once may be told as one. */
 static inline HRESULT srs_on_topology(srs_ctx *ctx, srs_topology_fn callback, void *user_data)
 {
-    return ctx->api->on_topology(ctx, callback, user_data);
+    return srs_plugin_api->on_topology(ctx, callback, user_data);
 }
 
 /* Teaches srs to load another kind of plugin, such as scripts. The callback is asked about every
    file in the plugins folder that is not a plugin itself. Call this in init. */
 static inline HRESULT srs_add_loader(srs_ctx *ctx, srs_loader_fn callback, void *user_data)
 {
-    return ctx->api->add_loader(ctx, callback, user_data);
+    return srs_plugin_api->add_loader(ctx, callback, user_data);
 }
 
 /* ---- Be the hardware ---- */
@@ -556,7 +545,7 @@ static inline HRESULT srs_add_loader(srs_ctx *ctx, srs_loader_fn callback, void 
    or wait for it with srs_when. */
 static inline srs_hook_ref *srs_device(srs_interface *raw, const char *id)
 {
-    return raw->api->get_hook(raw, id);
+    return srs_plugin_api->get_hook(raw, id);
 }
 
 /* Makes `id` a device of the service `svc`, which only whoever says what the cabinet has does:
@@ -579,7 +568,7 @@ static inline srs_hook_ref *srs_device(srs_interface *raw, const char *id)
    into the calls of a srs_raw_device. */
 static inline srs_hook *srs_add_device(srs_exported *svc, const char *id, const char *spec)
 {
-    return svc->api->add_device(svc, id, spec);
+    return srs_plugin_api->add_device(svc, id, spec);
 }
 
 /* ---- Commands ----
@@ -673,7 +662,7 @@ static inline HRESULT srs_attach_command_handler(
         srs_interface *from, const char *name, srs_hook_fn call, srs_command_fn callback,
         void *user_data)
 {
-    srs_hook_ref *hook = from->api->get_hook(from, name);
+    srs_hook_ref *hook = srs_plugin_api->get_hook(from, name);
     srs_command_handler *handler;
 
     if (hook == NULL) {
@@ -688,9 +677,9 @@ static inline HRESULT srs_attach_command_handler(
 
     handler->callback = callback;
     handler->user_data = user_data;
-    from->api->on_stop(from, srs_free_command_handler, handler);
+    srs_plugin_api->on_stop(from, srs_free_command_handler, handler);
 
-    return hook->api->hook_attach(hook, call, handler);
+    return srs_plugin_api->hook_attach(hook, call, handler);
 }
 
 /* Takes part in answering commands. `mux` is a service such as mux.nfc.
@@ -723,12 +712,12 @@ static inline HRESULT srs_claim_commands(
    closed. */
 static inline void srs_hold(srs_ctx *ctx, srs_command *cmd)
 {
-    cmd->holder = ctx->api->plugin_id(ctx);
+    cmd->holder = srs_plugin_api->plugin_id(ctx);
 }
 
 static inline int srs_is_held(srs_ctx *ctx, const srs_command *cmd)
 {
-    return cmd->holder == ctx->api->plugin_id(ctx);
+    return cmd->holder == srs_plugin_api->plugin_id(ctx);
 }
 
 static inline void srs_release(srs_ctx *ctx, srs_command *cmd)
@@ -843,6 +832,7 @@ static inline HRESULT srs_register(
         return E_NOTIMPL;
     }
 
+    srs_plugin_api = reg->api;
     return reg->add_plugin(reg->opaque, manifest, init, init_data);
 }
 
@@ -851,31 +841,31 @@ static inline HRESULT srs_register(
    opens those that it has while it runs, at any time. */
 static inline srs_exported *srs_open_service(srs_ctx *ctx, const char *name)
 {
-    return ctx->api->open_service(ctx, name);
+    return srs_plugin_api->open_service(ctx, name);
 }
 
 /* Takes back a service that was opened under a name declared with ".*", while the plugin goes on.
    Whoever uses it stops, as when the plugin that provides a service stops. */
 static inline HRESULT srs_close_service(srs_exported *exported)
 {
-    return exported->api->close_service(exported);
+    return srs_plugin_api->close_service(exported);
 }
 
 static inline srs_interface *srs_resolve_service(srs_ctx *ctx, const char *name)
 {
-    return ctx->api->resolve_service(ctx, name);
+    return srs_plugin_api->resolve_service(ctx, name);
 }
 
 static inline srs_hook *srs_add_hook(srs_exported *exported, const char *name)
 {
-    return exported->api->add_hook(exported, name);
+    return srs_plugin_api->add_hook(exported, name, 0);
 }
 
 /* Same, but it belongs to the first handler alone. A plugin that only has others in front of it stops
    until it gets its turn. */
 static inline srs_hook *srs_add_exclusive_hook(srs_exported *exported, const char *name)
 {
-    return exported->api->add_exclusive_hook(exported, name);
+    return srs_plugin_api->add_hook(exported, name, 1);
 }
 
 /* Consumer view of an owned hook, for attaching handlers or checking whether any are attached. */
@@ -886,22 +876,22 @@ static inline srs_hook_ref *srs_hook_ref_of(srs_hook *hook)
 
 static inline srs_hook_ref *srs_get_hook(srs_interface *from, const char *name)
 {
-    return from->api->get_hook(from, name);
+    return srs_plugin_api->get_hook(from, name);
 }
 
 static inline HRESULT srs_hook_attach(srs_hook_ref *hook, srs_hook_fn callback, void *user_data)
 {
-    return hook->api->hook_attach(hook, callback, user_data);
+    return srs_plugin_api->hook_attach(hook, callback, user_data);
 }
 
 static inline int srs_hook_is_empty(srs_hook_ref *hook)
 {
-    return hook->api->hook_is_empty(hook) != 0;
+    return srs_plugin_api->hook_count(hook) == 0;
 }
 
 static inline size_t srs_hook_count(srs_hook_ref *hook)
 {
-    return hook->api->hook_count(hook);
+    return srs_plugin_api->hook_count(hook);
 }
 
 /* Runs all handlers on `input`. Returns SRS_HOOK_OUT_* flags. If there are any, `write_out` is
@@ -911,7 +901,7 @@ static inline int32_t srs_hook_run(
         srs_hook *hook, const void *input, size_t len, uint32_t *provider,
         srs_write_bytes_fn write_out, void *write_data)
 {
-    return hook->api->hook_run(
+    return srs_plugin_api->hook_run(
             hook, SRS_NOBODY, (const uint8_t *) input, len, provider, write_out, write_data);
 }
 
@@ -920,7 +910,7 @@ static inline int32_t srs_hook_run_from(
         srs_hook *hook, uint32_t first, const void *input, size_t len, uint32_t *provider,
         srs_write_bytes_fn write_out, void *write_data)
 {
-    return hook->api->hook_run(
+    return srs_plugin_api->hook_run(
             hook, first, (const uint8_t *) input, len, provider, write_out, write_data);
 }
 
@@ -928,21 +918,72 @@ static inline int32_t srs_hook_run_from(
    plugin and returns its ID (`SRS_NOBODY` if none). */
 static inline uint32_t srs_hook_detach_stuck(srs_hook *hook, uint32_t min_age_ms)
 {
-    return hook->api->hook_detach_stuck(hook, min_age_ms);
+    return srs_plugin_api->hook_detach_stuck(hook, min_age_ms);
 }
 
 /* If plugins are starting or stopping right now, waits until that is done and returns nonzero. For those
    that offer a service and find nobody to turn to. */
 static inline int srs_wait_for_changes(srs_ctx *ctx, uint32_t timeout_ms)
 {
-    return ctx->api->wait_for_changes(ctx, timeout_ms) != 0;
+    return srs_plugin_api->wait_for_changes(ctx, timeout_ms) != 0;
 }
 
 /* Name of the plugin that provides a service. Returns its length, or 0 if there is none. */
+/* The name of the plugin that has the service, written to `out` with a zero at its end as far as
+   it fits in `cap` bytes. Returns how long the name is, 0 if nobody has the service. */
+typedef struct srs_provider_ {
+    const char *service;
+    char *out;
+    size_t cap;
+    size_t len;
+} srs_provider_;
+
+static inline void srs_provider_find_(void *user_data, const uint8_t *data, size_t len)
+{
+    srs_provider_ *want = (srs_provider_ *) user_data;
+    const char *text = (const char *) data;
+    size_t name_len = strlen(want->service);
+    size_t at = 0;
+
+    /* A line is the service, the ID of its provider, and the name of that. */
+    while (at < len) {
+        size_t end = at;
+        size_t tabs = 0;
+        size_t from = 0;
+
+        while (end < len && text[end] != '\n') {
+            if (text[end] == '\t' && ++tabs == 2) {
+                from = end + 1;
+            }
+            end++;
+        }
+        if (from != 0 && at + name_len < len && text[at + name_len] == '\t'
+                && memcmp(text + at, want->service, name_len) == 0) {
+            want->len = end - from;
+            if (want->out != NULL && want->cap > 0) {
+                size_t n = want->len < want->cap - 1 ? want->len : want->cap - 1;
+
+                memcpy(want->out, text + from, n);
+                want->out[n] = '\0';
+            }
+            return;
+        }
+        at = end + 1;
+    }
+}
+
 static inline size_t srs_service_provider(
         srs_ctx *ctx, const char *service, char *out, size_t cap)
 {
-    return ctx->api->service_provider(ctx, service, out, cap);
+    srs_provider_ want;
+
+    want.service = service;
+    want.out = out;
+    want.cap = cap;
+    want.len = 0;
+    srs_graph(ctx, "services", srs_provider_find_, &want);
+
+    return want.len;
 }
 
 /* ---- Settings ---- */
@@ -969,7 +1010,7 @@ static inline size_t srs_get_setting_(srs_ctx *ctx, const char *key, uint8_t *da
 {
     srs_value_ value = { data, cap, 0 };
 
-    return ctx->api->get_setting(ctx, key, srs_value_store_, &value) != 0 ? value.len : 0;
+    return srs_plugin_api->get_setting(ctx, key, srs_value_store_, &value) != 0 ? value.len : 0;
 }
 
 static inline int srs_setting_bool(srs_ctx *ctx, const char *key, int fallback)
@@ -1019,7 +1060,7 @@ static inline void srs_setting_string(
 /* Runs `callback` when the plugin's settings have changed. Without it, the plugin starts again. */
 static inline HRESULT srs_on_update(srs_ctx *ctx, srs_update_fn callback, void *user_data)
 {
-    return ctx->api->on_update(ctx, callback, user_data);
+    return srs_plugin_api->on_update(ctx, callback, user_data);
 }
 
 static inline uint32_t srs_le32(const uint8_t *p)
@@ -1158,13 +1199,13 @@ static inline int32_t srs_serve_device(
    don't forgive a device that does not answer within 2 seconds, so do this once you can. */
 static inline HRESULT srs_claim_device(srs_hook_ref *device, const srs_raw_device *raw)
 {
-    return device->api->hook_attach(device, srs_serve_device, (void *)raw);
+    return srs_plugin_api->hook_attach(device, srs_serve_device, (void *)raw);
 }
 
 /* Takes the handlers of the plugin off a hook again, while the plugin goes on. */
 static inline void srs_hook_detach(srs_hook_ref *hook)
 {
-    hook->api->hook_detach(hook);
+    srs_plugin_api->hook_detach(hook);
 }
 
 /* Gives a device back to whoever else wants it, such as the built-in emulation. */
@@ -1199,7 +1240,7 @@ static inline void srs_release_device(srs_hook_ref *device)
 static inline HRESULT srs_device_mirror(
         srs_hook_ref *device, const char *name, const char *spec, srs_state *state)
 {
-    return device->api->hook_mirror(device, name, spec, state);
+    return srs_plugin_api->hook_mirror(device, name, spec, state);
 }
 
 /* ---- Entry points ---- */
@@ -1210,32 +1251,78 @@ static inline HRESULT srs_device_mirror(
 #define SRS_EXPORT __declspec(dllexport)
 #endif
 
-/* What the DLL says of itself to srs, which reads it from the file before it loads the DLL: which
-   interface of srs it was made for, and what it is. srs has two tables of functions for a plugin,
-   `srs_api` and `srs_registrar`; a plugin only calls the entries that it knew when it was built,
-   so it says how many of each it knows and what they are, as a number made of their names and
-   types, and what the structs and function types that go between the two are. srs takes a DLL
-   that knows no more than it has, where it has it. The numbers are those of this header, and a
-   test of srs keeps them at what its interface is: do not change them.
+/* What the DLL says of itself to srs, which reads it from the file before it loads the DLL: what
+   it is, and which functions of srs it uses. The functions are the entries of `srs_api`, which a
+   plugin has as a table in the order of this header; it lists each by its name and by a number
+   that says what the function is, with all that it takes and gives. srs looks each one up by
+   name, loads the DLL only if it has them all as the plugin takes them, and gives it the table
+   in the order of the list as it registers: so srs may get functions, and have them in any
+   order, without plugins being built again. The list is made from what srs declares, and a test of srs keeps it so: do
+   not change it.
 
    Define SRS_PLUGIN_NAME, and SRS_PLUGIN_VERSION and SRS_PLUGIN_UPDATE_URL if the plugin has
    them, before including this header in one file of the plugin: that is where it says its name,
    which srs also reads of a DLL that it does not load, to update it. */
-#define SRS_INTERFACE_API_COUNT 51
-#define SRS_INTERFACE_API 0x99dbcc862ba65e68ULL
-#define SRS_INTERFACE_REGISTRAR_COUNT 4
-#define SRS_INTERFACE_REGISTRAR 0x65a26f180d755347ULL
-#define SRS_INTERFACE_REST 0xa147d4a2d63d46e6ULL
+/* <functions> */
+#define SRS_FUNCTIONS(X) \
+    X(log, 0xddbabd53eebed10aULL) \
+    X(game_id, 0xa5af85ae51488551ULL) \
+    X(plugin_name, 0xf22b3f7fa669d5e8ULL) \
+    X(plugin_id, 0x9e484d5976d6d0f0ULL) \
+    X(open_service, 0x5644fcf72e7885b8ULL) \
+    X(close_service, 0x2524542e8701d3d1ULL) \
+    X(resolve_service, 0xce6e88db2bc316e6ULL) \
+    X(has_member, 0xd03855c4c3ce1d01ULL) \
+    X(add_state, 0xf6d596aaa0c1c154ULL) \
+    X(open_state, 0xc276639266aba4ddULL) \
+    X(state_close, 0xbb542dc1e798f296ULL) \
+    X(state_set, 0x4bce4cc4bcfa6dc9ULL) \
+    X(state_release, 0xdc4de30b12d92311ULL) \
+    X(state_value, 0x37769ee24e94e526ULL) \
+    X(state_sources, 0x322c38a544864681ULL) \
+    X(state_subscribe, 0xc9de4a477b7e09f1ULL) \
+    X(state_has_subscribers, 0x712dac1bf8fe409bULL) \
+    X(state_unsubscribe, 0x04949c6948da9edaULL) \
+    X(subscription_feeds, 0xf4c1b3edf3b38bcfULL) \
+    X(state_forward, 0xda8fbc8f52f07a56ULL) \
+    X(state_unforward, 0x5a70359e9acdce7eULL) \
+    X(add_ref, 0x80f699b0ebceaaacULL) \
+    X(set_descriptor, 0x8457c3b6e1b1f106ULL) \
+    X(add_hook, 0x2b934468549ebdecULL) \
+    X(get_hook, 0xbbc7fe1a7f0ae5bcULL) \
+    X(hook_attach, 0x513c23ab67495f7bULL) \
+    X(hook_count, 0x18d28678203a5738ULL) \
+    X(hook_rev, 0x0a5a11062d65590fULL) \
+    X(hook_run, 0x16206743a5a11dc0ULL) \
+    X(hook_detach_stuck, 0x1b7117828687ca9eULL) \
+    X(hook_detach, 0x8bf1f3e716f95b85ULL) \
+    X(add_device, 0x055d0a0f6e1e9f09ULL) \
+    X(hook_mirror, 0xd89f932cc918380bULL) \
+    X(add_loader, 0x986634a62346fdedULL) \
+    X(on_stop, 0x6fab0b7ec0040ea0ULL) \
+    X(is_stopping, 0xfd8c7b4c5fad70cbULL) \
+    X(when, 0xae6f22daedcfb8f5ULL) \
+    X(get_setting, 0xdc2e65bd251837c1ULL) \
+    X(setting_keys, 0xb164542500f8798dULL) \
+    X(on_update, 0x18083df8ec3c522aULL) \
+    X(wait_for_changes, 0x64903ba581d50960ULL) \
+    X(graph, 0x969213aed56599f0ULL) \
+    X(on_topology, 0xcb683da03f39a91aULL) \
+    X(describe_settings, 0x5569771faef361ceULL) \
+    X(unused_settings, 0xf71d24ca7bfeeb2fULL) \
+
+/* </functions> */
+
+typedef struct srs_function {
+    char name[40];
+    uint64_t signature;
+} srs_function;
 
 typedef struct srs_dll_interface {
     char magic[8];
     uint32_t struct_size;
-    uint32_t api_count;
-    uint32_t registrar_count;
-    uint32_t reserved;
-    uint64_t api;
-    uint64_t registrar;
-    uint64_t rest;
+    uint32_t functions;
+    uint32_t unused[8];
     char name[64];
     char version[32];
     char update_url[256];
@@ -1249,16 +1336,16 @@ typedef struct srs_dll_interface {
 #define SRS_PLUGIN_UPDATE_URL ""
 #endif
 
+#define SRS_FUNCTION_(name, signature) { #name, signature },
+SRS_EXPORT extern const srs_function srs_plugin_functions[];
+__declspec(selectany) const srs_function srs_plugin_functions[] = { SRS_FUNCTIONS(SRS_FUNCTION_) };
+
 SRS_EXPORT extern const srs_dll_interface srs_plugin_interface;
 __declspec(selectany) const srs_dll_interface srs_plugin_interface = {
     {'s', 'r', 's', '-', 'p', 'l', 'u', 'g'},
     sizeof(srs_dll_interface),
-    SRS_INTERFACE_API_COUNT,
-    SRS_INTERFACE_REGISTRAR_COUNT,
-    0,
-    SRS_INTERFACE_API,
-    SRS_INTERFACE_REGISTRAR,
-    SRS_INTERFACE_REST,
+    sizeof(srs_plugin_functions) / sizeof(srs_plugin_functions[0]),
+    {0},
     SRS_PLUGIN_NAME,
     SRS_PLUGIN_VERSION,
     SRS_PLUGIN_UPDATE_URL,

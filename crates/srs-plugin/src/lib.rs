@@ -58,6 +58,7 @@ pub mod abi;
 pub mod command;
 pub mod control;
 pub mod device;
+pub mod functions;
 pub mod game_files;
 pub mod graph;
 pub mod interface;
@@ -77,7 +78,7 @@ use std::ffi::{c_char, c_void, CStr, CString};
 use std::fmt::Display;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
@@ -118,9 +119,22 @@ pub(crate) struct H(pub(crate) *mut Handle);
 unsafe impl Send for H {}
 unsafe impl Sync for H {}
 
+/// The functions of srs as this plugin has them: its table, which srs gives it as it registers.
+static API: AtomicPtr<Api> = AtomicPtr::new(std::ptr::null_mut());
+
+/// Takes `api` for the functions of srs: what is in [`CRegistrar::api`], which
+/// [`Registrar::from_raw`] does by itself.
+///
+/// # Safety
+/// `api` has the functions of [`functions::FUNCTIONS`] in that order, and stays where it is.
+pub unsafe fn bind(api: *const Api) {
+    API.store(api.cast_mut(), Ordering::Release);
+}
+
 impl H {
     pub(crate) fn api(&self) -> &'static Api {
-        unsafe { &*(*self.0).api }
+        // A handle is from srs, so the plugin has registered.
+        unsafe { &*API.load(Ordering::Acquire) }
     }
 
     pub(crate) fn log(&self, message: impl Display) {
@@ -511,13 +525,6 @@ impl Ctx {
         unsafe { (self.0.api().wait_for_changes)(self.0 .0, timeout) != 0 }
     }
 
-    /// Version of srs, to work around its bugs. To find out whether a feature exists, just try
-    /// to use it.
-    pub fn version(&self) -> (u32, u32, u32) {
-        let version = self.0.api().srs_version;
-        (version >> 24, version >> 16 & 0xFF, version & 0xFFFF)
-    }
-
     /// Unique ID of this plugin in startup order.
     pub fn id(&self) -> u32 {
         unsafe { (self.0.api().plugin_id)(self.0 .0) }
@@ -637,19 +644,8 @@ impl Ctx {
 
     /// Returns the name of the plugin providing global service `name`, if any.
     pub fn service_provider(&self, name: &str) -> Option<String> {
-        let H(ctx) = self.0;
-        let c_name = c_str(name);
-        let get = |out: *mut c_char, cap| unsafe {
-            (self.0.api().service_provider)(ctx, c_name.as_ptr(), out, cap)
-        };
-        let len = get(std::ptr::null_mut(), 0);
-        if len == 0 {
-            return None;
-        }
-        let mut buf = vec![0u8; len + 1];
-        get(buf.as_mut_ptr().cast(), buf.len());
-        buf.truncate(len);
-        Some(String::from_utf8_lossy(&buf).into_owned())
+        let services = self.graph().services();
+        services.into_iter().find(|service| service.name == name).map(|s| s.provider_name)
     }
 
     /// Teaches srs to load another kind of plugin, such as scripts. `f` is asked about every file
@@ -920,6 +916,8 @@ pub struct Registrar<'a> {
     raw: &'a mut CRegistrar,
     /// What the plugin says of itself, which goes to srs as text once all is said.
     manifest: manifest::Manifest,
+    /// And what there is as text already, see [`Self::plugin`].
+    written: String,
     init: Option<(abi::InitFn, *mut c_void)>,
 }
 
@@ -927,7 +925,9 @@ impl Registrar<'_> {
     /// # Safety
     /// `raw` must point to a valid [`CRegistrar`] for the duration of `'a`.
     pub unsafe fn from_raw<'a>(raw: &'a mut CRegistrar) -> Registrar<'a> {
-        Registrar { raw, manifest: manifest::Manifest::default(), init: None }
+        bind(raw.api);
+        let (manifest, written) = (manifest::Manifest::default(), String::new());
+        Registrar { raw, manifest, written, init: None }
     }
 
     /// Registers what has been said, if it has an `init`: whoever made this with
@@ -936,8 +936,16 @@ impl Registrar<'_> {
         let Some((init, init_data)) = self.init else {
             return abi::S_OK;
         };
-        let manifest = c_str(&self.manifest.text());
+        let manifest = c_str(&format!("{}{}", self.manifest.text(), self.written));
         unsafe { (self.raw.add_plugin)(self.raw.opaque, manifest.as_ptr(), Some(init), init_data) }
+    }
+
+    /// Registers a plugin that has its manifest as text, and its `init` as a function: for a
+    /// loader that runs plugins made for srs, which have both. What the other functions say comes
+    /// before `manifest`, so it is to be without tables: no category, and no settings.
+    pub fn plugin(&mut self, manifest: &str, init: abi::InitFn, init_data: *mut c_void) {
+        self.written = manifest.to_string();
+        self.init = Some((init, init_data));
     }
 
     pub fn name(&mut self, name: impl AsRef<str>) -> &mut Self {
@@ -1287,13 +1295,10 @@ impl Export {
         name: &str,
         target: impl IntoMemberRef<'a>,
         transform: &RefTransform,
-        descriptor: Option<&[u8]>,
     ) -> Result<()> {
         let target = target.into_member_ref();
         let c_name = c_str(name);
         let c_target = c_str(target.member);
-        let (desc_ptr, desc_len) =
-            descriptor.map_or((std::ptr::null(), 0), |d| (d.as_ptr(), d.len()));
         let transform = c_str(&transform.text());
         let hr = unsafe {
             (self.0.api().add_ref)(
@@ -1302,8 +1307,6 @@ impl Export {
                 target.service.0,
                 c_target.as_ptr(),
                 transform.as_ptr(),
-                desc_ptr,
-                desc_len,
             )
         };
         if hr < 0 {
@@ -1320,10 +1323,10 @@ impl Export {
         target: impl IntoMemberRef<'a>,
         transform: RefTransform,
     ) -> Result<()> {
-        self.add_ref_raw(name, target, &transform, None)
+        self.add_ref_raw(name, target, &transform)
     }
 
-    /// Exports a declarative reference with a [`control::Control`] descriptor in one call.
+    /// Exports a declarative reference, and says with a [`control::Control`] what it is.
     pub fn control<'a>(
         &self,
         name: &str,
@@ -1331,8 +1334,8 @@ impl Export {
         transform: RefTransform,
         control: control::Control,
     ) -> Result<()> {
-        let bytes = control.encode();
-        self.add_ref_raw(name, target, &transform, Some(&bytes))
+        self.add_ref_raw(name, target, &transform)?;
+        self.describe(name, &control)
     }
 
     /// Attaches opaque descriptor bytes to an already-registered member of this service.
@@ -1361,7 +1364,7 @@ impl Export {
     /// Defines a named single-chain extension hook on this service.
     pub fn hook(&self, name: &str) -> Result<Hook> {
         let c_name = c_str(name);
-        let handle = unsafe { (self.0.api().add_hook)(self.0 .0, c_name.as_ptr()) };
+        let handle = unsafe { (self.0.api().add_hook)(self.0 .0, c_name.as_ptr(), 0) };
         H::check(handle, format!("hook '{name}'")).map(HookRef).map(Hook)
     }
 
@@ -1369,7 +1372,7 @@ impl Export {
     /// front of it stops until it gets its turn.
     pub fn exclusive_hook(&self, name: &str) -> Result<Hook> {
         let c_name = c_str(name);
-        let handle = unsafe { (self.0.api().add_exclusive_hook)(self.0 .0, c_name.as_ptr()) };
+        let handle = unsafe { (self.0.api().add_hook)(self.0 .0, c_name.as_ptr(), 1) };
         H::check(handle, format!("hook '{name}'")).map(HookRef).map(Hook)
     }
 
@@ -1744,7 +1747,7 @@ impl HookRef {
 
     /// Lock-free check: returns `true` when no handlers are attached.
     pub fn is_empty(&self) -> bool {
-        unsafe { (self.0.api().hook_is_empty)(self.0 .0) != 0 }
+        self.len() == 0
     }
 }
 
@@ -1874,7 +1877,7 @@ pub unsafe fn run_register(
 }
 
 /// Same as [`export!`], for a function that takes a [`Registrar`]. What srs reads from the file
-/// before it loads the DLL is exported along with it: which interface of srs it was made for
+/// before it loads the DLL is exported along with it: which functions of srs it uses
 /// ([`interface`]), and what it is, which the second argument says, as
 /// `CInterface::of("name", env!("CARGO_PKG_VERSION"), "")`.
 #[macro_export]
@@ -1883,6 +1886,11 @@ macro_rules! export_fn {
         #[unsafe(no_mangle)]
         #[allow(non_upper_case_globals)]
         pub static srs_plugin_interface: $crate::interface::CInterface = $interface;
+
+        #[unsafe(no_mangle)]
+        #[allow(non_upper_case_globals)]
+        pub static srs_plugin_functions: [$crate::interface::CFunction;
+            $crate::functions::FUNCTIONS.len()] = $crate::interface::LIST;
 
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn srs_plugin_register(

@@ -15,8 +15,7 @@ use bus::{
 };
 use srs_plugin::abi::{
     Api, DropFn, Handle, HookFn, InitFn, LoaderFn, SourceFn, StateUpdateFn, StopFn, TopologyFn,
-    UpdateFn, ValueFn, WriteBytesFn, ABI_VERSION, HOOK_OUT_MODIFIED, HOOK_OUT_STOPPED, HOOK_STOP,
-    NOBODY,
+    UpdateFn, ValueFn, WriteBytesFn, HOOK_OUT_MODIFIED, HOOK_OUT_STOPPED, HOOK_STOP, NOBODY,
 };
 use winhook::dprintf;
 use winhook::toml::TomlDoc;
@@ -44,10 +43,6 @@ const fn number(text: &str) -> u32 {
     value
 }
 
-const fn version_code((major, minor, patch): Version) -> u32 {
-    major << 24 | minor << 16 | patch
-}
-
 /// Runs once the configured instances have settled.
 type OnSettled = Arc<dyn Fn(&Context) + Send + Sync>;
 
@@ -65,6 +60,8 @@ impl Context {
     pub fn new(bus: &'static Bus, doc: Arc<TomlDoc>, game_id: &str) -> Self {
         let c_game: &'static CStr =
             Box::leak(CString::new(game_id).unwrap_or_default().into_boxed_c_str());
+        // What is part of srs calls srs as plugins do, with the table of srs itself.
+        unsafe { srs_plugin::bind(&API) };
         Self {
             bus,
             doc: RwLock::new(doc),
@@ -169,14 +166,13 @@ impl Live {
 #[derive(Clone)]
 pub struct Loader {
     pub plugin: Arc<Plugin>,
+    /// Where the table of functions is that its code has, which is that of what it registers.
+    pub api: usize,
     pub callback: LoaderFn,
     pub user_data: UserData,
 }
 
 static API: Api = Api {
-    struct_size: std::mem::size_of::<Api>() as u32,
-    abi_version: ABI_VERSION,
-    srs_version: version_code(SRS_VERSION),
     log,
     game_id,
     plugin_name,
@@ -184,7 +180,6 @@ static API: Api = Api {
     open_service,
     close_service,
     resolve_service,
-    service_provider,
     has_member,
     add_state,
     open_state,
@@ -202,10 +197,8 @@ static API: Api = Api {
     add_ref,
     set_descriptor,
     add_hook,
-    add_exclusive_hook,
     get_hook,
     hook_attach,
-    hook_is_empty,
     hook_count,
     hook_rev,
     hook_run,
@@ -227,6 +220,11 @@ static API: Api = Api {
     unused_settings,
 };
 
+/// The functions that srs has for plugins, as its own table.
+pub(crate) fn api() -> &'static Api {
+    &API
+}
+
 /// A handle together with what it stands for and whose it is.
 #[repr(C)]
 struct Object<T> {
@@ -239,14 +237,13 @@ struct Object<T> {
     token: Mutex<Option<HandleToken>>,
 }
 
-// The handle only points to `API`, and `inner` is what a lock protects.
+// `inner` is what a lock protects.
 unsafe impl<T: Send + Sync> Send for Object<T> {}
 unsafe impl<T: Send + Sync> Sync for Object<T> {}
 
 /// How every handle starts, whatever it stands for.
 #[repr(C)]
 struct Owner {
-    handle: Handle,
     plugin: Arc<Plugin>,
 }
 
@@ -258,7 +255,7 @@ struct InUse<T> {
 
 fn make<T: Send + Sync + 'static>(plugin: &Arc<Plugin>, inner: T) -> *mut Handle {
     let object: &'static Object<T> = Box::leak(Box::new(Object {
-        owner: Owner { handle: Handle { api: &API }, plugin: plugin.clone() },
+        owner: Owner { plugin: plugin.clone() },
         inner: RwLock::new(Some(inner)),
         token: Mutex::new(None),
     }));
@@ -352,6 +349,8 @@ pub struct CtxState {
     pub imports: Arc<[String]>,
     /// If it is another instance of this plugin, see `Spec`.
     pub copy_of: Option<Arc<str>>,
+    /// The table of functions that its code has, see `Spec`.
+    pub api: usize,
 }
 
 pub fn make_ctx(
@@ -369,6 +368,7 @@ pub fn make_ctx(
         provides: provides.to_vec().into(),
         imports: spec.uses.clone().into(),
         copy_of: spec.copy_of.as_deref().map(Arc::from),
+        api: spec.api,
     };
     make(plugin, state)
 }
@@ -426,7 +426,7 @@ fn own_state(
     })
 }
 /// A hook, and whether this handle is its owner. Only the `Hook` (`srs_hook *`) returned by
-/// `add_hook` / `add_exclusive_hook` has `owner: true`; consumer handles from `get_hook`
+/// `add_hook` has `owner: true`; consumer handles from `get_hook`
 /// (`HookRef` / `srs_hook_ref *`) always have `owner: false` (runtime checks still defend the raw
 /// C ABI against casts).
 #[derive(Clone)]
@@ -611,20 +611,6 @@ unsafe extern "C" fn host_write_hook_buf(user_data: *mut c_void, data: *const u8
     buf.set(bytes(data, len));
 }
 
-fn write_c_string(value: &str, out: *mut c_char, cap: usize) -> usize {
-    if !out.is_null() && cap > 0 {
-        let mut n = value.len().min(cap - 1);
-        while !value.is_char_boundary(n) {
-            n -= 1;
-        }
-        unsafe {
-            std::ptr::copy_nonoverlapping(value.as_ptr(), out.cast(), n);
-            *out.add(n) = 0;
-        }
-    }
-    value.len()
-}
-
 fn result(ok: bool) -> HRESULT {
     if ok {
         S_OK
@@ -710,19 +696,6 @@ unsafe extern "C" fn resolve_service(ctx: *mut Handle, name: *const c_char) -> *
             InterfaceState { interface, context: ctx.inner.context }
         }),
         None => std::ptr::null_mut(),
-    }
-}
-
-unsafe extern "C" fn service_provider(
-    ctx: *mut Handle,
-    name: *const c_char,
-    out: *mut c_char,
-    cap: usize,
-) -> usize {
-    let ctx = live!(CtxObject, ctx);
-    match ctx.inner.context.bus.service_provider(text(name)) {
-        Some(provider) => write_c_string(&provider, out, cap),
-        None => 0,
     }
 }
 
@@ -814,19 +787,15 @@ unsafe extern "C" fn add_state(
     }
 }
 
-unsafe extern "C" fn add_hook(export: *mut Handle, name: *const c_char) -> *mut Handle {
-    add_hook_object(export, name, Arc::default())
-}
-
-unsafe extern "C" fn add_exclusive_hook(export: *mut Handle, name: *const c_char) -> *mut Handle {
-    add_hook_object(export, name, Arc::new(Hook::exclusive()))
-}
-
-unsafe fn add_hook_object(
+unsafe extern "C" fn add_hook(
     export: *mut Handle,
     name: *const c_char,
-    hook: Arc<Hook>,
+    exclusive: i32,
 ) -> *mut Handle {
+    let hook = match exclusive {
+        0 => Arc::default(),
+        _ => Arc::new(Hook::exclusive()),
+    };
     let export = live!(InterfaceObject, export);
     match export.inner.add(text(name), Member::Hook(hook.clone())) {
         true => {
@@ -882,10 +851,6 @@ unsafe extern "C" fn hook_attach(
     S_OK
 }
 
-unsafe extern "C" fn hook_is_empty(hook: *mut Handle) -> i32 {
-    live!(HookObject, hook).inner.hook.is_empty() as i32
-}
-
 unsafe extern "C" fn hook_count(hook: *mut Handle) -> usize {
     live!(HookObject, hook).inner.hook.len()
 }
@@ -923,8 +888,6 @@ unsafe extern "C" fn add_ref(
     target_service: *mut Handle,
     target_member: *const c_char,
     transform: *const c_char,
-    descriptor: *const u8,
-    descriptor_len: usize,
 ) -> HRESULT {
     if target_service.is_null() {
         return E_INVALIDARG;
@@ -941,9 +904,7 @@ unsafe extern "C" fn add_ref(
         return E_INVALIDARG;
     };
     let member = Member::State(Arc::new(State::reference(s, transform)));
-    let desc =
-        (!descriptor.is_null() && descriptor_len > 0).then(|| bytes(descriptor, descriptor_len));
-    result(export.inner.add_described(text(name), member, desc))
+    result(export.inner.add(text(name), member))
 }
 
 unsafe extern "C" fn set_descriptor(
@@ -1204,7 +1165,8 @@ unsafe extern "C" fn add_loader(
     let (plugin, user_data) = (ctx.plugin.clone(), UserData(user_data));
     let context = ctx.inner.context;
     let owner = plugin.clone();
-    context.loaders.lock().unwrap().push(Loader { plugin, callback, user_data });
+    let api = ctx.inner.api;
+    context.loaders.lock().unwrap().push(Loader { plugin, api, callback, user_data });
     owner.clone().own(move || {
         context.loaders.lock().unwrap().retain(|loader| !Arc::ptr_eq(&loader.plugin, &owner));
     });
@@ -1257,6 +1219,7 @@ unsafe extern "C" fn when(
         game_files: Vec::new(),
         category: Default::default(),
         source: None,
+        api: ctx.inner.api,
         init,
         init_data: UserData(user_data),
     };
@@ -1885,7 +1848,7 @@ mod tests {
         let mut wrote = false;
         let mut provider = NOBODY;
         let flags = unsafe {
-            ((*raw_hook).api.as_ref().unwrap().hook_run)(
+            (API.hook_run)(
                 raw_hook,
                 NOBODY,
                 [1u8].as_ptr(),
@@ -1896,8 +1859,7 @@ mod tests {
             )
         };
         assert_eq!((flags, wrote, provider), (0, false, NOBODY));
-        let detached =
-            unsafe { ((*raw_hook).api.as_ref().unwrap().hook_detach_stuck)(raw_hook, 0) };
+        let detached = unsafe { (API.hook_detach_stuck)(raw_hook, 0) };
         assert_eq!(detached, NOBODY);
         assert_eq!(work.detach_stuck(Duration::ZERO), None);
         // Asking again costs nothing, and `Hook::as_hook_ref` yields the same underlying handle.
@@ -2331,7 +2293,6 @@ mod tests {
         let (_, ctx) = t.plugin_with("a", &[], &[]);
         let settings = ctx.settings();
         assert_eq!((ctx.name(), ctx.game_id()), ("a", "SDEZ"));
-        assert_eq!(ctx.version(), SRS_VERSION);
         assert_eq!(settings.get("port"), Some("COM3".to_string()));
         assert_eq!(settings.get::<String>("name"), None);
         assert_eq!((settings.get::<bool>("led"), settings.get("led")), (None, Some(1u8)));

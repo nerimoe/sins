@@ -1,16 +1,22 @@
 //! The C interface between srs and plugins. Keep in sync with `include/srs_plugin.h`.
 //!
-//! What is declared in here is what a plugin DLL says it was made for, and what srs compares with
-//! its own before it loads the DLL: see [`crate::interface`]. A plugin built before goes on
-//! working when [`Api`] or [`CRegistrar`] get entries at their end, and with nothing else: an
-//! entry that goes, moves or changes, and any change to another struct or to a function type,
-//! means that plugins built before are not loaded until they are built again. Comments do not
-//! count. [`ABI_VERSION`] only changes when something means another thing while it looks the same.
+//! The entries of [`Api`] are the functions that srs has for plugins. A plugin lists those that it
+//! uses in what its DLL exports, each by its name and by what this file says it is, and srs sees
+//! before it loads the DLL that it has them all: see [`crate::interface`]. It gives the plugin a
+//! table of them in the order of that list, when the plugin registers ([`CRegistrar::api`]). So
+//! where an entry is in [`Api`] says nothing, and a plugin built before goes on working whatever
+//! is added. When a function that it uses goes or changes, or a function type that such a
+//! function names, it is not loaded until it is built again. Comments do not count.
+//! [`ABI_VERSION`] only changes when something means another thing while it looks the same.
+//! [`CRegistrar`] and how a plugin registers with it stay as they are: it is what everything
+//! else starts from.
 //!
-//! So there is little in here: services, states and hooks, and what starts and stops a plugin.
-//! Whatever describes something goes as text, where a thing more to say is a word more: what a
-//! plugin is ([`crate::manifest`]), what its settings are, how the game reaches a device and what
-//! srs answers for it, how a reference turns values, and who has to do with whom on the bus.
+//! So there is little in here: services, states and hooks, and what starts and stops a plugin,
+//! all of it functions that take what srs handed out before, numbers, bytes and text. Whatever
+//! describes something goes as text, where a thing more to say is a word more: what a plugin is
+//! ([`crate::manifest`]), what its settings are, how the game reaches a device and what srs
+//! answers for it, how a reference turns values, and who has to do with whom on the bus. What
+//! plugins say to each other through services is theirs, and is not in here.
 
 use std::ffi::{c_char, c_void};
 
@@ -68,40 +74,13 @@ pub const VALUE_LIST: u8 = 4;
 /// Only for describing settings: any of these.
 pub const VALUE_ANY: u8 = 0;
 
-/// Everything srs hands out (ctx, interface, export, state, hook) starts
-/// like this. They stay valid for the life of the process and may be used from any thread.
+/// What srs hands out stands for something of the plugin that got it: its context, a service, a
+/// state, a hook, a subscription. Only srs knows what is behind it. Handles stay valid for the
+/// life of the process and may be used from any thread, with the functions of the plugin that
+/// they were handed to.
 #[repr(C)]
 pub struct Handle {
-    pub api: *const Api,
-}
-
-/// A command on its way through plugins. Not used by srs itself, see [`crate::command`].
-#[repr(C)]
-pub struct CCommand {
-    pub struct_size: u32,
-    pub opcode: u32,
-    pub unit: u32,
-    /// Where on the line the board is that it is for, as the protocol says: 0x08 for the LED board
-    /// of the card reader, 0 for most.
-    pub addr: u32,
-    pub status: u32,
-    pub reply: u32,
-    /// Whether somebody has answered it
-    pub handled: u32,
-    /// ID of the plugin that is asked first, or `NOBODY`. Handlers may change it.
-    pub holder: u32,
-    /// What `status` and `reply` are unless somebody says otherwise
-    pub default_status: u32,
-    pub default_reply: u32,
-    /// Whether the answer may be repeated while nobody is there to give one
-    pub keep: u32,
-    /// Nonzero when this command is a speculative mirror prebuild rather than a live game request
-    pub prebuild: u32,
-    pub data: *const u8,
-    pub len: usize,
-    pub out: *mut u8,
-    pub out_cap: usize,
-    pub out_len: usize,
+    _opaque: [u8; 0],
 }
 
 pub type Str = *const c_char;
@@ -166,11 +145,6 @@ type H = *mut Handle;
 
 #[repr(C)]
 pub struct Api {
-    pub struct_size: u32,
-    pub abi_version: u32,
-    /// Version of srs: major << 24 | minor << 16 | patch.
-    pub srs_version: u32,
-
     /// Takes any handle the plugin got, and logs under the plugin's name.
     pub log: unsafe extern "C" fn(handle: H, message: Str),
     pub game_id: unsafe extern "C" fn(ctx: H) -> Str,
@@ -187,8 +161,6 @@ pub struct Api {
     pub close_service: unsafe extern "C" fn(export: H) -> HResult,
     /// Resolves a service declared via `CRegistrar::use_service` or given to `when`.
     pub resolve_service: unsafe extern "C" fn(ctx: H, name: Str) -> H,
-    pub service_provider:
-        unsafe extern "C" fn(ctx: H, name: Str, out: *mut c_char, cap: usize) -> usize,
     /// Whether a service has a state or hook of that name.
     pub has_member: unsafe extern "C" fn(interface: H, name: Str) -> i32,
 
@@ -230,9 +202,9 @@ pub struct Api {
         target_service: H,
         target_member: Str,
         transform: Str,
-        descriptor: *const u8,
-        descriptor_len: usize,
     ) -> HResult,
+    /// Says what a state, a reference or a hook of the service is, for whoever looks at the bus
+    /// (`graph`): bytes that mean something to those who know them, and nothing to srs.
     pub set_descriptor: unsafe extern "C" fn(
         export: H,
         name: Str,
@@ -240,13 +212,12 @@ pub struct Api {
         descriptor_len: usize,
     ) -> HResult,
 
-    pub add_hook: unsafe extern "C" fn(export: H, name: Str) -> H,
-    /// Only its first handler is ever called.
-    pub add_exclusive_hook: unsafe extern "C" fn(export: H, name: Str) -> H,
+    /// Makes `name` a hook of the service. An `exclusive` one belongs to its first handler alone,
+    /// which is the only one that is ever called.
+    pub add_hook: unsafe extern "C" fn(export: H, name: Str, exclusive: i32) -> H,
     pub get_hook: unsafe extern "C" fn(interface: H, name: Str) -> H,
     pub hook_attach:
         unsafe extern "C" fn(hook: H, cb: Option<HookFn>, user_data: *mut c_void) -> HResult,
-    pub hook_is_empty: unsafe extern "C" fn(hook: H) -> i32,
     /// Returns the number of handlers currently attached to `hook`.
     pub hook_count: unsafe extern "C" fn(hook: H) -> usize,
     /// Monotonic revision bumped whenever handlers attach or detach on `hook`.
@@ -404,6 +375,9 @@ pub struct CRegistrar {
     pub struct_size: u32,
     pub abi_version: u32,
     pub opaque: *mut c_void,
+    /// The functions that whoever registers here lists, in the order of that list: for a plugin
+    /// DLL, those of its `srs_plugin_functions`. It stays where it is for the life of the process.
+    pub api: *const Api,
     /// Registers a plugin: `manifest` says what it is, as TOML ([`crate::manifest`]), and `init`
     /// runs once all the services that it uses are there. A DLL of its own registers one, and
     /// says its name, its version and where its updates are in what it exports
@@ -428,17 +402,17 @@ pub type LoaderFn =
 #[cfg(test)]
 mod tests {
     /// Names of the fields of a struct, in order.
-    fn fields(source: &str, start: &str, name: fn(&str) -> Option<&str>) -> Vec<String> {
+    pub(crate) fn fields(source: &str, start: &str, name: fn(&str) -> Option<&str>) -> Vec<String> {
         let (_, body) = source.split_once(start).unwrap_or_else(|| panic!("no {start}"));
         let body = body.split_once("\n}").unwrap().0;
         body.lines().filter_map(|line| name(line.trim())).map(String::from).collect()
     }
 
-    fn rust_name(line: &str) -> Option<&str> {
+    pub(crate) fn rust_name(line: &str) -> Option<&str> {
         Some(line.strip_prefix("pub ")?.split_once(':')?.0)
     }
 
-    fn c_name(line: &str) -> Option<&str> {
+    pub(crate) fn c_name(line: &str) -> Option<&str> {
         if let Some((_, rest)) = line.split_once("(*") {
             return Some(rest.split_once(')')?.0);
         }
@@ -456,7 +430,6 @@ mod tests {
         assert!(header.contains(&format!("#define SRS_ABI_VERSION {}\n", super::ABI_VERSION)));
         for (rust_start, c_start) in [
             ("pub struct Api {", "\nstruct srs_api {"),
-            ("pub struct CCommand {", "\nstruct srs_command {"),
             ("pub struct CRegistrar {", "typedef struct srs_registrar {"),
         ] {
             let names = fields(rust, rust_start, rust_name);
@@ -470,8 +443,8 @@ mod tests {
     #[test]
     fn the_layout_is_as_known() {
         use std::mem::size_of;
-        let sizes =
-            [size_of::<super::Api>(), size_of::<super::CCommand>(), size_of::<super::CRegistrar>()];
-        assert_eq!((super::ABI_VERSION, sizes), (1, [400, 88, 24]));
+        let sizes = [size_of::<super::Api>(), size_of::<super::CRegistrar>()];
+        let pointer = size_of::<usize>();
+        assert_eq!((super::ABI_VERSION, sizes), (1, [45 * pointer, 8 + 3 * pointer]));
     }
 }

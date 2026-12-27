@@ -32,13 +32,44 @@ use std::ops::Deref;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};
 
-use crate::abi::{self, CCommand, NOBODY};
+use crate::abi::{self, NOBODY};
 use crate::mux::TIMEOUT;
 pub use crate::mux::{serve_mux, serve_mux_waiting};
 use crate::{
     err, guard, leak, slice, Callback, Ctx, Export, Flow, Hook, HookRef, Import, Interface,
     MergeMode, Result, State, Subscription, H,
 };
+
+/// A command on its way through plugins, as they hand it to each other: srs itself knows nothing of
+/// it. Whoever answers writes to it, so what it has stays where it is, and only more is added at its
+/// end, which `struct_size` tells.
+#[repr(C)]
+pub struct CCommand {
+    pub struct_size: u32,
+    pub opcode: u32,
+    pub unit: u32,
+    /// Where on the line the board is that it is for, as the protocol says: 0x08 for the LED board
+    /// of the card reader, 0 for most.
+    pub addr: u32,
+    pub status: u32,
+    pub reply: u32,
+    /// Whether somebody has answered it
+    pub handled: u32,
+    /// ID of the plugin that is asked first, or `NOBODY`. Handlers may change it.
+    pub holder: u32,
+    /// What `status` and `reply` are unless somebody says otherwise
+    pub default_status: u32,
+    pub default_reply: u32,
+    /// Whether the answer may be repeated while nobody is there to give one
+    pub keep: u32,
+    /// Nonzero when this command is a speculative mirror prebuild rather than a live game request
+    pub prebuild: u32,
+    pub data: *const u8,
+    pub len: usize,
+    pub out: *mut u8,
+    pub out_cap: usize,
+    pub out_len: usize,
+}
 
 /// The game has opened the device. Like [`OP_CLOSE`], the same for all devices, and there is nothing to
 /// answer.

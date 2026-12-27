@@ -13,8 +13,8 @@ use windows_sys::Win32::System::LibraryLoader::{
 };
 
 use bus::{Bus, PluginOrder};
-use srs_plugin::abi::{CRegistrar, InitFn, RegisterFn, Str, ABI_VERSION, E_FAIL, E_NOTIMPL};
-use srs_plugin::interface::{self, CInterface, Shape};
+use srs_plugin::abi::{Api, CRegistrar, InitFn, RegisterFn, Str, ABI_VERSION, E_FAIL, E_NOTIMPL};
+use srs_plugin::interface::{self, CInterface};
 use srs_plugin::plugin::register;
 use srs_plugin::Registrar;
 use winhook::dprintf;
@@ -22,6 +22,7 @@ use winhook::toml::TomlDoc;
 
 use crate::core::{self, Core, CoreBridge};
 use crate::exports::{exported, inspect, Dll};
+use crate::functions;
 use crate::host::{Context, Loader, UserData, Version};
 use crate::instances::{self, Spec};
 use crate::{
@@ -231,17 +232,24 @@ unsafe extern "C" fn reg_register(
     S_OK
 }
 
-fn make_c_registrar(state: &mut Registered) -> CRegistrar {
+/// What a plugin registers with, into `state`. `api` is the table of whoever's code that is.
+fn make_c_registrar(state: &mut Registered, api: *const Api) -> CRegistrar {
     CRegistrar {
         struct_size: std::mem::size_of::<CRegistrar>() as u32,
         abi_version: ABI_VERSION,
         opaque: (state as *mut Registered).cast(),
+        api,
         add_plugin: reg_register,
     }
 }
 
-/// The plugin that `state` has, which comes from `file`.
-fn spec_from_state(order: PluginOrder, file: String, state: Registered) -> Result<Spec, String> {
+/// The plugin that `state` has, which comes from `file`, and whose code has the table `api`.
+fn spec_from_state(
+    order: PluginOrder,
+    file: String,
+    api: *const Api,
+    state: Registered,
+) -> Result<Spec, String> {
     let (init, init_data) = state.init.ok_or("it has no init")?;
     let said = manifest::read(&state.manifest)?;
     let file = if file.is_empty() { said.name.clone() } else { file };
@@ -264,6 +272,7 @@ fn spec_from_state(order: PluginOrder, file: String, state: Registered) -> Resul
         game_files: said.game_files,
         category: said.category,
         source: None,
+        api: api as usize,
         init,
         init_data,
     })
@@ -272,10 +281,11 @@ fn spec_from_state(order: PluginOrder, file: String, state: Registered) -> Resul
 fn collect_registration(
     order: PluginOrder,
     file: String,
+    api: *const Api,
     run: impl FnOnce(&mut CRegistrar) -> HRESULT,
 ) -> Result<Spec, String> {
     let mut state = Registered::default();
-    let mut c_reg = make_c_registrar(&mut state);
+    let mut c_reg = make_c_registrar(&mut state, api);
     let hr = run(&mut c_reg);
     if hr == E_NOTIMPL {
         return Err("it was made for another version of srs".into());
@@ -283,7 +293,7 @@ fn collect_registration(
     if hr != S_OK {
         return Err(format!("register returned 0x{:08x}", hr as u32));
     }
-    spec_from_state(order, file, state)
+    spec_from_state(order, file, api, state)
 }
 
 /// How to start a plugin that is part of this program.
@@ -295,7 +305,7 @@ pub(crate) fn collect_builtin(
     order: PluginOrder,
     register: impl FnOnce(&mut Registrar<'_>),
 ) -> Spec {
-    collect_registration(order, String::new(), |c_reg| {
+    collect_registration(order, String::new(), crate::host::api(), |c_reg| {
         let mut reg = unsafe { Registrar::from_raw(c_reg) };
         register(&mut reg);
         reg.finish()
@@ -306,25 +316,29 @@ pub(crate) fn collect_builtin(
 /// What a DLL exports that is a plugin of srs.
 pub const REGISTER: &str = "srs_plugin_register";
 
-/// Whether the plugin DLL `file` is for the interface that this srs has, which it says in what
-/// it exports ([`srs_plugin::interface`]). `Err` says why it is not, for the user. Read from the
-/// file, so that nothing of a DLL that does not fit runs: its calls would go to other functions
-/// than it means, or to none.
-pub fn fits(file: &[u8]) -> Result<CInterface, String> {
+/// What the plugin DLL `file` says of itself in what it exports, and a table of the functions
+/// of srs that it lists there, in the order of its list ([`srs_plugin::interface`]). `Err` says
+/// why it cannot have them, for the user. All of this is read from the file, so that nothing of
+/// a DLL runs that uses a function that is not there, or that is another than it takes it for.
+pub fn fits(file: &[u8]) -> Result<(CInterface, Vec<usize>), String> {
     let Some(said) = said(file) else {
-        return Err("it does not say which interface of srs it is for, as plugins made for an \
+        return Err("it does not say what it is in what it exports, as plugins made for an \
                     earlier srs do not: it needs to be updated"
             .into());
     };
-    if Shape::own().takes(&said) {
-        return Ok(said);
-    }
-    let what = match (said.name(), said.version()) {
-        ("", _) => "it is".to_string(),
-        (name, "") => format!("it is {name}, which is"),
-        (name, version) => format!("it is {name} {version}, which is"),
+    let list = exported(file, interface::FUNCTIONS_EXPORT).and_then(|at| said.read_functions(at));
+    let Some(list) = list else {
+        let what = match (said.name(), said.version()) {
+            ("", _) => "it does".to_string(),
+            (name, "") => format!("it is {name}, which does"),
+            (name, version) => format!("it is {name} {version}, which does"),
+        };
+        return Err(format!(
+            "{what} not say which functions of srs it uses, as plugins made for an earlier srs \
+             do not: it needs to be updated"
+        ));
     };
-    Err(format!("{what} for another interface of srs than this srs has: update it, and srs"))
+    Ok((said, functions::table(&list)?))
 }
 
 /// What the plugin DLL `file` says of itself in what it exports, read from the file.
@@ -343,10 +357,13 @@ pub fn load_native(path: &Path, order: PluginOrder) -> Result<Spec, String> {
 /// a new version of a DLL, before it takes the place of the old one. Nothing of a DLL that is
 /// not for the interface of this srs is loaded.
 pub fn register_copy(path: &Path, order: PluginOrder) -> Result<Spec, String> {
-    let said = fits(&std::fs::read(path).map_err(|e| format!("cannot read it: {e}"))?)?;
+    let (said, table) = fits(&std::fs::read(path).map_err(|e| format!("cannot read it: {e}"))?)?;
+    // Never freed: the DLL is never unloaded, and has it for as long as srs runs.
+    let api = Vec::leak(table).as_ptr().cast::<Api>();
     let lib = Library::load_copy(path)?;
     let register = unsafe { lib.symbol::<RegisterFn>(REGISTER) }.ok_or("it has no register")?;
-    let spec = collect_registration(order, file_name(path), |c_reg| unsafe { register(c_reg) })?;
+    let registered = |c_reg: &mut CRegistrar| unsafe { register(c_reg) };
+    let spec = collect_registration(order, file_name(path), api, registered)?;
     identified(spec, &said)
 }
 
@@ -384,7 +401,9 @@ pub fn load_hosted(loader: &Loader, file: &Unknown) -> HostedLoad {
         return HostedLoad::Unknown;
     };
     let mut state = Registered::default();
-    let mut c_reg = make_c_registrar(&mut state);
+    // It is the code of the loader that registers, and that runs what it registers.
+    let api = loader.api as *const Api;
+    let mut c_reg = make_c_registrar(&mut state, api);
     let hr = unsafe { (loader.callback)(loader.user_data.get(), said.as_ptr(), &mut c_reg) };
     if hr != S_OK {
         return HostedLoad::Unknown;
@@ -392,7 +411,7 @@ pub fn load_hosted(loader: &Loader, file: &Unknown) -> HostedLoad {
     if state.init.is_none() {
         return HostedLoad::Ignored;
     }
-    match spec_from_state(file.order, file_name(&file.path), state) {
+    match spec_from_state(file.order, file_name(&file.path), api, state) {
         Ok(spec) => HostedLoad::Spec(Box::new(spec)),
         Err(why) => {
             dprintf!("Plugins: {} is not used: {why}\n", file.file_name());

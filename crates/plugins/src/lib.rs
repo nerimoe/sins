@@ -19,6 +19,7 @@ mod emulate;
 mod exports;
 mod folder;
 mod frame;
+mod functions;
 mod games;
 mod host;
 mod http;

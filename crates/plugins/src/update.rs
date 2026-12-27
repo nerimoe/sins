@@ -1949,7 +1949,7 @@ mod tests {
         let said = describe_plugin(Path::new(&format!(r"{root}\System32\version.dll")));
         let said: Value = serde_json::from_str(&said).unwrap();
         let why = said["error"].as_str().unwrap();
-        assert!(why.contains("which interface of srs") && said.get("name").is_none(), "{said}");
+        assert!(why.contains("does not say what it is") && said.get("name").is_none(), "{said}");
     }
 
     #[test]

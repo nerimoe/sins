@@ -1462,22 +1462,35 @@ fn devices_has_a_setting_for_each_device_and_what_is_none_does_not_stay() {
     assert!(after.contains("#~ devices.nfcc = false") && !after.contains("#~ devices.com7"));
 }
 
-/// A plugin DLL says which interface of srs it was made for, where srs reads it before it loads
-/// the DLL. One that is for another, and one that does not say, are not loaded: srs runs
-/// without them, and says so.
+/// A plugin DLL says in its file what it is and which functions of srs it uses, each with what
+/// it takes it to be, where srs reads it before it loads the DLL. One that uses a function that
+/// srs does not have, or has as another, and one that does not say, are not loaded: srs runs
+/// without them, and says which function it is.
 #[test]
-fn a_plugin_for_another_interface_is_left_out_and_srs_runs() {
+fn a_plugin_that_uses_what_srs_has_not_is_left_out_and_srs_runs() {
     let dir = TestDir::new("other_interface");
     dir.install_test_plugin();
     let dll = std::fs::read(example_dll("test_plugin")).unwrap();
     let says = |at: &usize| dll[at + 8..at + 12] == 400u32.to_le_bytes();
     let found: Vec<usize> =
         (0..dll.len() - 12).filter(|at| &dll[*at..at + 8] == b"srs-plug").collect();
-    let at = found.into_iter().find(says).expect("the DLL says its interface");
-    // What it says its entries of the first table are, with one bit another.
+    let at = found.into_iter().find(says).expect("the DLL says what it is");
+    // Where it lists the function `name`: its name in 40 bytes, and then what it is.
+    let listed = |name: &str| {
+        let mut field = [0u8; 40];
+        field[..name.len()].copy_from_slice(name.as_bytes());
+        let found = (0..dll.len() - 48).find(|at| dll[*at..at + 40] == field);
+        found.unwrap_or_else(|| panic!("the DLL lists {name}"))
+    };
+    // One that takes `log` for another function than srs has.
     let mut other = dll.clone();
-    other[at + 24] ^= 1;
+    other[listed("log") + 40] ^= 1;
     std::fs::write(dir.0.join("plugins").join("other.dll"), other).unwrap();
+    // One that uses a function that srs does not have.
+    let mut more = dll.clone();
+    let graph = listed("graph");
+    more[graph..graph + 5].copy_from_slice(b"glide");
+    std::fs::write(dir.0.join("plugins").join("more.dll"), more).unwrap();
     // As one made before plugins said anything.
     let mut silent = dll.clone();
     silent[at] = b'S';
@@ -1491,9 +1504,13 @@ fn a_plugin_for_another_interface_is_left_out_and_srs_runs() {
     let renamed = "Plugins: renamed.dll is not used: it registers with the name 'test_plugin', \
                    and says 'twin' in what it exports";
     assert!(log.contains(renamed), "{log}");
-    let other = "Plugins: other.dll is not used: it is test_plugin ";
-    assert!(log.contains(other) && log.contains("for another interface of srs"), "{log}");
-    let silent = "Plugins: silent.dll is not used: it does not say which interface of srs";
+    let other = "Plugins: other.dll is not used: it uses the function 'log' of srs as it is in \
+                 another version of srs";
+    assert!(log.contains(other), "{log}");
+    let more = "Plugins: more.dll is not used: it uses the function 'glide' of srs, which this \
+                srs does not have";
+    assert!(log.contains(more), "{log}");
+    let silent = "Plugins: silent.dll is not used: it does not say what it is in what it exports";
     assert!(log.contains(silent), "{log}");
     assert!(log.contains("Plugins: test_plugin.dll runs as 'test_plugin'"), "{log}");
 

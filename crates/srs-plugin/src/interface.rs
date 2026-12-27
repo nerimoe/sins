@@ -1,39 +1,34 @@
-//! Which interface of srs a plugin was made for, told before any of its code runs.
+//! What a plugin DLL says of itself in its file, where srs reads it before any of its code runs:
+//! what it is, and which functions of srs it uses.
 //!
-//! The interface is what `abi.rs` declares. Two of its structs are tables of functions that srs
-//! gives a plugin, [`Api`](crate::abi::Api) and [`CRegistrar`](crate::abi::CRegistrar). A plugin
-//! only calls the entries that it knew when it was built, so an srs with more entries at the end
-//! of a table is as good to it as the one it was built for, and one whose entries before that are
-//! others is not. Everything else that `abi.rs` declares, the structs and function types that go
-//! between the two, has to be the same on both sides.
+//! The functions that srs has for plugins are the entries of [`Api`](crate::abi::Api). A plugin
+//! has them in a table, in whatever order it was built with, and lists them in what its DLL
+//! exports as `srs_plugin_functions`: for each one its name and a number, made of what `abi.rs`
+//! says the function is, with every function type that it takes or gives. srs looks each one up
+//! by name, loads the DLL only if all are there and are what the plugin takes them for, and
+//! gives it a table of them in the order of the list as it registers
+//! ([`CRegistrar::api`](crate::abi::CRegistrar::api)). So neither side needs the other to have
+//! its functions in some order, and a function or a type more is nothing to a plugin that does
+//! not use it. A function that is gone, or that is another now, is named in the log.
 //!
-//! So a plugin says how many entries of each table it knows and what they are, as a number made
-//! of their names and types, and what the rest is, in the same way: [`CInterface`], which its DLL
-//! exports as `srs_plugin_interface`. srs reads that from the file and compares it with as many
-//! entries of its own ([`Shape`]). A DLL that does not fit is not loaded, and srs says so.
-//!
-//! The numbers of this SDK are the constants below. They are written out, as a plugin has them
-//! in what it exports; a test keeps them, and those of the C header, at what `abi.rs` says.
-//! Comments, attributes and line breaks do not count. [`ABI_VERSION`](crate::abi::ABI_VERSION) is
-//! part of every number: it only changes when something means another thing while it looks the
-//! same.
+//! The numbers of this SDK are in [`functions`](crate::functions), which a test keeps at what
+//! `abi.rs` says, with those of the C header. Comments, attributes and line breaks do not count.
+//! [`ABI_VERSION`](crate::abi::ABI_VERSION) is part of every number: it only changes when
+//! something means another thing while it looks the same.
 
-use std::sync::OnceLock;
+use std::collections::BTreeSet;
+
+use crate::functions::FUNCTIONS;
 
 /// The name under which a plugin DLL exports its [`CInterface`].
 pub const EXPORT: &str = "srs_plugin_interface";
 
+/// The name under which it exports the functions that it uses: [`CFunction`]s, as many as its
+/// [`CInterface`] says.
+pub const FUNCTIONS_EXPORT: &str = "srs_plugin_functions";
+
 /// What a [`CInterface`] starts with.
 pub const MAGIC: [u8; 8] = *b"srs-plug";
-
-/// How many entries [`Api`](crate::abi::Api) has, and what they are.
-pub const API_COUNT: u32 = 51;
-pub const API: u64 = 0x99dbcc862ba65e68;
-/// The same for [`CRegistrar`](crate::abi::CRegistrar).
-pub const REGISTRAR_COUNT: u32 = 4;
-pub const REGISTRAR: u64 = 0x65a26f180d755347;
-/// What everything else in `abi.rs` is.
-pub const REST: u64 = 0xa147d4a2d63d46e6;
 
 /// What a plugin DLL says of itself to whoever reads the file. Text ends with a zero byte, and
 /// what does not fit is cut off.
@@ -43,17 +38,25 @@ pub struct CInterface {
     /// [`MAGIC`]
     pub magic: [u8; 8],
     pub struct_size: u32,
-    pub api_count: u32,
-    pub registrar_count: u32,
-    pub reserved: u32,
-    pub api: u64,
-    pub registrar: u64,
-    pub rest: u64,
-    /// The name of the plugin, if the DLL is one plugin, for what srs says about the file.
+    /// How many functions it lists.
+    pub functions: u32,
+    /// Nothing. Plugins for srs 0.4.2 to 0.5.0, which listed no functions, said here which
+    /// interface they were made for.
+    pub unused: [u32; 8],
+    /// The name of the plugin, for what srs says about the file.
     pub name: [u8; 64],
     pub version: [u8; 32],
     /// Where new versions of the DLL are, as `Plugin::UPDATE_URL`.
     pub update_url: [u8; 256],
+}
+
+/// A function of srs that a plugin uses, as it lists it.
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct CFunction {
+    pub name: [u8; 40],
+    /// What the plugin takes the function to be, see [`functions_of`].
+    pub signature: u64,
 }
 
 const fn text<const N: usize>(from: &str) -> [u8; N] {
@@ -65,18 +68,30 @@ const fn text<const N: usize>(from: &str) -> [u8; N] {
     to
 }
 
+fn words(bytes: &[u8]) -> &str {
+    let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+    std::str::from_utf8(&bytes[..end]).unwrap_or_default()
+}
+
+/// The functions of this SDK, as a plugin built with it lists them: in the order of its table.
+pub const LIST: [CFunction; FUNCTIONS.len()] = {
+    let mut list = [CFunction { name: [0; 40], signature: 0 }; FUNCTIONS.len()];
+    let mut at = 0;
+    while at < FUNCTIONS.len() {
+        list[at] = CFunction { name: text(FUNCTIONS[at].0), signature: FUNCTIONS[at].1 };
+        at += 1;
+    }
+    list
+};
+
 impl CInterface {
     /// That of a plugin built with this SDK.
     pub const fn of(name: &str, version: &str, update_url: &str) -> Self {
         Self {
             magic: MAGIC,
             struct_size: size_of::<Self>() as u32,
-            api_count: API_COUNT,
-            registrar_count: REGISTRAR_COUNT,
-            reserved: 0,
-            api: API,
-            registrar: REGISTRAR,
-            rest: REST,
+            functions: FUNCTIONS.len() as u32,
+            unused: [0; 8],
             name: text(name),
             version: text(version),
             update_url: text(update_url),
@@ -102,38 +117,36 @@ impl CInterface {
             return None;
         }
         let mut read = Self::of("", "", "");
-        (read.api_count, read.registrar_count) = (0, 0);
+        read.functions = 0;
         let len = size.min(size_of::<Self>());
         // Plain numbers and bytes, whatever they are.
         unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), (&raw mut read).cast::<u8>(), len) };
         Some(read)
     }
 
-    fn words(bytes: &[u8]) -> &str {
-        let end = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
-        std::str::from_utf8(&bytes[..end]).unwrap_or_default()
+    /// The functions that the DLL lists, from `bytes`, where it has what it exports as
+    /// [`FUNCTIONS_EXPORT`]: each with its name and what the plugin takes it to be.
+    pub fn read_functions(&self, bytes: &[u8]) -> Option<Vec<(String, u64)>> {
+        let record = size_of::<CFunction>();
+        let all = bytes.get(..(self.functions as usize).checked_mul(record)?)?;
+        let one = |at: &[u8]| {
+            let signature = u64::from_le_bytes(at[40..48].try_into().ok()?);
+            Some((words(&at[..40]).to_string(), signature))
+        };
+        all.chunks_exact(record).map(one).collect()
     }
 
     pub fn name(&self) -> &str {
-        Self::words(&self.name)
+        words(&self.name)
     }
 
     pub fn version(&self) -> &str {
-        Self::words(&self.version)
+        words(&self.version)
     }
 
     pub fn update_url(&self) -> &str {
-        Self::words(&self.update_url)
+        words(&self.update_url)
     }
-}
-
-/// An interface as srs has it: what each number of entries of a table is.
-#[derive(Debug, PartialEq, Eq)]
-pub struct Shape {
-    /// `api[n]` is what the first `n` entries of `Api` are.
-    pub api: Vec<u64>,
-    pub registrar: Vec<u64>,
-    pub rest: u64,
 }
 
 fn mix(mut number: u64, text: &str) -> u64 {
@@ -195,191 +208,241 @@ fn fields(item: &str) -> Option<(&str, Vec<&str>)> {
     Some((name, fields.map(|field| field.strip_prefix("pub ").unwrap_or(field)).collect()))
 }
 
-impl Shape {
-    /// What `source`, the text of an `abi.rs`, declares.
-    pub fn of(source: &str) -> Self {
-        let items = items(source);
-        let version = items.iter().find_map(|item| {
-            item.strip_prefix("const ABI_VERSION:u32=")?.strip_suffix(';')?.parse::<u32>().ok()
-        });
-        let start = mix(0xcbf2_9ce4_8422_2325, &version.unwrap_or_default().to_string());
-        let table = |of: &str| {
-            let entries =
-                items.iter().filter_map(|item| fields(item)).find(|(name, _)| *name == of);
-            let entries = entries.map(|(_, entries)| entries).unwrap_or_default();
-            let mut numbers = vec![mix(start, of)];
-            for entry in entries {
-                numbers.push(mix(numbers[numbers.len() - 1], entry));
+/// The name that `item` declares, if it is a struct or a type.
+fn declared(item: &str) -> Option<&str> {
+    let rest = item.strip_prefix("struct ").or_else(|| item.strip_prefix("type "))?;
+    rest.split(['{', '=']).next()
+}
+
+/// The table of functions that srs has for plugins.
+const TABLE: &str = "Api";
+
+/// The functions that `source`, the text of an `abi.rs`, declares as entries of `Api`, in their
+/// order: each with its name and what it is, as a number. The number is made of the entry as it
+/// is written and of every struct and function type that it names, and that those name: a
+/// plugin that takes a function for the same number takes the same arguments to mean the same
+/// bytes.
+pub fn functions_of(source: &str) -> Vec<(String, u64)> {
+    let items = items(source);
+    let version = items.iter().find_map(|item| {
+        item.strip_prefix("const ABI_VERSION:u32=")?.strip_suffix(';')?.parse::<u32>().ok()
+    });
+    let start = mix(0xcbf2_9ce4_8422_2325, &version.unwrap_or_default().to_string());
+    let named = |name: &str| {
+        items.iter().find(|item| name != TABLE && declared(item) == Some(name)).map(String::as_str)
+    };
+    let names = |text: &str| -> Vec<String> {
+        let word = |c: char| !(c.is_alphanumeric() || c == '_');
+        text.split(word).filter(|word| !word.is_empty()).map(String::from).collect()
+    };
+    let entries = items.iter().filter_map(|item| fields(item)).find(|(name, _)| *name == TABLE);
+    let entries = entries.map(|(_, entries)| entries).unwrap_or_default();
+    let function = |entry: &&str| entry.contains("fn(");
+    let signature = |entry: &str| {
+        // What it names, and what those name, each once and in the order of their names.
+        let (mut uses, mut todo) = (BTreeSet::new(), names(entry));
+        while let Some(name) = todo.pop() {
+            if let Some(item) = named(&name).filter(|item| uses.insert(*item)) {
+                todo.extend(names(item));
             }
-            numbers
-        };
-        let tables = ["struct Api{", "struct CRegistrar{"];
-        let declares = |item: &&String| item.starts_with("struct ") || item.starts_with("type ");
-        let mut rest: Vec<&String> = items.iter().filter(declares).collect();
-        rest.retain(|item| !tables.iter().any(|table| item.starts_with(table)));
-        rest.sort();
-        Self {
-            api: table("Api"),
-            registrar: table("CRegistrar"),
-            rest: rest.into_iter().fold(start, |number, item| mix(number, item)),
         }
-    }
-
-    /// That of this srs.
-    pub fn own() -> &'static Self {
-        static OWN: OnceLock<Shape> = OnceLock::new();
-        OWN.get_or_init(|| Self::of(include_str!("abi.rs")))
-    }
-
-    /// Whether a plugin that says `said` of itself can run with the srs that this is of: srs has
-    /// every entry that the plugin knows, where the plugin knows it, and the rest is the same.
-    /// If not, it does not tell which of the two is the later one: an srs that has fewer entries
-    /// may be an earlier one, or one that has lost some.
-    pub fn takes(&self, said: &CInterface) -> bool {
-        let known = |table: &[u64], count: u32| table.get(count as usize).copied();
-        known(&self.api, said.api_count) == Some(said.api)
-            && known(&self.registrar, said.registrar_count) == Some(said.registrar)
-            && self.rest == said.rest
-    }
+        uses.into_iter().fold(mix(start, entry), mix)
+    };
+    let one = |entry: &str| {
+        let name = entry.split(':').next().unwrap_or_default().to_string();
+        (name, signature(entry))
+    };
+    entries.into_iter().filter(function).map(one).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// If this fails, the interface has changed: write the numbers that it says here and into
-    /// the C header. Plugins built before may or may not fit the new one, which is for
-    /// `Shape::takes` to say, see the tests below.
-    #[test]
-    fn the_numbers_are_what_abi_rs_says() {
-        let own = Shape::own();
-        let said = [
-            format!("pub const API_COUNT: u32 = {};", own.api.len() - 1),
-            format!("pub const API: u64 = {:#018x};", own.api[own.api.len() - 1]),
-            format!("pub const REGISTRAR_COUNT: u32 = {};", own.registrar.len() - 1),
-            format!("pub const REGISTRAR: u64 = {:#018x};", own.registrar[own.registrar.len() - 1]),
-            format!("pub const REST: u64 = {:#018x};", own.rest),
-        ];
-        let rust = include_str!("interface.rs").replace('_', "");
-        let header = include_str!("../../../include/srs_plugin.h");
-        for line in &said {
-            assert!(
-                rust.contains(&line.replace('_', "")),
-                "interface.rs is to have:\n{}",
-                said.join("\n")
-            );
-            let define = line.replace("pub const ", "#define SRS_INTERFACE_").replace(';', "");
-            let define = define.replace(": u32 =", "").replace(": u64 =", "");
-            let define = match define.contains("0x") {
-                true => format!("{define}ULL"),
-                false => define,
-            };
-            assert!(header.contains(&define), "srs_plugin.h is to have:\n{define}");
+    /// What `functions.rs` is to be.
+    fn generated(all: &[(String, u64)]) -> String {
+        let mut text = String::from(
+            "//! The functions of srs that a plugin built with this SDK uses, in the order of its\n\
+             //! table, each with what it is as a number: see [`crate::interface`]. Made from\n\
+             //! `abi.rs` by the test `interface::tests::the_list_is_what_abi_rs_says`, which says\n\
+             //! how.\n\n",
+        );
+        text.push_str(&format!("pub const FUNCTIONS: [(&str, u64); {}] = [\n", all.len()));
+        for (name, signature) in all {
+            text.push_str(&format!("    (\"{name}\", {signature:#018x}),\n"));
         }
-        assert!(Shape::own().takes(&CInterface::of("", "", "")));
+        text.push_str("];\n");
+        text
     }
 
-    /// Every field of the tables is an entry, and there are as many as the struct has room for.
+    /// The same for the C header, between its two marks.
+    fn header_list(all: &[(String, u64)]) -> String {
+        let mut text = String::from("#define SRS_FUNCTIONS(X) \\\n");
+        for (name, signature) in all {
+            text.push_str(&format!("    X({name}, {signature:#018x}ULL) \\\n"));
+        }
+        text.push('\n');
+        text
+    }
+
+    const BEGIN: &str = "/* <functions> */\n";
+    const END: &str = "/* </functions> */";
+
+    /// If this fails, `abi.rs` has changed. Run it again with `SRS_WRITE=1` in the environment to
+    /// write the list and the C header anew, and see what has changed: a function that has
+    /// another number is another function to plugins built before, which are not loaded until
+    /// they are built again.
     #[test]
-    fn the_tables_are_read_whole() {
+    fn the_list_is_what_abi_rs_says() {
         let source = include_str!("abi.rs").replace("\r\n", "\n");
-        let entries = |of: &str| {
-            let from = source.split_once(&format!("pub struct {of} {{\n")).unwrap().1;
-            let body = from.split_once("\n}\n").unwrap().0;
-            body.lines().filter(|line| line.starts_with("    pub ")).count()
+        let all = functions_of(&source);
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let (list, header) = (dir.join("src/functions.rs"), dir.join("../../include/srs_plugin.h"));
+        let read = |path: &std::path::Path| std::fs::read_to_string(path).unwrap();
+        let in_header = |text: &str| {
+            let (before, rest) = text.split_once(BEGIN).expect("the header has the mark");
+            let (_, after) = rest.split_once(END).expect("the header has the end mark");
+            format!("{before}{BEGIN}{}{END}{after}", header_list(&all))
         };
-        let own = Shape::own();
-        assert_eq!(
-            (own.api.len() - 1, own.registrar.len() - 1),
-            (entries("Api"), entries("CRegistrar"))
-        );
-        assert!(own.api.len() > 40 && own.registrar.len() > 3, "{own:?}");
-        let mut all = own.api.clone();
-        all.sort_unstable();
-        all.dedup();
-        assert_eq!(all.len(), own.api.len());
+        if std::env::var_os("SRS_WRITE").is_some() {
+            let crlf = |was: &str, now: String| match was.contains("\r\n") {
+                true => now.replace('\n', "\r\n"),
+                false => now,
+            };
+            std::fs::write(&list, crlf(&read(&list), generated(&all))).unwrap();
+            let was = read(&header);
+            std::fs::write(&header, crlf(&was, in_header(&was.replace("\r\n", "\n")))).unwrap();
+        }
+        let said: Vec<(String, u64)> =
+            FUNCTIONS.iter().map(|(name, signature)| (name.to_string(), *signature)).collect();
+        assert_eq!(said, all, "functions.rs is not what abi.rs says: run with SRS_WRITE=1");
+        let header = read(&header).replace("\r\n", "\n");
+        assert_eq!(in_header(&header), header, "srs_plugin.h is not what abi.rs says");
+    }
+
+    /// Every entry of the table is a function, and each is another.
+    #[test]
+    fn the_table_is_read_whole() {
+        let source = include_str!("abi.rs").replace("\r\n", "\n");
+        let from = source.split_once("pub struct Api {\n").unwrap().1;
+        let body = from.split_once("\n}\n").unwrap().0;
+        let entries = body.lines().filter(|line| line.starts_with("    pub ")).count();
+        let all = functions_of(&source);
+        assert_eq!(all.len(), entries);
+        assert_eq!(size_of::<crate::abi::Api>(), all.len() * size_of::<usize>());
+        let mut names: Vec<&String> = all.iter().map(|(name, _)| name).collect();
+        let mut numbers: Vec<u64> = all.iter().map(|(_, signature)| *signature).collect();
+        names.sort();
+        names.dedup();
+        numbers.sort_unstable();
+        numbers.dedup();
+        assert_eq!((names.len(), numbers.len()), (all.len(), all.len()));
+        assert!(all.iter().all(|(name, _)| name.len() < 40), "a name is too long to list");
     }
 
     const BEFORE: &str = "pub const ABI_VERSION: u32 = 1;
         /// What it is for.
         pub type Fn = unsafe extern \"C\" fn(
             data: *mut c_void,
+            thing: *const CThing,
         ) -> HResult;
         #[repr(C)]
         pub struct CThing { pub size: u32, pub name: Str }
+        pub struct COther { pub size: u32 }
+        pub type Str = *const c_char;
         #[repr(C)]
         pub struct Api {
             pub struct_size: u32,
             /// Says something.
             pub log: unsafe extern \"C\" fn(handle: H, message: Str),
             pub ask: unsafe extern \"C\" fn(handle: H, cb: Option<Fn>) -> HResult,
+            pub other: unsafe extern \"C\" fn(handle: H, other: *const COther),
         }
-        pub struct CRegistrar { pub struct_size: u32, pub set_name: unsafe extern \"C\" fn(Str) }
         #[cfg(test)]
         mod tests { pub struct Other { pub a: u32 } }";
 
-    /// What a plugin built for `source` says of itself.
-    fn built_for(source: &str) -> CInterface {
-        let shape = Shape::of(source);
-        let mut said = CInterface::of("", "", "");
-        (said.api_count, said.api) = (shape.api.len() as u32 - 1, shape.api[shape.api.len() - 1]);
-        said.registrar_count = shape.registrar.len() as u32 - 1;
-        said.registrar = shape.registrar[shape.registrar.len() - 1];
-        said.rest = shape.rest;
-        said
+    /// Which functions of `after` are not what they are in `BEFORE`, or are not there.
+    fn changed(after: &str) -> Vec<String> {
+        let (before, after) = (functions_of(BEFORE), functions_of(after));
+        let same = |one: &&(String, u64)| !after.contains(one);
+        before.iter().filter(same).map(|(name, _)| name.clone()).collect()
     }
 
     #[test]
-    fn a_plugin_fits_an_srs_that_has_what_it_knows_where_it_knows_it() {
-        let before = Shape::of(BEFORE);
-        assert_eq!((before.api.len(), before.registrar.len()), (4, 3));
-        let plugin = built_for(BEFORE);
-        assert!(before.takes(&plugin));
+    fn a_function_is_another_only_when_something_of_it_changes() {
+        let names: Vec<String> = functions_of(BEFORE).into_iter().map(|(name, _)| name).collect();
+        assert_eq!(names, ["log", "ask", "other"]);
+        let none: [&str; 0] = [];
 
         // Comments, attributes and how the lines are broken say nothing.
         let same = BEFORE.replace("/// Says something.", "/// Logs.\n#[allow(unused)]");
         let same = same.replace("handle: H, message: Str", "\n handle: H,\n message: Str,\n");
-        assert_eq!(Shape::of(&same), before);
+        assert_eq!(changed(&same), none);
 
-        // More at the end of a table: what was built before goes on, and what is built for it
-        // needs an srs that has it.
-        let more = BEFORE.replace("-> HResult,\n        }", "-> HResult,\n pub new: Fn,\n }");
-        let after = Shape::of(&more);
-        assert_eq!(after.api.len(), 5);
-        assert!(after.takes(&plugin) && !before.takes(&built_for(&more)));
-
-        // An entry less, another in its place, or two the other way round.
-        let less = BEFORE.replace("pub log: unsafe extern \"C\" fn(handle: H, message: Str),", "");
-        let other = BEFORE.replace("pub log:", "pub say:");
-        let typed = BEFORE.replace("message: Str", "message: *const u8");
-        for changed in [&less, &other, &typed] {
-            assert_ne!(Shape::of(changed), before, "{changed}");
-            assert!(!Shape::of(changed).takes(&plugin), "{changed}");
+        // Where a function is, and what else there is: a function more, at the end or before
+        // the others, one less, two the other way round, a struct or a type that none names.
+        let log = "pub log: unsafe extern \"C\" fn(handle: H, message: Str),";
+        let more = BEFORE.replace(log, &format!("pub new: Fn,\n{log}\npub last: Fn,"));
+        let moved = BEFORE.replace(log, "").replace("pub other:", &format!("{log}\npub other:"));
+        let alone =
+            BEFORE.replace("pub struct COther", "pub struct CNew { a: u8 }\npub struct COther");
+        for after in [&more, &moved, &alone] {
+            assert_eq!(changed(after), none, "{after}");
         }
+        assert_eq!(changed(&BEFORE.replace(log, "")), ["log"]);
 
-        // What goes between the two is to be the same: a struct, a function type.
+        // What a function is: its name, what it takes and gives.
+        assert_eq!(changed(&BEFORE.replace("pub log:", "pub say:")), ["log"]);
+        assert_eq!(changed(&BEFORE.replace("message: Str", "message: *const u8")), ["log"]);
+        assert_eq!(
+            changed(&BEFORE.replace("-> HResult,\n            pub other", ",\npub other")),
+            ["ask"]
+        );
+
+        // And what it names, however far: a struct that a function type of it takes.
         let thing = BEFORE.replace("pub name: Str }", "pub name: Str, pub more: u32 }");
+        assert_eq!(changed(&thing), ["ask"]);
         let function = BEFORE.replace("data: *mut c_void,", "data: *mut c_void, more: u32,");
+        assert_eq!(changed(&function), ["ask"]);
+        assert_eq!(
+            changed(
+                &BEFORE.replace(
+                    "pub size: u32 }\n        pub type",
+                    "pub size: u64 }\n        pub type"
+                )
+            ),
+            ["other"]
+        );
+        // `Str` is named by two of them, also through `CThing`.
+        assert_eq!(changed(&BEFORE.replace("*const c_char", "*const u8")), ["log", "ask"]);
+
+        // Everything, when what is there comes to mean another thing.
         let version = BEFORE.replace("ABI_VERSION: u32 = 1", "ABI_VERSION: u32 = 2");
-        for changed in [&thing, &function, &version] {
-            assert!(!Shape::of(changed).takes(&plugin), "{changed}");
-        }
+        assert_eq!(changed(&version), names);
     }
 
     #[test]
-    fn a_dll_says_what_it_is_in_what_it_exports() {
+    fn a_dll_says_what_it_is_and_what_it_uses_in_what_it_exports() {
         let said = CInterface::of("hinata", "1.2.8", "https://example.com/update.json");
         let bytes: [u8; size_of::<CInterface>()] = unsafe { std::mem::transmute(said) };
         let read = CInterface::read(&bytes).unwrap();
         assert_eq!((read.name(), read.version()), ("hinata", "1.2.8"));
         assert_eq!(read.update_url(), "https://example.com/update.json");
-        assert_eq!((read.api_count, read.api, read.rest), (API_COUNT, API, REST));
+        assert_eq!(read.functions as usize, FUNCTIONS.len());
         assert_eq!(CInterface::of(&"n".repeat(99), "", "").name().len(), 63);
         // An earlier SDK that said less, and what is no such thing.
         let mut short = bytes[..48].to_vec();
         short[8..12].copy_from_slice(&48u32.to_le_bytes());
         let read = CInterface::read(&short).unwrap();
-        assert_eq!((read.api, read.name()), (API, ""));
+        assert_eq!((read.functions as usize, read.name()), (FUNCTIONS.len(), ""));
         assert!(CInterface::read(&bytes[..40]).is_none() && CInterface::read(&[0; 400]).is_none());
+
+        // The list, as it is in the file.
+        let list: [u8; size_of::<[CFunction; FUNCTIONS.len()]>()] =
+            unsafe { std::mem::transmute(LIST) };
+        let all = said.read_functions(&list).unwrap();
+        let want: Vec<(String, u64)> = FUNCTIONS.iter().map(|(n, s)| (n.to_string(), *s)).collect();
+        assert_eq!(all, want);
+        assert!(said.read_functions(&list[..list.len() - 1]).is_none());
     }
 }

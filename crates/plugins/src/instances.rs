@@ -51,6 +51,8 @@ pub struct Spec {
     pub category: Category,
     /// The DLL, for a plugin from one, which may be replaced.
     pub source: Option<loader::Source>,
+    /// Where the table of functions is that the code of the plugin has, see [`crate::functions`].
+    pub api: usize,
     pub init: InitFn,
     pub init_data: UserData,
 }
