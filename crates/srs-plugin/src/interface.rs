@@ -7,7 +7,7 @@
 //! says the function is, with every function type that it takes or gives. srs looks each one up
 //! by name, loads the DLL only if all are there and are what the plugin takes them for, and
 //! gives it a table of them in the order of the list as it registers
-//! ([`CRegistrar::api`](crate::abi::CRegistrar::api)). So neither side needs the other to have
+//! ([`RegisterFn`](crate::abi::RegisterFn)). So neither side needs the other to have
 //! its functions in some order, and a function or a type more is nothing to a plugin that does
 //! not use it. A function that is gone, or that is another now, is named in the log.
 //!
@@ -158,7 +158,7 @@ fn mix(mut number: u64, text: &str) -> u64 {
 }
 
 /// The declarations in `source`, each as one text without what does not count.
-fn items(source: &str) -> Vec<String> {
+pub(crate) fn items(source: &str) -> Vec<String> {
     let code = source.split("#[cfg(test)]").next().unwrap_or_default();
     let lines = code.lines().map(|line| line.split("//").next().unwrap_or_default().trim());
     let words = lines.filter(|line| !line.starts_with("#[")).flat_map(str::split_whitespace);
@@ -188,7 +188,7 @@ fn items(source: &str) -> Vec<String> {
 }
 
 /// The name of the struct that `item` declares, and its fields.
-fn fields(item: &str) -> Option<(&str, Vec<&str>)> {
+pub(crate) fn fields(item: &str) -> Option<(&str, Vec<&str>)> {
     let (name, body) = item.strip_prefix("struct ")?.strip_suffix('}')?.split_once('{')?;
     let (mut fields, mut depth, mut start) = (Vec::new(), 0, 0);
     for (at, c) in body.char_indices() {
@@ -334,6 +334,39 @@ mod tests {
         assert_eq!(found, ["use std::ffi::{c_char, c_void};"]);
     }
 
+    /// What `samples/functions.txt` starts with.
+    const BUILT_WITH: &str = "\
+# The functions of srs that plugins have been built with, each with what it was as a number.
+# A plugin lists those of its day in its DLL, and is loaded if srs has them all.
+#
+# A function that is new, or that is another now, gets a line here, which the test
+# `interface::tests::the_list_is_among_what_plugins_were_built_with` adds with SRS_WRITE=1.
+# No line goes by itself: a test of srs (`plugins::functions`) fails for one that srs has no
+# longer. So a function that plugins were built with stays, also when another plugin offers
+# it as it was, or its line is taken out of this file by hand, which says that the plugins
+# built with it are left out from then on.
+";
+
+    /// Every function of this SDK is in the list of those that plugins were built with, which
+    /// srs keeps having: see [`BUILT_WITH`].
+    #[test]
+    fn the_list_is_among_what_plugins_were_built_with() {
+        let all = functions_of(&include_str!("abi.rs").replace("\r\n", "\n"));
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("samples/functions.txt");
+        let was = std::fs::read_to_string(&path).unwrap_or_default().replace("\r\n", "\n");
+        let line = |(name, signature): &(String, u64)| format!("{name} {signature:#018x}");
+        let has = |function: &&(String, u64)| !was.lines().any(|known| known == line(function));
+        let new: Vec<String> = all.iter().filter(has).map(line).collect();
+        if std::env::var_os("SRS_WRITE").is_some() && !new.is_empty() {
+            let mut now = if was.is_empty() { BUILT_WITH.to_string() } else { was };
+            now.extend(new.iter().map(|line| format!("{line}\n")));
+            std::fs::write(&path, now).unwrap();
+            return;
+        }
+        assert!(new.is_empty(), "not in samples/functions.txt, run with SRS_WRITE=1: {new:?}");
+        assert!(was.starts_with(BUILT_WITH));
+    }
+
     /// Every entry of the table is a function, and each is another.
     #[test]
     fn the_table_is_read_whole() {
@@ -452,6 +485,10 @@ mod tests {
             size_of::<CInterface>(),
         ];
         assert_eq!(said, [0, 8, 12, 48, 112, 144, 400]);
+        // And what it exports to register takes the table and a handle, and nothing else.
+        type Register =
+            unsafe extern "C" fn(*const crate::abi::Api, *mut crate::abi::Handle) -> i32;
+        let _same: fn(Register) -> crate::abi::RegisterFn = |register| register;
         let listed = [offset_of!(CFunction, name), offset_of!(CFunction, signature)];
         assert_eq!((listed, size_of::<CFunction>()), ([0, 40], 48));
 

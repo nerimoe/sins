@@ -86,7 +86,7 @@ use std::time::{Duration, Instant};
 
 use settings::{Setting, Settings};
 
-use abi::{Api, CRegistrar, HResult, Handle};
+use abi::{Api, HResult, Handle};
 
 /// Why a plugin cannot start. Anything that is an error converts into it.
 #[derive(Debug)]
@@ -124,8 +124,8 @@ unsafe impl Sync for H {}
 /// The functions of srs as this plugin has them: its table, which srs gives it as it registers.
 static API: AtomicPtr<Api> = AtomicPtr::new(std::ptr::null_mut());
 
-/// Takes `api` for the functions of srs: what is in [`CRegistrar::api`], which
-/// [`Registrar::from_raw`] does by itself.
+/// Takes `api` for the functions of srs: what `srs_plugin_register` is called with
+/// ([`abi::RegisterFn`]), which [`export!`] does by itself.
 ///
 /// # Safety
 /// `api` has the functions of [`functions::FUNCTIONS`] in that order, and stays where it is.
@@ -654,10 +654,10 @@ impl Ctx {
         unsafe extern "C" fn call<F: Fn(&File, &mut Registrar<'_>) -> bool>(
             user_data: *mut c_void,
             file: abi::Str,
-            reg: *mut CRegistrar,
+            reg: *mut Handle,
         ) -> HResult {
             let file = File::parse(&CStr::from_ptr(file).to_string_lossy());
-            let mut registrar = Registrar::from_raw(&mut *reg);
+            let mut registrar = Registrar::from_raw(reg);
             match guard(user_data, false, |f: &F| f(&file, &mut registrar)) {
                 true => registrar.finish(),
                 false => abi::S_FALSE,
@@ -909,7 +909,8 @@ type Init = Box<dyn Fn(Ctx) -> Result<()> + Send + Sync>;
 /// Describes a plugin to srs. [`Plugin`] does this for you; you need this for loaders, see
 /// [`Ctx::add_loader`].
 pub struct Registrar<'a> {
-    raw: &'a mut CRegistrar,
+    raw: *mut Handle,
+    during: std::marker::PhantomData<&'a mut Handle>,
     /// What the plugin says of itself, which goes to srs as text once all is said.
     manifest: manifest::Manifest,
     /// And what there is as text already, see [`Self::plugin`].
@@ -919,11 +920,11 @@ pub struct Registrar<'a> {
 
 impl Registrar<'_> {
     /// # Safety
-    /// `raw` must point to a valid [`CRegistrar`] for the duration of `'a`.
-    pub unsafe fn from_raw<'a>(raw: &'a mut CRegistrar) -> Registrar<'a> {
-        bind(raw.api);
+    /// `raw` is what srs called an [`abi::RegisterFn`] or an [`abi::LoaderFn`] with, and `'a` is
+    /// no longer than that call.
+    pub unsafe fn from_raw<'a>(raw: *mut Handle) -> Registrar<'a> {
         let (manifest, written) = (manifest::Manifest::default(), String::new());
-        Registrar { raw, manifest, written, init: None }
+        Registrar { raw, during: std::marker::PhantomData, manifest, written, init: None }
     }
 
     /// Registers what has been said, if it has an `init`: whoever made this with
@@ -933,7 +934,9 @@ impl Registrar<'_> {
             return abi::S_OK;
         };
         let manifest = c_str(&format!("{}{}", self.manifest.text(), self.written));
-        unsafe { (self.raw.add_plugin)(self.raw.opaque, manifest.as_ptr(), Some(init), init_data) }
+        unsafe {
+            (H(self.raw).api().add_plugin)(self.raw, manifest.as_ptr(), Some(init), init_data)
+        }
     }
 
     /// Registers a plugin that has its manifest as text, and its `init` as a function: for a
@@ -1846,20 +1849,22 @@ pub unsafe fn run_init(ctx: *mut Handle, init: impl FnOnce(Ctx) -> Result<()>) -
     }
 }
 
-/// Runs a plugin's `register` callback against the [`CRegistrar`].
+/// Runs a plugin's `register` callback with what `srs_plugin_register` got.
 ///
 /// # Safety
-/// `reg` must be the valid pointer passed to `srs_plugin_register`.
+/// `api` and `reg` are what srs called `srs_plugin_register` with.
 #[doc(hidden)]
 pub unsafe fn run_register(
-    reg: *mut CRegistrar,
+    api: *const Api,
+    reg: *mut Handle,
     default_version: &str,
     register: impl FnOnce(&mut Registrar<'_>),
 ) -> HResult {
-    if reg.is_null() {
+    if api.is_null() || reg.is_null() {
         return abi::E_FAIL;
     }
-    let mut registrar = Registrar::from_raw(&mut *reg);
+    bind(api);
+    let mut registrar = Registrar::from_raw(reg);
     if !default_version.is_empty() {
         registrar.version(default_version);
     }
@@ -1887,9 +1892,10 @@ macro_rules! export_fn {
 
         #[unsafe(no_mangle)]
         pub unsafe extern "C" fn srs_plugin_register(
-            reg: *mut $crate::abi::CRegistrar,
+            api: *const $crate::abi::Api,
+            reg: *mut $crate::abi::Handle,
         ) -> $crate::abi::HResult {
-            unsafe { $crate::run_register(reg, env!("CARGO_PKG_VERSION"), $register) }
+            unsafe { $crate::run_register(api, reg, env!("CARGO_PKG_VERSION"), $register) }
         }
     };
 }

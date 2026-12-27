@@ -1,0 +1,54 @@
+# The functions of srs that plugins have been built with, each with what it was as a number.
+# A plugin lists those of its day in its DLL, and is loaded if srs has them all.
+#
+# A function that is new, or that is another now, gets a line here, which the test
+# `interface::tests::the_list_is_among_what_plugins_were_built_with` adds with SRS_WRITE=1.
+# No line goes by itself: a test of srs (`plugins::functions`) fails for one that srs has no
+# longer. So a function that plugins were built with stays, also when another plugin offers
+# it as it was, or its line is taken out of this file by hand, which says that the plugins
+# built with it are left out from then on.
+log 0xddbabd53eebed10a
+plugin_name 0xf22b3f7fa669d5e8
+plugin_id 0x9e484d5976d6d0f0
+open_service 0x5644fcf72e7885b8
+close_service 0x2524542e8701d3d1
+resolve_service 0xce6e88db2bc316e6
+has_member 0xd03855c4c3ce1d01
+add_state 0xf6d596aaa0c1c154
+open_state 0xc276639266aba4dd
+state_close 0xbb542dc1e798f296
+state_set 0x4bce4cc4bcfa6dc9
+state_release 0xdc4de30b12d92311
+state_value 0x37769ee24e94e526
+state_sources 0x322c38a544864681
+state_subscribe 0xc9de4a477b7e09f1
+state_has_subscribers 0x712dac1bf8fe409b
+state_unsubscribe 0x04949c6948da9eda
+subscription_feeds 0xf4c1b3edf3b38bcf
+state_forward 0xda8fbc8f52f07a56
+state_unforward 0x5a70359e9acdce7e
+add_ref 0x80f699b0ebceaaac
+set_descriptor 0x8457c3b6e1b1f106
+add_hook 0x2b934468549ebdec
+get_hook 0xbbc7fe1a7f0ae5bc
+hook_attach 0x513c23ab67495f7b
+hook_count 0x18d28678203a5738
+hook_rev 0x0a5a11062d65590f
+hook_run 0x16206743a5a11dc0
+hook_detach_stuck 0x1b7117828687ca9e
+hook_detach 0x8bf1f3e716f95b85
+add_device 0x055d0a0f6e1e9f09
+hook_mirror 0xd89f932cc918380b
+add_plugin 0x0a79fc921da73aed
+add_loader 0xc6a5822ba8a36898
+on_stop 0x6fab0b7ec0040ea0
+is_stopping 0xfd8c7b4c5fad70cb
+when 0xae6f22daedcfb8f5
+get_setting 0xdc2e65bd251837c1
+setting_keys 0xb164542500f8798d
+on_update 0x18083df8ec3c522a
+wait_for_changes 0x64903ba581d50960
+graph 0x969213aed56599f0
+on_topology 0xcb683da03f39a91a
+describe_settings 0x5569771faef361ce
+unused_settings 0xf71d24ca7bfeeb2f

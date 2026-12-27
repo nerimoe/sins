@@ -15,9 +15,9 @@
            "en = ['Port', 'The COM port of the reader.']\n"
            "ja = ['...', '...']\n"; // Any number of languages, in UTF-8
 
-       SRS_EXPORT HRESULT srs_plugin_register(srs_registrar *reg)
+       SRS_EXPORT HRESULT srs_plugin_register(const srs_api *api, srs_registrar *reg)
        {
-           return srs_register(reg, manifest, my_init, NULL);
+           return srs_register(api, reg, manifest, my_init, NULL);
        }
 
    The manifest says which services the plugin uses and provides, and what its settings are.
@@ -119,6 +119,9 @@ typedef struct srs_subscription srs_subscription;
 typedef struct srs_forward srs_forward;
 typedef struct srs_hook srs_hook;
 typedef struct srs_hook_ref srs_hook_ref;
+/* What a plugin is registered with, in `srs_plugin_register` and in a `srs_loader_fn`, while
+   that runs. */
+typedef struct srs_registrar srs_registrar;
 
 /* One command. Framing, escaping and checksums are already handled. */
 typedef struct srs_command srs_command;
@@ -205,17 +208,8 @@ typedef void (*srs_topology_fn)(void *user_data, uint64_t seq);
 /* Optional destructor called once when a subscription ends (`srs_state_unsubscribe` or plugin stop). */
 typedef void (*srs_drop_fn)(void *user_data);
 
-/* What `srs_plugin_register` and a `srs_loader_fn` get to register a plugin with, see
-   srs_register. */
-typedef struct srs_registrar {
-    void *opaque; /* For the function below */
-    /* The functions that whoever registers here lists, in the order of that list: for a plugin
-       DLL, those of its `srs_plugin_functions`. It stays where it is. See srs_plugin_api. */
-    const srs_api *api;
-    HRESULT (*add_plugin)(void *opaque, const char *manifest, srs_init_fn init, void *init_data);
-} srs_registrar;
-
-/* Return S_OK after registering a plugin in `reg`, or S_FALSE if you don't know this file.
+/* Return S_OK after registering a plugin with `reg` (srs_add_plugin), or S_FALSE if you don't
+   know this file.
    `file` is a file in the plugins folder, as lines: its path, absolute and in UTF-8, and then
    what it exports, if it is a DLL. Only valid during the call. */
 typedef HRESULT (*srs_loader_fn)(void *user_data, const char *file, srs_registrar *reg);
@@ -269,6 +263,7 @@ struct srs_api {
     srs_hook *(*add_device)(srs_exported *, const char *id, const char *spec);
     HRESULT (*hook_mirror)(srs_hook_ref *, const char *name, const char *spec, srs_state *state);
 
+    HRESULT (*add_plugin)(srs_registrar *, const char *manifest, srs_init_fn init, void *init_data);
     HRESULT (*add_loader)(srs_ctx *, srs_loader_fn, void *user_data);
     HRESULT (*on_stop)(void *handle, srs_stop_fn, void *user_data); /* Any handle */
     int32_t (*is_stopping)(void *handle);                     /* Any handle */
@@ -289,7 +284,8 @@ struct srs_api {
                                const char *const *dropped, size_t dropped_count);
 };
 
-/* The functions of srs as this plugin has them, which srs_register takes from the registrar. */
+/* The functions of srs as this plugin has them: what `srs_plugin_register` is called with,
+   which srs_register keeps here. */
 __declspec(selectany) const srs_api *srs_plugin_api = NULL;
 
 /* ---- Basics ---- */
@@ -770,9 +766,10 @@ static inline void srs_reply(srs_command *cmd, const void *data, size_t len)
 
 /* ---- Registration & Global Services ---- */
 
-/* Registers the plugin, in `srs_plugin_register`: `manifest` says what it is, and `init` runs once
-   all the services that it uses are there, and again if the plugin is started again after it was
-   stopped. The manifest is TOML. All of it may be left out:
+/* Registers a plugin with `reg`: `manifest` says what it is, and `init` runs once all the
+   services that it uses are there, and again if the plugin is started again after it was
+   stopped. A DLL does this with srs_register, and a loader (srs_add_loader) with this, for the
+   plugins that it makes of other files. The manifest is TOML. All of it may be left out:
 
        min_srs = "0.5.0"          # the first version of srs that it runs with
        games = ["SDEZ"]           # the games that it is for, any without it
@@ -813,18 +810,27 @@ static inline void srs_reply(srs_command *cmd, const void *data, size_t len)
 
    The name of the plugin, its version and the URL of its update manifest (see "Updates" in
    docs/plugins.md) are SRS_PLUGIN_NAME, SRS_PLUGIN_VERSION and SRS_PLUGIN_UPDATE_URL, defined
-   before this header is included, and not in the manifest. A loader (srs_add_loader) registers
-   the plugins that it makes of other files the same way, with `name`, `version` and `update_url`
-   in the manifest. */
-static inline HRESULT srs_register(
+   before this header is included, and not in the manifest. A loader says them in the manifest of
+   what it registers, as `name`, `version` and `update_url`. */
+static inline HRESULT srs_add_plugin(
         srs_registrar *reg, const char *manifest, srs_init_fn init, void *init_data)
 {
-    if (reg == NULL) {
+    return srs_plugin_api->add_plugin(reg, manifest, init, init_data);
+}
+
+/* Registers the plugin of this DLL, in `srs_plugin_register`, with what that is called with:
+   `api` are the functions of srs that the DLL lists, which every function of this header calls
+   from then on. The rest is as for srs_add_plugin. */
+static inline HRESULT srs_register(
+        const srs_api *api, srs_registrar *reg, const char *manifest, srs_init_fn init,
+        void *init_data)
+{
+    if (api == NULL || reg == NULL) {
         return E_FAIL;
     }
 
-    srs_plugin_api = reg->api;
-    return reg->add_plugin(reg->opaque, manifest, init, init_data);
+    srs_plugin_api = api;
+    return srs_add_plugin(reg, manifest, init, init_data);
 }
 
 /* Opens a service that the plugin has in `provides` of its manifest. One declared with a
@@ -1288,7 +1294,8 @@ static inline HRESULT srs_device_mirror(
     X(hook_detach, 0x8bf1f3e716f95b85ULL) \
     X(add_device, 0x055d0a0f6e1e9f09ULL) \
     X(hook_mirror, 0xd89f932cc918380bULL) \
-    X(add_loader, 0xeea22b516e045bcbULL) \
+    X(add_plugin, 0x0a79fc921da73aedULL) \
+    X(add_loader, 0xc6a5822ba8a36898ULL) \
     X(on_stop, 0x6fab0b7ec0040ea0ULL) \
     X(is_stopping, 0xfd8c7b4c5fad70cbULL) \
     X(when, 0xae6f22daedcfb8f5ULL) \
@@ -1342,5 +1349,6 @@ __declspec(selectany) const srs_dll_interface srs_plugin_interface = {
 };
 #endif
 
-/* Export `srs_plugin_register(srs_registrar *reg)` from your DLL using `SRS_EXPORT`. */
-typedef HRESULT (*srs_register_fn)(srs_registrar *reg);
+/* Export `srs_plugin_register(const srs_api *api, srs_registrar *reg)` from your DLL using
+   `SRS_EXPORT`. `api` stays where it is for as long as srs runs, `reg` is for the call. */
+typedef HRESULT (*srs_register_fn)(const srs_api *api, srs_registrar *reg);

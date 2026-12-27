@@ -58,8 +58,7 @@ pub struct Context {
 
 impl Context {
     pub fn new(bus: &'static Bus, doc: Arc<TomlDoc>, game_id: &str) -> Self {
-        // What is part of srs calls srs as plugins do, with the table of srs itself.
-        unsafe { srs_plugin::bind(&API) };
+        bind();
         Self {
             bus,
             doc: RwLock::new(doc),
@@ -162,8 +161,6 @@ impl Live {
 #[derive(Clone)]
 pub struct Loader {
     pub plugin: Arc<Plugin>,
-    /// Where the table of functions is that its code has, which is that of what it registers.
-    pub api: usize,
     pub callback: LoaderFn,
     pub user_data: UserData,
 }
@@ -201,6 +198,7 @@ static API: Api = Api {
     hook_detach,
     add_device,
     hook_mirror,
+    add_plugin: crate::loader::add_plugin,
     add_loader,
     on_stop,
     is_stopping,
@@ -218,6 +216,12 @@ static API: Api = Api {
 /// The functions that srs has for plugins, as its own table.
 pub(crate) fn api() -> &'static Api {
     &API
+}
+
+/// What is part of srs calls srs as plugins do, with the table of srs itself: this is to be done
+/// before any of it does.
+pub(crate) fn bind() {
+    unsafe { srs_plugin::bind(&API) };
 }
 
 /// A handle together with what it stands for and whose it is.
@@ -344,8 +348,6 @@ pub struct CtxState {
     pub imports: Arc<[String]>,
     /// If it is another instance of this plugin, see `Spec`.
     pub copy_of: Option<Arc<str>>,
-    /// The table of functions that its code has, see `Spec`.
-    pub api: usize,
 }
 
 pub fn make_ctx(
@@ -363,7 +365,6 @@ pub fn make_ctx(
         provides: provides.to_vec().into(),
         imports: spec.uses.clone().into(),
         copy_of: spec.copy_of.as_deref().map(Arc::from),
-        api: spec.api,
     };
     make(plugin, state)
 }
@@ -1162,8 +1163,7 @@ unsafe extern "C" fn add_loader(
     let (plugin, user_data) = (ctx.plugin.clone(), UserData(user_data));
     let context = ctx.inner.context;
     let owner = plugin.clone();
-    let api = ctx.inner.api;
-    context.loaders.lock().unwrap().push(Loader { plugin, api, callback, user_data });
+    context.loaders.lock().unwrap().push(Loader { plugin, callback, user_data });
     owner.clone().own(move || {
         context.loaders.lock().unwrap().retain(|loader| !Arc::ptr_eq(&loader.plugin, &owner));
     });
@@ -1216,7 +1216,6 @@ unsafe extern "C" fn when(
         game_files: Vec::new(),
         category: Default::default(),
         source: None,
-        api: ctx.inner.api,
         init,
         init_data: UserData(user_data),
     };

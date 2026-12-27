@@ -71,6 +71,28 @@ mod tests {
         assert_eq!(table(&some).unwrap(), want);
     }
 
+    /// A plugin built before lists the functions of its day, which
+    /// `srs-plugin/samples/functions.txt` has all: srs goes on having each as it was.
+    #[test]
+    fn what_plugins_were_built_with_is_still_there() {
+        let text = include_str!("../../srs-plugin/samples/functions.txt");
+        let functions = text.lines().filter(|line| !line.starts_with('#') && !line.is_empty());
+        let mut seen = 0;
+        for line in functions {
+            let (name, number) = line.split_once(" 0x").expect(line);
+            let function = (name.to_string(), u64::from_str_radix(number, 16).expect(line));
+            if let Err(why) = table(&[function]) {
+                panic!(
+                    "{line}: {why}\nPlugins that are built use this function: have it as it \
+                     was, or take its line out of srs-plugin/samples/functions.txt, which says \
+                     that such plugins are left out from now on"
+                );
+            }
+            seen += 1;
+        }
+        assert!(seen >= FUNCTIONS.len());
+    }
+
     #[test]
     fn a_function_that_is_not_there_is_named() {
         let mut list = listed();

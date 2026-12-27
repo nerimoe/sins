@@ -13,7 +13,7 @@ use windows_sys::Win32::System::LibraryLoader::{
 };
 
 use bus::{Bus, PluginOrder};
-use srs_plugin::abi::{Api, CRegistrar, InitFn, RegisterFn, Str, E_FAIL};
+use srs_plugin::abi::{Api, Handle, InitFn, RegisterFn, Str, E_FAIL};
 use srs_plugin::interface::{self, CInterface};
 use srs_plugin::plugin::register;
 use srs_plugin::Registrar;
@@ -222,36 +222,32 @@ struct Registered {
     init: Option<(InitFn, UserData)>,
 }
 
-unsafe extern "C" fn reg_register(
-    opaque: *mut c_void,
+/// `Api::add_plugin`: `reg` is the [`Registered`] that whoever registers was called with.
+pub(crate) unsafe extern "C" fn add_plugin(
+    reg: *mut Handle,
     manifest: Str,
     init: Option<InitFn>,
     init_data: *mut c_void,
 ) -> HRESULT {
-    let state = &mut *(opaque as *mut Registered);
     // One plugin is registered at a time, and it can start.
-    let (Some(init), None) = (init, &state.init) else {
+    let (Some(state), Some(init)) = (reg.cast::<Registered>().as_mut(), init) else {
         return E_FAIL;
     };
+    if state.init.is_some() {
+        return E_FAIL;
+    }
     state.manifest = text(manifest);
     state.init = Some((init, UserData(init_data)));
     S_OK
 }
 
-/// What a plugin registers with, into `state`. `api` is the table of whoever's code that is.
-fn make_c_registrar(state: &mut Registered, api: *const Api) -> CRegistrar {
-    CRegistrar { opaque: (state as *mut Registered).cast(), api, add_plugin: reg_register }
-}
-
-/// The plugin that `state` has, which comes from `file`, and whose code has the table `api`.
-fn spec_from_state(
-    order: PluginOrder,
-    file: String,
-    api: *const Api,
-    state: Registered,
-) -> Result<Spec, String> {
+/// The plugin that `state` has, which comes from `file`.
+fn spec_from_state(order: PluginOrder, file: String, state: Registered) -> Result<Spec, String> {
     let (init, init_data) = state.init.ok_or("it has no init")?;
     let said = manifest::read(&state.manifest)?;
+    if parse_version(&said.min_srs) > crate::host::SRS_VERSION {
+        return Err(format!("it needs srs {} or newer", said.min_srs));
+    }
     let file = if file.is_empty() { said.name.clone() } else { file };
     for key in &said.unknown {
         dprintf!("Plugins: {file} says '{key}' of itself, which this srs does not know\n");
@@ -272,7 +268,6 @@ fn spec_from_state(
         game_files: said.game_files,
         category: said.category,
         source: None,
-        api: api as usize,
         init,
         init_data,
     })
@@ -281,16 +276,14 @@ fn spec_from_state(
 fn collect_registration(
     order: PluginOrder,
     file: String,
-    api: *const Api,
-    run: impl FnOnce(&mut CRegistrar) -> HRESULT,
+    run: impl FnOnce(*mut Handle) -> HRESULT,
 ) -> Result<Spec, String> {
     let mut state = Registered::default();
-    let mut c_reg = make_c_registrar(&mut state, api);
-    let hr = run(&mut c_reg);
+    let hr = run((&raw mut state).cast());
     if hr != S_OK {
         return Err(format!("register returned 0x{:08x}", hr as u32));
     }
-    spec_from_state(order, file, api, state)
+    spec_from_state(order, file, state)
 }
 
 /// How to start a plugin that is part of this program.
@@ -302,8 +295,9 @@ pub(crate) fn collect_builtin(
     order: PluginOrder,
     register: impl FnOnce(&mut Registrar<'_>),
 ) -> Spec {
-    collect_registration(order, String::new(), crate::host::api(), |c_reg| {
-        let mut reg = unsafe { Registrar::from_raw(c_reg) };
+    crate::host::bind();
+    collect_registration(order, String::new(), |reg| {
+        let mut reg = unsafe { Registrar::from_raw(reg) };
         register(&mut reg);
         reg.finish()
     })
@@ -359,8 +353,7 @@ pub fn register_copy(path: &Path, order: PluginOrder) -> Result<Spec, String> {
     let api = Vec::leak(table).as_ptr().cast::<Api>();
     let lib = Library::load_copy(path)?;
     let register = unsafe { lib.symbol::<RegisterFn>(REGISTER) }.ok_or("it has no register")?;
-    let registered = |c_reg: &mut CRegistrar| unsafe { register(c_reg) };
-    let spec = collect_registration(order, file_name(path), api, registered)?;
+    let spec = collect_registration(order, file_name(path), |reg| unsafe { register(api, reg) })?;
     identified(spec, &said)
 }
 
@@ -395,17 +388,15 @@ pub fn load_hosted(loader: &Loader, file: &Unknown) -> HostedLoad {
         return HostedLoad::Unknown;
     };
     let mut state = Registered::default();
-    // It is the code of the loader that registers, and that runs what it registers.
-    let api = loader.api as *const Api;
-    let mut c_reg = make_c_registrar(&mut state, api);
-    let hr = unsafe { (loader.callback)(loader.user_data.get(), said.as_ptr(), &mut c_reg) };
+    let reg = (&raw mut state).cast();
+    let hr = unsafe { (loader.callback)(loader.user_data.get(), said.as_ptr(), reg) };
     if hr != S_OK {
         return HostedLoad::Unknown;
     }
     if state.init.is_none() {
         return HostedLoad::Ignored;
     }
-    match spec_from_state(file.order, file_name(&file.path), api, state) {
+    match spec_from_state(file.order, file_name(&file.path), state) {
         Ok(spec) => HostedLoad::Spec(Box::new(spec)),
         Err(why) => {
             dprintf!("Plugins: {} is not used: {why}\n", file.file_name());
@@ -503,11 +494,14 @@ pub fn look(
     };
     match dll {
         Dll::Exports { names, native } if names.iter().any(|e| e == REGISTER) => {
-            match (native, fits(&bytes)) {
-                (false, _) => Err("it is not a 64-bit DLL".to_string()),
-                (true, Ok(_)) => load_native(&path, order).map(|plugin| (vec![plugin], Vec::new())),
-                // A loader may know how to run a plugin of another interface.
-                (true, Err(why)) => {
+            if !native {
+                return Err("it is not a 64-bit DLL".to_string());
+            }
+            match fits(&bytes).and_then(|_| load_native(&path, order)) {
+                Ok(plugin) => Ok((vec![plugin], Vec::new())),
+                // A loader may know how to run it, and a version of it that this srs does load
+                // may come as an update.
+                Err(why) => {
                     let (why, said) = (Some(why), said(&bytes));
                     Ok((Vec::new(), vec![Unknown { path, exports: names, order, why, said }]))
                 }
@@ -724,6 +718,24 @@ mod tests {
             reg.name(name);
             reg.on_init(|_| Ok(()));
         })
+    }
+
+    /// A plugin says from which srs on it runs, and one that is for a later srs is not taken:
+    /// like a DLL that uses a function that is not there, it may come back as an update.
+    #[test]
+    fn a_plugin_that_needs_a_later_srs_is_not_taken() {
+        crate::host::bind();
+        let registered = |min_srs: &str| {
+            collect_registration(PluginOrder::external(0, 0), "x.dll".into(), |reg| {
+                let mut reg = unsafe { Registrar::from_raw(reg) };
+                reg.name("x").min_srs(min_srs);
+                reg.on_init(|_| Ok(()));
+                reg.finish()
+            })
+        };
+        assert_eq!(registered("99.0.0").err().as_deref(), Some("it needs srs 99.0.0 or newer"));
+        assert_eq!(registered(env!("CARGO_PKG_VERSION")).map(|spec| spec.name), Ok("x".into()));
+        assert!(registered("").is_ok());
     }
 
     /// Users read about every setting that is written to their config, in their language.

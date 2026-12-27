@@ -418,9 +418,9 @@ fn latest_message(name: &str, version: &str, lang: &str) -> String {
 fn unused_message(name: &str, version: &str, lang: &str) -> String {
     text!(
         lang,
-        en = "{name} {version} is not for this version of srs, and no later version of it is there yet",
-        zh = "{name} {version} 不适用于此版本的 srs，目前还没有更新的版本",
-        ja = "{name} {version} はこのバージョンの srs では使えず、より新しいバージョンもまだありません",
+        en = "{name} {version} is not for this version of srs, and no version of it that is for it is there yet",
+        zh = "{name} {version} 不适用于此版本的 srs，目前还没有适用的版本",
+        ja = "{name} {version} はこのバージョンの srs では使えず、使えるバージョンもまだありません",
     )
 }
 
@@ -567,6 +567,7 @@ impl Drop for HInternet {
     }
 }
 
+/// A build that an update manifest offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Manifest {
     version: String,
@@ -574,13 +575,37 @@ struct Manifest {
     sha256: String,
     target: Option<String>,
     commit: String,
+    /// The first version of srs that runs it, if it says. Empty: any.
+    min_srs: String,
 }
 
 impl Manifest {
-    fn parse(raw: &[u8], kind: Kind) -> std::result::Result<Self, String> {
+    /// The builds that a manifest offers, in its order: the one that it is itself, and then
+    /// those of its `builds`, each with the same keys. What cannot be read of them is left out,
+    /// as a later srs may know more of it; `Err` if nothing is left.
+    fn parse(raw: &[u8], kind: Kind) -> std::result::Result<Vec<Self>, String> {
         let json: Value =
             serde_json::from_slice(raw).map_err(|e| format!("invalid manifest JSON: {e}"))?;
         let obj = json.as_object().ok_or_else(|| "manifest JSON must be an object".to_string())?;
+        let more = obj.get("builds").and_then(Value::as_array).into_iter().flatten();
+        let all = std::iter::once(obj).chain(more.filter_map(Value::as_object));
+        let (mut builds, mut why) = (Vec::new(), None);
+        for build in all {
+            match Self::build(build, kind) {
+                Ok(build) => builds.push(build),
+                Err(e) => why = why.or(Some(e)),
+            }
+        }
+        match (builds.is_empty(), why) {
+            (true, Some(why)) => Err(why),
+            _ => Ok(builds),
+        }
+    }
+
+    fn build(
+        obj: &serde_json::Map<String, Value>,
+        kind: Kind,
+    ) -> std::result::Result<Self, String> {
         let get_str = |key: &str| {
             obj.get(key).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty())
         };
@@ -600,7 +625,26 @@ impl Manifest {
             }
         }
         let commit = get_str("commit").unwrap_or_default().to_string();
-        Ok(Self { version, url, sha256, target, commit })
+        let min_srs = get_str("min_srs").unwrap_or_default().to_string();
+        Ok(Self { version, url, sha256, target, commit, min_srs })
+    }
+
+    /// The one of `builds` to have with the srs of version `srs`: the latest that it runs, and
+    /// of two of the same version the one that the manifest has first.
+    fn choose(builds: Vec<Self>, srs: crate::host::Version) -> Option<Self> {
+        let runs = |build: &Self| crate::loader::parse_version(&build.min_srs) <= srs;
+        let version = |build: &Self| SemVer::parse(&build.version).ok().map(|v| v.base());
+        let mut best: Option<Self> = None;
+        for build in builds.into_iter().filter(runs) {
+            let later = match (version(&build), best.as_ref().and_then(version)) {
+                (Some(this), Some(best)) => this > best,
+                (this, best) => this.is_some() && best.is_none(),
+            };
+            if later {
+                best = Some(build);
+            }
+        }
+        best
     }
 }
 
@@ -1373,11 +1417,14 @@ fn check_plugin(
 pub const CHECK_PLUGIN_ARG: &str = "--check-plugin";
 
 /// What srs.exe prints for [`CHECK_PLUGIN_ARG`], as JSON: the name and version the plugin DLL at
-/// `path` registers, from a copy that is loaded but not started, or as `error` why this srs does
-/// not load it.
+/// `path` registers, and the first version of srs that it says it runs with (`min_srs`, empty
+/// if it says none), from a copy that is loaded but not started, or as `error` why this srs does
+/// not load it. Whoever publishes the plugin has what its update manifest is to say from this.
 pub fn describe_plugin(path: &Path) -> String {
     match crate::loader::register_copy(path, bus::PluginOrder::external(0, 0)) {
-        Ok(spec) => serde_json::json!({ "name": spec.name, "version": spec.version }),
+        Ok(spec) => serde_json::json!({
+            "name": spec.name, "version": spec.version, "min_srs": spec.min_srs
+        }),
         Err(why) => serde_json::json!({ "error": why }),
     }
     .to_string()
@@ -1556,9 +1603,17 @@ fn apply_update(
     let current_ver = SemVer::parse(&target.version)?;
     let raw_manifest =
         http_get(&mirrored(mirror, &target.manifest), MAX_MANIFEST_BYTES, cancel, stop)?;
-    let manifest = Manifest::parse(&raw_manifest, target.kind)?;
+    let builds = Manifest::parse(&raw_manifest, target.kind)?;
+    // What needs a later srs is not downloaded at all.
+    let Some(manifest) = Manifest::choose(builds, crate::host::SRS_VERSION) else {
+        return Ok(None);
+    };
     let remote_ver = SemVer::parse(&manifest.version)?;
-    if !should_update(&manifest, &remote_ver, &current_ver, &target.commit, Some(&target.path)) {
+    // In place of a plugin that this srs does not load, an earlier version that it does.
+    let earlier = target.unused && remote_ver.base() < current_ver.base();
+    let update = earlier
+        || should_update(&manifest, &remote_ver, &current_ver, &target.commit, Some(&target.path));
+    if !update {
         return Ok(None);
     }
     told(Progress::Found(&manifest.version));
@@ -1760,6 +1815,7 @@ mod tests {
             sha256: sha256.into(),
             target: Some(CURRENT_TARGET.into()),
             commit: commit.into(),
+            min_srs: String::new(),
         };
 
         assert!(!should_update(
@@ -1807,7 +1863,7 @@ mod tests {
         assert!(verify_pe(b"not-a-pe", Kind::Exe).is_err());
 
         let good = br#"{"version":"0.2.0","url":"https://example.com/srs.exe","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","target":"x86_64-pc-windows-msvc","commit":"abcdef12"}"#;
-        let m = Manifest::parse(good, Kind::Exe).unwrap();
+        let m = &Manifest::parse(good, Kind::Exe).unwrap()[0];
         assert_eq!(m.version, "0.2.0");
         assert_eq!(m.commit, "abcdef12");
 
@@ -1819,7 +1875,7 @@ mod tests {
     fn plugin_manifests_take_any_x64_windows_target() {
         let sha = "0".repeat(64);
         let gnu = manifest_json("1.2.0", "ext.dll", &sha, "x86_64-pc-windows-gnu");
-        let m = Manifest::parse(&gnu, Kind::Plugin).unwrap();
+        let m = &Manifest::parse(&gnu, Kind::Plugin).unwrap()[0];
         assert_eq!((m.version.as_str(), m.url.as_str()), ("1.2.0", "ext.dll"));
         assert!(Manifest::parse(&gnu, Kind::Exe).is_err());
         let msvc = manifest_json("1.2.0", "ext.dll", &sha, "x86_64-pc-windows-msvc");
@@ -1834,6 +1890,39 @@ mod tests {
     }
 
     #[test]
+    fn of_the_builds_of_a_manifest_the_latest_that_this_srs_runs_is_taken() {
+        let sha = "0".repeat(64);
+        let manifest = serde_json::json!({
+            "version": "2.0.0", "url": "new.dll", "sha256": sha, "min_srs": "1.3.0",
+            "builds": [
+                { "version": "1.2.1", "url": "fix.dll", "sha256": sha, "min_srs": "1.0.0" },
+                { "version": "1.2.0", "url": "old.dll", "sha256": sha },
+                // One for another machine, and one that says something this srs cannot read.
+                { "version": "9.0.0", "url": "x86.dll", "sha256": sha, "target": "i686-pc-windows-msvc" },
+                { "version": "9.1.0", "sha256": sha, "from": ["a", "b"] },
+                "and what is no build at all"
+            ],
+            "what a later srs knows": true
+        })
+        .to_string();
+        let builds = Manifest::parse(manifest.as_bytes(), Kind::Plugin).unwrap();
+        let versions: Vec<&str> = builds.iter().map(|build| build.version.as_str()).collect();
+        assert_eq!(versions, ["2.0.0", "1.2.1", "1.2.0"]);
+        let taken = |srs| Manifest::choose(builds.clone(), srs).map(|build| build.url);
+        assert_eq!(taken((1, 3, 0)).as_deref(), Some("new.dll"));
+        assert_eq!(taken((1, 2, 9)).as_deref(), Some("fix.dll"));
+        assert_eq!(taken((0, 9, 0)).as_deref(), Some("old.dll"));
+        // None of them: nothing is downloaded.
+        let needs =
+            serde_json::json!({ "version": "2", "url": "a", "sha256": sha, "min_srs": "9.0.0" });
+        let builds = Manifest::parse(needs.to_string().as_bytes(), Kind::Plugin).unwrap();
+        assert_eq!(Manifest::choose(builds, (1, 0, 0)), None);
+        // A manifest that only has what cannot be read says so.
+        let none = serde_json::json!({ "version": "2", "builds": [{ "url": "a" }] }).to_string();
+        assert!(Manifest::parse(none.as_bytes(), Kind::Plugin).is_err());
+    }
+
+    #[test]
     fn plugins_are_compared_by_the_version_they_report() {
         let make = |version: &str, sha256: &str| Manifest {
             version: version.into(),
@@ -1841,6 +1930,7 @@ mod tests {
             sha256: sha256.into(),
             target: None,
             commit: String::new(),
+            min_srs: String::new(),
         };
         let current = SemVer::parse("1.2.4").unwrap();
         let check = |m: &Manifest, dll: Option<&Path>| {
@@ -1914,6 +2004,45 @@ mod tests {
         let left: Vec<_> =
             std::fs::read_dir(&dir).unwrap().flatten().map(|e| e.file_name()).collect();
         assert_eq!(left, ["ext.dll"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn what_needs_a_later_srs_is_left_and_an_earlier_build_comes_for_a_plugin_that_is_not_loaded() {
+        let dir = temp_dir("upd-plugin-builds");
+        let dll = dir.join("ext.dll");
+        std::fs::write(&dll, b"old-dll").unwrap();
+        let x64 = pe(0x8664, 0x2000);
+        let sha = sha256_hex(&x64);
+        let later = serde_json::json!({
+            "version": "3.0.0", "url": "x64.dll", "sha256": sha, "min_srs": "99.0.0"
+        });
+        let both = serde_json::json!({
+            "version": "3.0.0", "url": "x64.dll", "sha256": sha, "min_srs": "99.0.0",
+            "builds": [{ "version": "1.2.1", "url": "x64.dll", "sha256": sha }]
+        });
+        let files = vec![
+            ("/later.json", later.to_string().into_bytes()),
+            ("/both.json", both.to_string().into_bytes()),
+            ("/x64.dll", x64),
+        ];
+        // Four manifests, and the file once: how big it is, then itself.
+        let base = serve(files, 6);
+        let cancel = Cancel::new();
+        let run = |manifest: &str, version: &str, unused: bool| {
+            let target = plugin_target(&dir, format!("{base}/{manifest}"), version);
+            apply_update(&Target { unused, ..target }, "", &cancel, None, &|_| {})
+        };
+        // Nothing for this srs: nothing is downloaded, whether the plugin runs or not.
+        assert_eq!(run("later.json", "1.2.4", false), Ok(None));
+        assert_eq!(run("later.json", "2.0.0", true), Ok(None));
+        // One that runs stays, when what there is for this srs is earlier than it.
+        assert_eq!(run("both.json", "2.0.0", false), Ok(None));
+        // One that srs does not load gets the earlier build. It is no plugin here, which is
+        // as far as this goes.
+        let err = run("both.json", "2.0.0", true).unwrap_err();
+        assert!(err.contains("not an srs plugin"), "{err}");
+        assert_eq!(std::fs::read(&dll).unwrap(), b"old-dll");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

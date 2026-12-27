@@ -3,13 +3,13 @@
 //! The entries of [`Api`] are the functions that srs has for plugins. A plugin lists those that it
 //! uses in what its DLL exports, each by its name and by what this file says it is, and srs sees
 //! before it loads the DLL that it has them all: see [`crate::interface`]. It gives the plugin a
-//! table of them in the order of that list, when the plugin registers ([`CRegistrar::api`]). So
+//! table of them in the order of that list, when the plugin registers ([`RegisterFn`]). So
 //! where an entry is in [`Api`] says nothing, and a plugin built before goes on working whatever
 //! is added. When a function that it uses goes or changes, or a function type that such a
 //! function names, it is not loaded until it is built again. Comments do not count.
 //! [`ABI_VERSION`] only changes when something means another thing while it looks the same.
-//! [`CRegistrar`] and how a plugin registers with it stay as they are: it is what everything
-//! else starts from.
+//! What a DLL exports to register stays as it is, [`RegisterFn`]: it is what everything else
+//! starts from, and all that it takes is the table and a handle for the functions in it.
 //!
 //! So there is little in here: services, states and hooks, and what starts and stops a plugin,
 //! all of it functions that take what srs handed out before, numbers, bytes and text. Whatever
@@ -156,7 +156,7 @@ pub struct Api {
     pub plugin_name: unsafe extern "C" fn(ctx: H) -> Str,
     pub plugin_id: unsafe extern "C" fn(ctx: H) -> u32,
 
-    /// Opens a service declared via `CRegistrar::provide_service`. One that was declared with a
+    /// Opens a service that the manifest has in `provides`. One that was declared with a
     /// name that ends in `.*`, such as `raw.*`, stands for any service of that beginning: the
     /// plugin opens those that it has while it runs, at any time, and others count them as
     /// provided from then on.
@@ -164,7 +164,7 @@ pub struct Api {
     /// Takes back a service that was opened under a name declared with `.*`, while the plugin
     /// goes on. Whoever uses it stops, as when the plugin that provides a service stops.
     pub close_service: unsafe extern "C" fn(export: H) -> HResult,
-    /// Resolves a service declared via `CRegistrar::use_service` or given to `when`.
+    /// Resolves a service that the manifest has in `uses`, or that was given to `when`.
     pub resolve_service: unsafe extern "C" fn(ctx: H, name: Str) -> H,
     /// Whether a service has a state or hook of that name.
     pub has_member: unsafe extern "C" fn(interface: H, name: Str) -> i32,
@@ -295,6 +295,17 @@ pub struct Api {
     /// ```
     pub hook_mirror: unsafe extern "C" fn(hook: H, name: Str, spec: Str, state: H) -> HResult,
 
+    /// Registers a plugin with `reg`, which a [`RegisterFn`] or a [`LoaderFn`] is called with:
+    /// `manifest` says what it is, as TOML ([`crate::manifest`]), and `init` runs once all the
+    /// services that it uses are there. A DLL of its own registers one, and says its name, its
+    /// version and where its updates are in what it exports ([`crate::interface`]), not in the
+    /// manifest.
+    pub add_plugin: unsafe extern "C" fn(
+        reg: H,
+        manifest: Str,
+        init: Option<InitFn>,
+        init_data: *mut c_void,
+    ) -> HResult,
     pub add_loader:
         unsafe extern "C" fn(ctx: H, cb: Option<LoaderFn>, user_data: *mut c_void) -> HResult,
     /// Takes any handle. Runs `cb` when the plugin stops, once nothing calls into it any more. The
@@ -374,33 +385,16 @@ pub struct Api {
 /// Runs once all declared dependencies are ready. May run again after the plugin was stopped.
 pub type InitFn = unsafe extern "C" fn(user_data: *mut c_void, ctx: H) -> HResult;
 
-/// What `srs_plugin_register` and `LoaderFn` get to register a plugin with.
-#[repr(C)]
-pub struct CRegistrar {
-    pub opaque: *mut c_void,
-    /// The functions that whoever registers here lists, in the order of that list: for a plugin
-    /// DLL, those of its `srs_plugin_functions`. It stays where it is for the life of the process.
-    pub api: *const Api,
-    /// Registers a plugin: `manifest` says what it is, as TOML ([`crate::manifest`]), and `init`
-    /// runs once all the services that it uses are there. A DLL of its own registers one, and
-    /// says its name, its version and where its updates are in what it exports
-    /// ([`crate::interface`]), not in the manifest.
-    pub add_plugin: unsafe extern "C" fn(
-        opaque: *mut c_void,
-        manifest: Str,
-        init: Option<InitFn>,
-        init_data: *mut c_void,
-    ) -> HResult,
-}
+/// What a plugin DLL exports as `srs_plugin_register`. `api` is the table of the functions that
+/// the DLL lists (`srs_plugin_functions`), in the order of that list, and stays where it is for
+/// as long as srs runs. `reg` is for [`Api::add_plugin`], while this runs.
+pub type RegisterFn = unsafe extern "C" fn(api: *const Api, reg: H) -> HResult;
 
-/// Entrypoint exported by native plugin DLLs (`srs_plugin_register`).
-pub type RegisterFn = unsafe extern "C" fn(reg: *mut CRegistrar) -> HResult;
-
-/// `S_OK` if it registered a plugin in `reg`, `S_FALSE` if it does not know this kind of file.
+/// `S_OK` if it registered a plugin with `reg` ([`Api::add_plugin`]), `S_FALSE` if it does not
+/// know this kind of file.
 /// `file` is a file in the plugins folder, as lines: its path, absolute and in UTF-8, and then
 /// what it exports, if it is a DLL.
-pub type LoaderFn =
-    unsafe extern "C" fn(user_data: *mut c_void, file: Str, reg: *mut CRegistrar) -> HResult;
+pub type LoaderFn = unsafe extern "C" fn(user_data: *mut c_void, file: Str, reg: H) -> HResult;
 
 #[cfg(test)]
 mod tests {
@@ -431,13 +425,120 @@ mod tests {
         let rust = &include_str!("abi.rs").replace("\r\n", "\n");
         let header = &include_str!("../../../include/srs_plugin.h").replace("\r\n", "\n");
         assert!(header.contains(&format!("#define SRS_ABI_VERSION {}\n", super::ABI_VERSION)));
-        for (rust_start, c_start) in [
-            ("pub struct Api {", "\nstruct srs_api {"),
-            ("pub struct CRegistrar {", "typedef struct srs_registrar {"),
-        ] {
-            let names = fields(rust, rust_start, rust_name);
-            assert!(names.len() > 1, "{rust_start}");
-            assert_eq!(names, fields(header, c_start, c_name), "{rust_start}");
+        let names = fields(rust, "pub struct Api {", rust_name);
+        assert!(names.len() > 1);
+        assert_eq!(names, fields(header, "\nstruct srs_api {", c_name));
+    }
+
+    /// What a function takes and gives, as the kinds of its arguments and of what it returns: a
+    /// pointer, or a number of some size.
+    type Shape = (Vec<String>, String);
+
+    /// The shapes of the function types of this file and of the entries of [`super::Api`], by the
+    /// names that the header has for them.
+    fn rust_shapes(source: &str) -> Vec<(String, Shape)> {
+        use crate::interface::{fields, items};
+        let items = items(source);
+        let alias = |name: &str| {
+            let start = format!("type {name}=");
+            items.iter().find_map(|item| item.strip_prefix(start.as_str())?.strip_suffix(';'))
+        };
+        fn kind<'a>(of: &str, alias: &dyn Fn(&str) -> Option<&'a str>) -> String {
+            let inner = of.strip_prefix("Option<").and_then(|of| of.strip_suffix('>'));
+            match (inner, alias(of)) {
+                (Some(inner), _) => kind(inner, alias),
+                _ if of.starts_with('*') || of.contains("fn(") => "pointer".into(),
+                (_, Some(is)) => kind(is, alias),
+                _ if ["u8", "u32", "u64", "i32", "usize"].contains(&of) => of.into(),
+                _ => panic!("what is {of} to C?"),
+            }
+        }
+        let shape = |function: &str| -> Shape {
+            let (_, rest) = function.split_once("fn(").unwrap();
+            let (taken, given) = rest.rsplit_once(')').unwrap();
+            let one = |argument: &str| kind(argument.split_once(':').unwrap().1, &alias);
+            let taken = taken.split(',').filter(|argument| !argument.is_empty()).map(one);
+            let given = given.strip_prefix("->").map(|given| kind(given, &alias));
+            (taken.collect(), given.unwrap_or_default())
+        };
+        let snake = |name: &str| {
+            let mut out = String::from("srs");
+            for c in name.chars() {
+                if c.is_uppercase() {
+                    out.push('_');
+                }
+                out.extend(c.to_lowercase());
+            }
+            out
+        };
+        let types = items.iter().filter_map(|item| {
+            let (name, is) = item.strip_prefix("type ")?.strip_suffix(';')?.split_once('=')?;
+            is.contains("fn(").then(|| (snake(name), shape(is)))
+        });
+        let table = items.iter().filter_map(|item| fields(item)).find(|(name, _)| *name == "Api");
+        let entries = table.unwrap().1.into_iter().map(|entry| {
+            let (name, is) = entry.split_once(':').unwrap();
+            (format!("srs_api.{name}"), shape(is))
+        });
+        types.chain(entries).collect()
+    }
+
+    /// The same of the header: its `typedef`s of functions, and the entries of `srs_api`.
+    fn c_shapes(header: &str) -> Vec<(String, Shape)> {
+        let mut code = String::new();
+        for (n, part) in header.split("/*").enumerate() {
+            code.push_str(if n == 0 { part } else { part.split_once("*/").unwrap().1 });
+        }
+        let kind = |of: &str| -> String {
+            let of = of.trim();
+            let words: Vec<&str> = of.split_whitespace().collect();
+            let named = match words.as_slice() {
+                [kind] | [kind, _] => *kind,
+                _ => "",
+            };
+            match named {
+                _ if of.contains('*') || named.ends_with("_fn") => "pointer",
+                "uint8_t" => "u8",
+                "uint32_t" => "u32",
+                "uint64_t" => "u64",
+                "int32_t" | "HRESULT" => "i32",
+                "size_t" => "usize",
+                "void" => "",
+                _ => panic!("what is {of} to Rust?"),
+            }
+            .into()
+        };
+        let function = |said: &str| -> Option<(String, Shape)> {
+            let (given, rest) = said.split_once("(*")?;
+            let (name, taken) = rest.split_once(")(")?;
+            let taken = taken.trim_end().strip_suffix(')')?;
+            let taken = taken.split(',').map(&kind).filter(|kind| !kind.is_empty());
+            Some((name.to_string(), (taken.collect(), kind(given))))
+        };
+        let (_, table) = code.split_once("\nstruct srs_api {").unwrap();
+        let table = table.split_once("\n};").unwrap().0;
+        let entries = table.split(';').filter_map(function);
+        let entries = entries.map(|(name, shape)| (format!("srs_api.{name}"), shape));
+        let types = code.split(';').filter_map(|said| {
+            // What is before it may be a line for the preprocessor, which ends without a `;`.
+            let said = said.rsplit_once("\ntypedef ")?.1;
+            let said = Some(said).filter(|said| !said.contains('{'))?;
+            function(said).filter(|(name, _)| name.ends_with("_fn"))
+        });
+        types.chain(entries).collect()
+    }
+
+    /// A C plugin calls the functions as the header declares them, and lists them with the
+    /// numbers that are made of this file: so each takes and gives the same in both, and the
+    /// functions that a plugin gives srs to call as well.
+    #[test]
+    fn the_c_header_takes_and_gives_the_same() {
+        let rust = rust_shapes(&include_str!("abi.rs").replace("\r\n", "\n"));
+        let header = c_shapes(&include_str!("../../../include/srs_plugin.h").replace("\r\n", "\n"));
+        assert!(rust.len() > 50, "{}", rust.len());
+        for (name, shape) in &rust {
+            let said = header.iter().find(|(c_name, _)| c_name == name);
+            assert_eq!(said.map(|(_, shape)| shape), Some(shape), "{name} of the header");
         }
     }
 
@@ -517,8 +618,7 @@ mod tests {
     #[test]
     fn the_layout_is_as_known() {
         use std::mem::size_of;
-        let sizes = [size_of::<super::Api>(), size_of::<super::CRegistrar>()];
         let pointer = size_of::<usize>();
-        assert_eq!((super::ABI_VERSION, sizes), (1, [44 * pointer, 3 * pointer]));
+        assert_eq!((super::ABI_VERSION, size_of::<super::Api>()), (1, 45 * pointer));
     }
 }

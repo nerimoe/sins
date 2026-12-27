@@ -51,8 +51,6 @@ pub struct Spec {
     pub category: Category,
     /// The DLL, for a plugin from one, which may be replaced.
     pub source: Option<loader::Source>,
-    /// Where the table of functions is that the code of the plugin has, see [`crate::functions`].
-    pub api: usize,
     pub init: InitFn,
     pub init_data: UserData,
 }
@@ -442,8 +440,6 @@ impl Instances {
         *next_id += 1;
         let state = if spec.resident && !scope && !spec.uses.is_empty() {
             State::Off("it is resident, so it has to use services in `when`".into())
-        } else if loader::parse_version(&spec.min_srs) > crate::host::SRS_VERSION {
-            State::Off(format!("it needs srs {} or newer", spec.min_srs))
         } else {
             State::Waiting
         };

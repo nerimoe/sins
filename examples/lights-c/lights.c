@@ -127,7 +127,7 @@ static const char manifest[] =
     "zh = ['读卡器版本', '游戏看到的读卡器版本。留空则使用 srs 的。']\n"
     "ja = ['リーダーのバージョン', 'ゲームに見せるリーダーのバージョン。空欄なら srs のものを使います。']\n";
 
-SRS_EXPORT HRESULT srs_plugin_register(srs_registrar *reg)
+SRS_EXPORT HRESULT srs_plugin_register(const srs_api *api, srs_registrar *reg)
 {
-    return srs_register(reg, manifest, init, NULL);
+    return srs_register(api, reg, manifest, init, NULL);
 }
