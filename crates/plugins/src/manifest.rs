@@ -13,11 +13,9 @@ pub struct Manifest {
     pub version: String,
     pub update_url: String,
     pub min_srs: String,
-    pub games: Vec<String>,
     pub provides: Vec<String>,
     pub uses: Vec<String>,
     pub resident: bool,
-    pub game_files: Vec<String>,
     pub category: Category,
     pub settings: Vec<Setting>,
     /// Keys that this srs does not know, which it leaves out.
@@ -54,11 +52,9 @@ pub fn read(text: &str) -> Result<Manifest, String> {
         version: doc.get_str("version", ""),
         update_url: doc.get_str("update_url", ""),
         min_srs: doc.get_str("min_srs", ""),
-        games: doc.get_string_list("games"),
         provides: doc.get_string_list("provides"),
         uses: doc.get_string_list("uses"),
         resident: doc.get_bool("resident", false),
-        game_files: doc.get_string_list("game_files"),
         category,
         settings,
         unknown: Vec::new(),
@@ -181,11 +177,9 @@ mod tests {
             version: "1.2.0".into(),
             update_url: "https://example.com/u.json".into(),
             min_srs: "0.5.0".into(),
-            games: vec!["SDEZ".into(), "SDHD".into()],
             provides: vec!["example".into()],
             uses: vec!["nfc".into(), "mux.nfc".into()],
             resident: true,
-            game_files: vec!["exe Sinmai.exe\nfile a\\b".into()],
             category: Some((
                 30,
                 vec![("en".into(), "Lights".into()), ("zh".into(), "灯光".into())],
@@ -199,8 +193,8 @@ mod tests {
             (written.name, written.version, written.update_url, written.min_srs)
         );
         assert_eq!(
-            (read.games, read.provides, read.uses, read.resident, read.game_files),
-            (written.games, written.provides, written.uses, true, written.game_files)
+            (read.provides, read.uses, read.resident),
+            (written.provides, written.uses, true)
         );
         let (order, texts) = written.category.unwrap();
         assert_eq!(read.category, Category { order, texts });

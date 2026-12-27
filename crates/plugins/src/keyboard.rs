@@ -1161,10 +1161,49 @@ mod tests {
     fn presets_match_declared_controls_and_do_not_collide_within_a_game() {
         let bus: &'static bus::Bus = Box::leak(Box::default());
         let doc = Arc::new(TomlDoc::default());
-        let context: &'static Context = Box::leak(Box::new(Context::new(bus, doc, "")));
+        let context: &'static Context = Box::leak(Box::new(Context::new(bus, doc)));
         let t = TestBus { bus, context };
+        // The games of all four are in one folder, so that each plugin takes its own for there.
+        let folder =
+            std::env::temp_dir().join(format!("srs_keyboard_games_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        for exe in ["Sinmai.exe", "mu3.exe", "ChusanApp.exe", "chuniApp.exe"] {
+            std::fs::write(folder.join(exe), b"").unwrap();
+        }
+        let places = folder.to_string_lossy().into_owned();
 
         let mut specs = vec![
+            builtin_spec(|reg| {
+                reg.name("mock.srs").provides("srs").on_init(|ctx| {
+                    let exp = ctx.provide("srs")?;
+                    let mut keep = Vec::new();
+                    let names =
+                        ["platform.game", "platform.game_id", "proposed.game", "proposed.game_id"];
+                    let more = ["proposed.platform_id", "game_version", "display", "d3d9"];
+                    for name in names.into_iter().chain(more) {
+                        keep.push(exp.state(name, MergeMode::Highest)?);
+                    }
+                    for n in 1..=8 {
+                        keep.push(exp.state(&format!("dipsw.{n}"), MergeMode::Highest)?);
+                    }
+                    ctx.on_stop(move || drop(keep));
+                    Ok(())
+                });
+            }),
+            builtin_spec(move |reg| {
+                let places = places.clone();
+                reg.name("mock.launch").provides("launch").on_init(move |ctx| {
+                    let exp = ctx.provide("launch")?;
+                    let said = exp.state("places", MergeMode::Latest)?;
+                    said.set(places.as_bytes());
+                    let mut keep = vec![said];
+                    for name in ["game", "game_args", "game_devices"] {
+                        keep.push(exp.state(name, MergeMode::Highest)?);
+                    }
+                    ctx.on_stop(move || drop(keep));
+                    Ok(())
+                });
+            }),
             builtin_spec(|reg| {
                 reg.name("mock.io4").provides("io4").on_init(|ctx| {
                     let exp = ctx.provide("io4")?;
@@ -1239,11 +1278,8 @@ mod tests {
             }),
         ];
 
-        // Strip `games` filter so all four built-in game plugins start simultaneously on one bus.
         for (idx, &reg) in games::ALL.iter().enumerate() {
-            let mut spec = collect_builtin(PluginOrder::builtin(idx as i64 + 1, 0), reg);
-            spec.games.clear();
-            specs.push(spec);
+            specs.push(collect_builtin(PluginOrder::builtin(idx as i64 + 1, 0), reg));
         }
         context.instances.add(specs);
         context.instances.configure_quietly(context);
@@ -1282,6 +1318,7 @@ mod tests {
             }
         }
         context.instances.stop_all(context);
+        let _ = std::fs::remove_dir_all(&folder);
     }
 
     #[test]
@@ -1360,8 +1397,7 @@ mod tests {
     fn rebinds_and_releases_connections_on_topology_changes() {
         let bus: &'static bus::Bus = Box::leak(Box::default());
         let doc = TomlDoc::parse("[keyboard]\n\"io4.switch.0.2\" = \"Space\"\n");
-        let context: &'static Context =
-            Box::leak(Box::new(Context::new(bus, Arc::new(doc), "SDHD")));
+        let context: &'static Context = Box::leak(Box::new(Context::new(bus, Arc::new(doc))));
 
         let io4_spec = builtin_spec(|reg| {
             reg.name("mock.io4").provides("io4").on_init(|ctx| {
@@ -1469,8 +1505,7 @@ mod tests {
         let doc = TomlDoc::parse(
             "[keyboard]\n\"io4.switch.0.2\" = \"Space\"\n\"missing.control\" = \"A\"\n",
         );
-        let context: &'static Context =
-            Box::leak(Box::new(Context::new(bus, Arc::new(doc), "SDHD")));
+        let context: &'static Context = Box::leak(Box::new(Context::new(bus, Arc::new(doc))));
 
         let io4_spec = builtin_spec(|reg| {
             reg.name("mock.io4").provides("io4").on_init(|ctx| {
@@ -1543,8 +1578,7 @@ mod tests {
     fn a_key_sets_its_control_under_its_label_once_for_each_press_and_release() {
         let bus: &'static bus::Bus = Box::leak(Box::default());
         let doc = TomlDoc::default();
-        let context: &'static Context =
-            Box::leak(Box::new(Context::new(bus, Arc::new(doc), "SDHD")));
+        let context: &'static Context = Box::leak(Box::new(Context::new(bus, Arc::new(doc))));
 
         let received = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&received);
@@ -1661,8 +1695,7 @@ mod tests {
         let doc = TomlDoc::parse(
             "[keyboard]\n\"game.btn\" = \"Shift\"\n\"game.coin\" = \"F3\"\n\"game.axis\" = \"Mouse\"\n",
         );
-        let context: &'static Context =
-            Box::leak(Box::new(Context::new(bus, Arc::new(doc), "SDEZ")));
+        let context: &'static Context = Box::leak(Box::new(Context::new(bus, Arc::new(doc))));
 
         let svc_spec = builtin_spec(|reg| {
             reg.name("mock.game").provides("game").on_init(|ctx| {

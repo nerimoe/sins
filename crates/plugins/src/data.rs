@@ -4,8 +4,8 @@
 //! to be back to what was before. `[data.<file name>] enable = false` turns it off, too.
 //!
 //! ```toml
-//! # Only for these games. Without it, for all.
-//! games = ["SDHD"]
+//! # Only while these services are there, such as that of a game. Without it, always.
+//! uses = ["chusan"]
 //!
 //! # The tables are services, the keys their states.
 //! [devices]
@@ -42,8 +42,9 @@ pub fn register(reg: &mut Registrar<'_>) {
                 .map(|c| if c.is_alphanumeric() || c == '-' || c == '_' { c } else { '-' })
                 .collect();
             reg.name(format!("data.{name}"));
-            let games: Vec<&str> = data.games.iter().map(String::as_str).collect();
-            reg.games(&games);
+            for service in &data.uses {
+                reg.uses(service);
+            }
             reg.on_init(move |ctx| {
                 for (key, value) in &data.unknown {
                     ctx.log(format!("{key} = {value} is not understood, so it is left out"));
@@ -78,7 +79,8 @@ pub fn register(reg: &mut Registrar<'_>) {
 /// What a file says.
 #[derive(Default)]
 struct Data {
-    games: Vec<String>,
+    /// The services that it runs with.
+    uses: Vec<String>,
     /// By `<service>.<state>`.
     states: BTreeMap<String, Vec<u8>>,
     unknown: Vec<(String, String)>,
@@ -86,13 +88,13 @@ struct Data {
 
 impl Data {
     fn of(doc: &TomlDoc) -> Self {
-        let mut data = Self { games: doc.get_string_list("games"), ..Self::default() };
+        let mut data = Self { uses: doc.get_string_list("uses"), ..Self::default() };
         for key in doc.keys_with_prefix("") {
             let value = doc.peek(key).expect("listed");
             let key = key.replace('"', "");
             match bytes(value).filter(|_| key.contains('.')) {
                 Some(bytes) => _ = data.states.insert(key, bytes),
-                None if key == "games" => {}
+                None if key == "uses" => {}
                 None => data.unknown.push((key, format!("{value:?}"))),
             }
         }
@@ -125,13 +127,13 @@ mod tests {
     #[test]
     fn what_a_file_says() {
         let data = Data::of(&TomlDoc::parse(
-            "games = ['SDHD']\n\
+            "uses = ['chusan']\n\
              [devices]\ndeclare = ['a serial 1 115200', 'b off']\n\
              [srs]\ndipsw.1 = false\n\"dipsw.2\" = true\n\
              [io4]\nactive_low = [0x00, 0x38, 0, 56]\n\
              [launch]\ngame = 'bin\\x.exe'\nbad = 300\n",
         ));
-        assert_eq!(data.games, ["SDHD"]);
+        assert_eq!(data.uses, ["chusan"]);
         let state = |key: &str| data.states.get(key).cloned();
         assert_eq!(state("devices.declare").unwrap(), b"a serial 1 115200\nb off");
         assert_eq!(state("srs.dipsw.1").unwrap(), [0]);

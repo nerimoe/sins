@@ -2152,8 +2152,7 @@ mod tests {
         let bus: &'static bus::Bus = Box::leak(Box::default());
         let toml = format!("[http]\nenable = true\nlisten = \"127.0.0.1:0\"\n{extra_toml}");
         let doc = TomlDoc::parse(&toml);
-        let context: &'static Context =
-            Box::leak(Box::new(Context::new(bus, Arc::new(doc), "SDEZ")));
+        let context: &'static Context = Box::leak(Box::new(Context::new(bus, Arc::new(doc))));
 
         let io4 = builtin_spec(|reg| {
             reg.name("mock.io4").provides("io4").on_init(|ctx| {
@@ -2262,8 +2261,7 @@ mod tests {
     fn non_loopback_bind_requires_explicit_opt_in() {
         let bus: &'static bus::Bus = Box::leak(Box::default());
         let doc = TomlDoc::parse("[http]\nenable = true\nlisten = \"0.0.0.0:48080\"\n");
-        let context: &'static Context =
-            Box::leak(Box::new(Context::new(bus, Arc::new(doc), "SDEZ")));
+        let context: &'static Context = Box::leak(Box::new(Context::new(bus, Arc::new(doc))));
         let http_spec = collect_builtin(PluginOrder::builtin(0, 0), register::<Http>);
         context.instances.add([http_spec]);
         context.instances.configure_quietly(context);
@@ -2495,8 +2493,7 @@ mod tests {
     fn quick_pings() -> (&'static bus::Bus, &'static Context, SocketAddr) {
         let bus: &'static bus::Bus = Box::leak(Box::default());
         let doc = TomlDoc::parse("");
-        let context: &'static Context =
-            Box::leak(Box::new(Context::new(bus, Arc::new(doc), "SDEZ")));
+        let context: &'static Context = Box::leak(Box::new(Context::new(bus, Arc::new(doc))));
         let io4 = builtin_spec(|reg| {
             reg.name("mock.io4").provides("io4").on_init(|ctx| {
                 let exp = ctx.provide("io4")?;
@@ -2692,8 +2689,7 @@ mod tests {
         let doc = TomlDoc::parse(
             "[http]\nenable = true\nlisten = \"127.0.0.1:0\"\n[webui]\nenable = true\n",
         );
-        let context: &'static Context =
-            Box::leak(Box::new(Context::new(bus, Arc::new(doc), "SDEZ")));
+        let context: &'static Context = Box::leak(Box::new(Context::new(bus, Arc::new(doc))));
         let sink = Arc::new(TestSink::default());
         let sink_attach = Arc::clone(&sink);
 
@@ -2816,8 +2812,7 @@ mod tests {
     fn hook_request_serves_custom_routes() {
         let bus: &'static bus::Bus = Box::leak(Box::default());
         let doc = TomlDoc::parse("[http]\nenable = true\nlisten = \"127.0.0.1:0\"\n");
-        let context: &'static Context =
-            Box::leak(Box::new(Context::new(bus, Arc::new(doc), "SDEZ")));
+        let context: &'static Context = Box::leak(Box::new(Context::new(bus, Arc::new(doc))));
         let http_spec = collect_builtin(PluginOrder::builtin(0, 0), register::<Http>);
         let ext = builtin_spec(|reg| {
             reg.name("ext").uses("http").on_init(|ctx| {

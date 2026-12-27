@@ -243,6 +243,7 @@ path=bench_io.dll
 fn srs_toml(kind: ScenarioKind) -> String {
     match kind {
         ScenarioKind::SrsMai2Legacy | ScenarioKind::SrsMai2Native => r#"[srs.platform]
+game = "mai2"
 game_id = "SDEZ"
 platform_id = "ACA1"
 
@@ -266,6 +267,7 @@ enable = false
 "#
         .into(),
         ScenarioKind::SrsMai2FastRead => r#"[srs.platform]
+game = "mai2"
 game_id = "SDEZ"
 platform_id = "ACA1"
 
@@ -292,6 +294,7 @@ enable = false
 "#
         .into(),
         ScenarioKind::SrsChusanLegacyX86 | ScenarioKind::SrsChusanNative => r#"[srs.platform]
+game = "chusan"
 game_id = "SDHD"
 platform_id = "ACA2"
 

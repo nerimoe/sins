@@ -68,7 +68,7 @@ mod tests {
             }
         }
 
-        let t = crate::host::test::TestBus::new("SDEZ", "");
+        let t = crate::host::test::TestBus::new("");
         let (_fp, frame_ctx) = t.plugin_with("frame.hwmon", &["frame.hwmon"], &[]);
         let dev = frame_ctx
             .register_transport(

@@ -45,6 +45,8 @@ const t = words({
   state: ["State", "状态", "状態"],
   off: ["Off", "已停用", "無効"],
   running: ["Running", "运行中", "実行中"],
+  standby: ["Standby", "待命", "待機中"],
+  notProviding: ["Does not provide {0}", "未提供 {0}", "{0} を提供していません"],
 });
 const $ = (id) => document.getElementById(id);
 const FACTS = ["srs.version", "srs.commit", "srs.game_id", "srs.game_version", "srs.platform_id", "srs.config", "srs.plugins"];
@@ -67,8 +69,10 @@ function draw() {
   $("rows").replaceChildren(...plugins.map((p) => el("tr", {},
     el("td", { class: "mono" }, p.name + (p.external ? ` (${p.file})` : "")),
     el("td", {}, p.version || "–"),
-    el("td", {}, p.state === "running" ? el("span", { class: "badge ok" }, t("running"))
-      : p.enabled ? p.why ?? p.state : el("span", { class: "badge" }, t("off"))))));
+    el("td", {}, ...(p.state === "running" ? [el("span", { class: "badge ok" }, t("running"))]
+      : p.state === "standby" ? [el("span", { class: "badge" }, t("standby")),
+        " " + t("notProviding").replace("{0}", p.provides.filter((s) => !s.endsWith("*")).join(", "))]
+      : [p.enabled ? p.why ?? p.state : el("span", { class: "badge" }, t("off"))])))));
   $("plugins").hidden = !plugins.length;
 }
 

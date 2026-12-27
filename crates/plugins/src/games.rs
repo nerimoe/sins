@@ -1,6 +1,9 @@
 //! Built-in game plugins (`game.mai2`, `game.mu3`, `game.chusan`, `game.chuni`): what they know of
 //! their cabinet.
 //!
+//! - Whether the cabinet is of its game, and then which ID and version the game has and what its
+//!   program is called (to `srs` and `launch`), see `srs_plugin::game`. The rest is what it does
+//!   while the game is its own, and none of it before.
 //! - What its controls are called. Each provides a service (`mai2`, `mu3`, `chusan`, `chuni`) whose
 //!   members are self-describing references onto `io4` and `slider` under the caller's own identity
 //!   and priority. Every game also exposes cabinet `test`, `service`, and `coin` controls.
@@ -14,7 +17,7 @@
 use crate::panels;
 use srs_plugin::control::Control;
 use srs_plugin::device::{Declared, Devices, Transport};
-use srs_plugin::game_files::{GameFiles, Place};
+use srs_plugin::game::{self, Place};
 use srs_plugin::plugin::register;
 use srs_plugin::srs::{DipSwitch, Display, Srs};
 use srs_plugin::{
@@ -161,7 +164,7 @@ impl Controls for (Io4, Slider) {
 
 macro_rules! game {
     (
-        $game:ident, $name:literal, $service:literal, $ids:expr, $buttons:expr,
+        $game:ident, $name:literal, $service:literal, $buttons:expr,
         $cabinet_order:expr, $uses:ty, $config:ty, $files:expr, $panel:path, $cabinet:expr
         $(, $flag:ident)?
     ) => {
@@ -186,9 +189,8 @@ macro_rules! game {
         impl Plugin for $game {
             const NAME: &'static str = $name;
             const CATEGORY: srs_plugin::Category = srs_sega::category::GAME;
-            const GAMES: &'static [&'static str] = &$ids;
             const PROVIDES: &'static [&'static str] = &[$service];
-            const GAME_FILES: &'static [GameFiles] = &[$files];
+            const GAME: Option<game::Game> = Some($files);
             type Config = $config;
             // The controls need the devices that they are of, see `Game::Controls`: saying
             // what the cabinet has needs none, and comes first.
@@ -214,12 +216,13 @@ game!(
     Mai2Game,
     "game.mai2",
     "mai2",
-    ["SDEZ", "SDGA", "SDGB"],
     MAI2_BUTTONS,
     18,
     Io4,
     (),
-    GameFiles {
+    game::Game {
+        family: "mai2",
+        ids: &["SDEZ", "SDGA", "SDGB"],
         exe: "Sinmai.exe",
         args: "",
         platform: "ACA1",
@@ -249,12 +252,13 @@ game!(
     Mu3Game,
     "game.mu3",
     "mu3",
-    ["SDDT"],
     MU3_BUTTONS,
     11,
     Io4,
     (),
-    GameFiles {
+    game::Game {
+        family: "mu3",
+        ids: &["SDDT"],
         exe: "mu3.exe",
         args: "",
         platform: "ACA1",
@@ -285,12 +289,13 @@ game!(
     ChusanGame,
     "game.chusan",
     "chusan",
-    ["SDHD", "SDGS"],
     CHUNI_IR_BUTTONS,
     22,
     (Io4, Slider),
     ChusanSettings,
-    GameFiles {
+    game::Game {
+        family: "chusan",
+        ids: &["SDHD", "SDGS"],
         exe: "ChusanApp.exe",
         args: "",
         platform: "ACA2",
@@ -304,12 +309,13 @@ game!(
     ChuniGame,
     "game.chuni",
     "chuni",
-    ["SDBT"],
     CHUNI_IR_BUTTONS,
     6,
     Io4,
     (),
-    GameFiles {
+    game::Game {
+        family: "chuni",
+        ids: &["SDBT"],
         exe: "chuniApp.exe",
         args: "",
         platform: "ACA1",
@@ -694,8 +700,8 @@ mod tests {
         [0, 2].map(|i| u16::from_le_bytes([report[at + i], report[at + i + 1]]))
     }
 
-    fn setup<G: Plugin + Game>(game_id: &str) -> (TestBus, crate::frame::Io4Board, Handles) {
-        let t = TestBus::new(game_id, "");
+    fn setup<G: Plugin + Game>() -> (TestBus, crate::frame::Io4Board, Handles) {
+        let t = TestBus::new("");
         let ch = crate::emulate::test::init_io4_for_test(&t);
         let board = crate::frame::Io4Board::new(ch);
         let uses = <G::Controls as srs_plugin::Uses>::names();
@@ -730,6 +736,94 @@ mod tests {
         assert_eq!(Display::of_lines(""), None);
     }
 
+    /// Which plugin of a game takes part is what `[srs.platform] game` says, or else which game
+    /// is where `launch` looks. Its ID is another matter: what is written counts, or else what
+    /// that plugin tells. All of it follows the config while srs runs.
+    #[test]
+    fn the_plugin_of_the_game_takes_part_and_what_is_written_counts_first() {
+        use std::time::{Duration, Instant};
+
+        let dir = std::env::temp_dir().join(format!("srs_games_part_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let game = dir.join("game");
+        std::fs::create_dir_all(dir.join("plugins")).unwrap();
+        std::fs::create_dir_all(&game).unwrap();
+        std::fs::write(game.join("chusanapp.exe"), b"").unwrap();
+        std::fs::write(
+            game.join("project.conf"),
+            "[Version]\nVerMajor = 2\nVerMinor = 55\nVerRelease = 0\n[Project]\nGameID = SDGS\n",
+        )
+        .unwrap();
+        let config = dir.join("srs.toml");
+        // The game is not in the folder of srs here, so `launch` is told where it is.
+        let base = format!(
+            "[http]\nlisten = '127.0.0.1:0'\n[launch]\ngame = '{}'\n",
+            game.join("ChusanApp.exe").display()
+        );
+        std::fs::write(&config, &base).unwrap();
+        let bus: &'static bus::Bus = Box::leak(Box::default());
+        let core = crate::Core {
+            config: config.clone(),
+            plugins: dir.join("plugins"),
+            // Nothing is to start.
+            describe: true,
+            ..Default::default()
+        };
+        let host = crate::Host::new(bus, core);
+        host.start();
+        let context = host.context();
+        let state = |service: &str, name: &str| {
+            let states = bus.service(service).map(|service| service.states()).unwrap_or_default();
+            let (_, state) = states.into_iter().find(|(state, _)| state == name)?;
+            Some(String::from_utf8_lossy(&state.value_bytes()?).into_owned())
+        };
+        let srs = |name: &str| state("srs", name).unwrap_or_default();
+        let part = |family: &str| bus.service(&format!("game.{family}.on")).is_some();
+        // What is to be once the config is as `text`, of what `srs` says and who takes part.
+        let wait = |text: &str, wanted: &[&str], who: &str| {
+            std::fs::write(&config, text).unwrap();
+            let deadline = Instant::now() + Duration::from_secs(20);
+            loop {
+                context.instances.quiesce(context);
+                let now = ["game", "game_id", "platform_id", "game_version"].map(srs);
+                let parts: Vec<&str> =
+                    ["mai2", "mu3", "chusan", "chuni"].into_iter().filter(|f| part(f)).collect();
+                if now == wanted && parts == [who] {
+                    return;
+                }
+                assert!(Instant::now() < deadline, "{now:?} {parts:?}, not {wanted:?} {who}");
+                std::thread::sleep(Duration::from_millis(20));
+            }
+        };
+
+        // Nothing is written: the game that is there, as its files say it.
+        wait(&base, &["chusan", "SDGS", "ACA2", "2.55.00"], "chusan");
+        assert_eq!(state("launch", "game").as_deref(), Some("ChusanApp.exe"));
+        let files = state("amdaemon", "files").unwrap_or_default();
+        assert!(files.contains("config_sp.json"), "{files}");
+
+        // An ID that is written counts, and the plugin stays the one of the game that is there.
+        let with_id = format!("{base}[srs.platform]\ngame_id = 'SDHD'\n");
+        wait(&with_id, &["chusan", "SDHD", "ACA2", "2.55.00"], "chusan");
+        assert_eq!(srs("proposed.game_id"), "SDGS");
+
+        // A family that is written counts, whatever game is there: its plugin goes by what it
+        // has, and the files of another game are none of its own.
+        let with_game = format!("{base}[srs.platform]\ngame = 'mai2'\n");
+        wait(&with_game, &["mai2", "SDEZ", "ACA1", ""], "mai2");
+        assert_eq!(state("launch", "game").as_deref(), Some("Sinmai.exe"));
+        let files = state("amdaemon", "files").unwrap_or_default();
+        assert!(!files.contains("config_sp.json"), "{files}");
+        // An ID that the plugin does not know is none that it refuses.
+        let both = format!("{base}[srs.platform]\ngame = 'mai2'\ngame_id = 'SDXX'\n");
+        wait(&both, &["mai2", "SDXX", "ACA1", ""], "mai2");
+
+        // With nothing written again, it is the game that is there again.
+        wait(&base, &["chusan", "SDGS", "ACA2", "2.55.00"], "chusan");
+        host.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn game_tables_have_unique_names_and_bits() {
         for (name, specs) in
@@ -746,8 +840,8 @@ mod tests {
 
     #[test]
     fn what_the_dashboard_shows_is_there() {
-        fn check<G: Plugin + Game>(id: &str) {
-            let (t, _board, _g) = setup::<G>(id);
+        fn check<G: Plugin + Game>() {
+            let (t, _board, _g) = setup::<G>();
             let (_, viewer) = t.plugin("viewer");
             let graph = viewer.graph();
             let (_, panel) =
@@ -767,15 +861,15 @@ mod tests {
                 assert_eq!(controls.iter().filter(|c| **c == name).count(), 1, "{name}");
             }
         }
-        check::<Mai2Game>("SDEZ");
-        check::<Mu3Game>("SDDT");
-        check::<ChusanGame>("SDHD");
-        check::<ChuniGame>("SDBT");
+        check::<Mai2Game>();
+        check::<Mu3Game>();
+        check::<ChusanGame>();
+        check::<ChuniGame>();
     }
 
     #[test]
     fn game_controls_describe_player_inputs_and_hide_internal_refs() {
-        let (t, _board, _g) = setup::<ChusanGame>("SDHD");
+        let (t, _board, _g) = setup::<ChusanGame>();
         let (_, viewer) = t.plugin("viewer");
         let graph = viewer.graph();
         assert_eq!(graph.find("chusan.ir1").unwrap().control().unwrap().level, Level::Normal);
@@ -802,7 +896,7 @@ mod tests {
 
     #[test]
     fn mai2_controls_map_active_low_ring_buttons() {
-        let (t, board, _g) = setup::<Mai2Game>("SDEZ");
+        let (t, board, _g) = setup::<Mai2Game>();
         let (_, user) = t.plugin_with("pad", &[], &["mai2"]);
         let mai2 = user.service_as::<Mai2>().unwrap();
         assert_eq!(words(&board.poll().unwrap(), 29), [0xF80D, 0xF80D]);
@@ -819,7 +913,7 @@ mod tests {
         for pos in [i16::MIN, -12345, -1, 0, 100, 12345, i16::MAX] {
             assert_eq!(adc_to_lever(lever_to_adc(pos)), pos);
         }
-        let (t, board, _g) = setup::<Mu3Game>("SDDT");
+        let (t, board, _g) = setup::<Mu3Game>();
         // Default center value (0x7FFF) from mu3 plugin.
         assert_eq!(words(&board.poll().unwrap(), 1)[0], 0x7FFF);
 
@@ -847,7 +941,7 @@ mod tests {
 
     #[test]
     fn chusan_and_chuni_ir_beams_are_active_low() {
-        let (t, board, _g) = setup::<ChusanGame>("SDHD");
+        let (t, board, _g) = setup::<ChusanGame>();
         let (_, user) = t.plugin_with("slider", &[], &["chusan"]);
         let chuni = user.service_as::<Chusan>().unwrap();
         assert_eq!(words(&board.poll().unwrap(), 29), [0x3800, 0x3800]);
@@ -857,7 +951,7 @@ mod tests {
         _ir2.set(true);
         assert_eq!(words(&board.poll().unwrap(), 29), [0x1800, 0x1800]);
 
-        let (t2, board2, _g2) = setup::<ChuniGame>("SDBT");
+        let (t2, board2, _g2) = setup::<ChuniGame>();
         let (_, user2) = t2.plugin_with("slider", &[], &["chuni"]);
         let chuni_old = user2.service_as::<Chuni>().unwrap();
         let _ir1_old = chuni_old.ir(1).unwrap();
@@ -870,7 +964,7 @@ mod tests {
         use crate::frame::slider::{frames, request, Slider as Frame};
         use srs_plugin::device::RawDevice;
 
-        let t = TestBus::new("SDHD", "");
+        let t = TestBus::new("");
         crate::emulate::test::init_io4_for_test(&t);
         let slider = Frame::new(crate::emulate::test::init_slider_for_test(&t));
         let (_, ctx) = t.plugin_with("game.chusan", &["chusan"], &["io4", "slider"]);
@@ -900,7 +994,7 @@ mod tests {
         assert_eq!(names(MAI2_BUTTONS), Mai2::BUTTONS);
         assert_eq!(names(MU3_BUTTONS), srs_sega::Mu3::BUTTONS);
 
-        let (t, board, _g) = setup::<Mai2Game>("SDEZ");
+        let (t, board, _g) = setup::<Mai2Game>();
         let (_, user) = t.plugin_with("pad", &[], &["mai2"]);
         let mai2 = user.service_as::<Mai2>().unwrap();
         let mut buttons = mai2.buttons("dll").unwrap();
@@ -915,7 +1009,7 @@ mod tests {
         buttons.release();
         assert_eq!(words(&board.poll().unwrap(), 29), [0xF80D, 0xF80D]);
 
-        let (t2, board2, _g2) = setup::<ChusanGame>("SDHD");
+        let (t2, board2, _g2) = setup::<ChusanGame>();
         let (_, user2) = t2.plugin_with("slider", &[], &["chusan"]);
         let chusan = user2.service_as::<Chusan>().unwrap();
         let mut irs = chusan.irs("").unwrap();

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use srs_plugin::srs::{Answer, RegValue, Srs};
 use srs_plugin::{config, text, Ctx, Error, Plugin, Result, Update};
 
-use crate::icf::{self, IcfStatus, Time};
+use srs_plugin::icf::{self, IcfStatus, Time};
 
 config! {
     #[name(en = "Game data folders", zh = "游戏数据文件夹", ja = "ゲームデータのフォルダー")]
@@ -52,6 +52,20 @@ config! {
 const OPTION: &str = r"C:\Mount\Option";
 
 /// `raw` as a whole path that ends in `\`, from where srs runs, which is where the game does.
+/// The moment on the clock on the wall.
+fn now() -> Time {
+    let mut now = unsafe { std::mem::zeroed() };
+    unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut now) };
+    Time {
+        year: now.wYear,
+        month: now.wMonth as u8,
+        day: now.wDay as u8,
+        hour: now.wHour as u8,
+        minute: now.wMinute as u8,
+        second: now.wSecond as u8,
+    }
+}
+
 fn folder(raw: &str) -> String {
     let mut path = PathBuf::from(raw.trim());
     if path.is_relative() {
@@ -214,7 +228,7 @@ impl Shared {
         let platform = self.srs.platform_id().unwrap_or_default();
         let version = self.srs.game_version().unwrap_or_default();
         let Ok(parsed) = version.parse() else { return false };
-        let Some(icf) = icf::make_icf(&game, &platform, parsed, Time::now()) else { return false };
+        let Some(icf) = icf::make_icf(&game, &platform, parsed, now()) else { return false };
         let part = path.with_extension("tmp");
         match std::fs::write(&part, icf).and_then(|()| std::fs::rename(&part, path)) {
             Ok(()) => {

@@ -11,7 +11,7 @@
 
 use std::path::Path;
 
-use crate::dump::{is_id, Version};
+use crate::game::{is_id, Version};
 
 const ICF_KEY: [u8; 16] = [
     0x09, 0xca, 0x5e, 0xfd, 0x30, 0xc9, 0xaa, 0xef, 0x38, 0x04, 0xd0, 0xa7, 0xe3, 0xfa, 0x71, 0x20,
@@ -47,21 +47,6 @@ pub struct Time {
     pub hour: u8,
     pub minute: u8,
     pub second: u8,
-}
-
-impl Time {
-    pub fn now() -> Self {
-        let mut now = unsafe { std::mem::zeroed() };
-        unsafe { windows_sys::Win32::System::SystemInformation::GetLocalTime(&mut now) };
-        Self {
-            year: now.wYear,
-            month: now.wMonth as u8,
-            day: now.wDay as u8,
-            hour: now.wHour as u8,
-            minute: now.wMinute as u8,
-            second: now.wSecond as u8,
-        }
-    }
 }
 
 fn version_bytes(version: Version) -> [u8; 4] {
@@ -104,9 +89,8 @@ fn seal(mut plain: Vec<u8>) -> Vec<u8> {
     aes128_cbc_encrypt(&ICF_KEY, &ICF_IV, &plain)
 }
 
-/// Probes `amfs/ICF1` and `amfs/ICF2` in `game_dir` (and `root_dir` if different).
-pub fn read_icf_from_dirs(game_dir: &Path, root_dir: &Path) -> Option<IcfHeader> {
-    let dirs: &[&Path] = if game_dir == root_dir { &[game_dir] } else { &[game_dir, root_dir] };
+/// The first of `amfs/ICF1` and `amfs/ICF2` in `dirs` that can be read.
+pub fn read_icf_from_dirs(dirs: &[&Path]) -> Option<IcfHeader> {
     for dir in dirs {
         for name in ["ICF1", "ICF2"] {
             if let Ok(bytes) = std::fs::read(dir.join("amfs").join(name)) {

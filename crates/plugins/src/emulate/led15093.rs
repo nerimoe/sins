@@ -207,7 +207,7 @@ mod tests {
 
     #[test]
     fn tells_what_it_is_like_segatools_does() {
-        let rig = Rig::new("led15093", "", "SDHD", |ch| Board::new(ch, 0));
+        let rig = Rig::new("led15093", "", |ch| Board::new(ch, 0));
         let reply = answer(&mut rig.device.process(&mut request(2, 0xF0, &[])));
         let info = &reply[7..];
         assert_eq!(info, b"15093-06\n6710 \xFF\x90\xCC\x00");
@@ -219,7 +219,7 @@ mod tests {
 
     #[test]
     fn the_board_is_the_one_that_the_game_says_its_cabinet_has() {
-        let rig = Rig::new("led15093", "", "SDDT", |ch| Board::new(ch, 0));
+        let rig = Rig::new("led15093", "", |ch| Board::new(ch, 0));
         let said = rig.service("led15093").state("board").unwrap();
         said.set(b"15093-06\t6710A\t6709 \tA0\tAA53");
         let reply = answer(&mut rig.device.process(&mut request(2, 0xF0, &[])));
@@ -234,7 +234,7 @@ mod tests {
 
     #[test]
     fn lights_reach_plugins_with_the_board() {
-        let rig = Rig::new("led15093", "", "SDHD", |ch| [0, 1].map(|i| Board::new(ch.clone(), i)));
+        let rig = Rig::new("led15093", "", |ch| [0, 1].map(|i| Board::new(ch.clone(), i)));
         let log = rig.record("led15093", &["led15093.updated"]);
         rig.device[1].process(&mut request(2, 0x82, &[1, 2, 3, 4, 5, 6]));
         rig.device[0].process(&mut request(2, 0x81, &[9, 9, 9]));

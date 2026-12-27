@@ -86,11 +86,9 @@ mod tests {
             version: "1.2.0".into(),
             update_url: "https://example.com/update.json".into(),
             min_srs: "1.0.0".into(),
-            games: vec!["SDEZ".into(), "SDHD".into()],
             provides: vec!["example".into(), "raw.*".into()],
             uses: vec!["nfc".into(), "mux.nfc".into()],
             resident: true,
-            game_files: vec!["exe Sinmai.exe\nargs -a \"b\"\n".into()],
             category: Some((
                 30,
                 vec![("en".into(), "Lights".into()), ("zh".into(), "灯光".into())],

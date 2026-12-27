@@ -123,10 +123,9 @@ pub mod test {
         pub fn new(
             dev_name: &str,
             config: &str,
-            game_id: &str,
             make_device: impl FnOnce(Dispatcher) -> D,
         ) -> Self {
-            let t = TestBus::new(game_id, config);
+            let t = TestBus::new(config);
             let init = match dev_name {
                 "io4" => init::<super::io4::Io4Board>,
                 "led15070" => init::<super::led15070::Led15070>,

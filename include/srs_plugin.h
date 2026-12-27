@@ -773,13 +773,10 @@ static inline void srs_reply(srs_command *cmd, const void *data, size_t len)
    plugins that it makes of other files. The manifest is TOML. All of it may be left out:
 
        min_srs = "0.5.0"          # the first version of srs that it runs with
-       games = ["SDEZ"]           # the games that it is for, any without it
        provides = ["example"]     # services that it opens with srs_open_service
        uses = ["nfc"]             # services that it resolves with srs_resolve_service
        resident = true            # it cannot be stopped before srs ends, as it cannot start
                                   # over; it cannot use services except in srs_when
-       game_files = ["..."]       # for the plugin of a game: what the game looks like on disk,
-                                  # see "Games" in docs/plugins.md
 
        [category]                 # what it is for, in a word: lists of plugins show those of a
        order = 300                # category together, the categories by their order. Those of srs:

@@ -1,22 +1,13 @@
-//! Built-in `auto` plugin (`provides = ["auto"]`, config section `[auto]`), which recognizes the
-//! game, by what the plugins of games say of their files (state `srs.games` of `srs`), and keeps
-//! `srs.toml` complete. What it finds that is not for the player to say, it says on
-//! the bus: the game, with its arguments, to `launch` (state `game`), and where amdaemon is, to
-//! `amdaemon` (state `path`). What the cabinet is like, the plugin of the game knows. When it
-//! starts:
+//! Built-in `auto` plugin (`provides = ["auto"]`, config section `[auto]`), which keeps `srs.toml`
+//! complete. It knows no game, and says nothing of one: which game is there, its plugin tells
+//! (`game` of `srs`), each time srs starts, and that is in no file. When it starts:
 //! - Creates the plugins folder if it does not exist yet.
-//! - Says which version the game is (state `game_version` of `srs`), by what its files say.
-//! - If `srs.toml` does not exist and the directory looks like a supported SEGA arcade title, it
-//!   generates and writes a ready-to-run `srs.toml` using native game files (those of the game
-//!   itself, `ICF1`, `amdaemon`'s `config_*.json`) and what the plugin of the game says. Here, not
-//!   in that plugin: srs goes by the ID to know which plugins to run.
-//!   What `segatools.ini` has set counts for it. The folder then becomes one of srs
-//!   (`segatools::Import::tidy`): the IO DLLs that `segatools.ini` names go into the plugins
-//!   folder, and what was there for segatools only (the scripts that start the game with its
-//!   `inject`, `inject` itself, its hook DLLs) goes into `segatools_backup`. Nothing is deleted.
-//! - If `srs.toml` already exists (and `[auto] enable` is not `false`), it checks whether
-//!   core sections (`[srs.platform]`, `[vfs]`) are missing and
-//!   non-destructively appends only the missing sections without overwriting any user-edited keys.
+//! - If `srs.toml` does not exist, it makes one once a game is known to be there: with what
+//!   `segatools.ini` has set, if there is one where `launch` looks for programs. The folder then
+//!   becomes one of srs (`segatools::Import::tidy`): the IO DLLs that `segatools.ini` names go
+//!   into the plugins folder, and what was there for segatools only (the scripts that start the
+//!   game with its `inject`, `inject` itself, its hook DLLs) goes into `segatools_backup`.
+//!   Nothing is deleted. In a folder without a game, it makes no file.
 //!
 //! srs reads the file again once plugins have started. Then, whenever srs starts, `auto` writes the
 //! file again as plugins declare their settings (`srs.settings.declared`): in their order, with what
@@ -32,24 +23,21 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
 
-use serde_json::Value;
 use srs_plugin::srs::Srs;
 
-use crate::dump::{self, Game};
-use crate::{icf, segatools};
-use srs_plugin::{config, Ctx, Plugin, Result, Update};
+use crate::segatools;
+use srs_plugin::{config, Ctx, Plugin, Result, State, Update, When};
 use winhook::dprintf;
 use winhook::toml::{TomlDoc, TomlValue, OFF_MARK};
 
-/// Outcome of `ensure_config`.
+/// What became of the config.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AutoAction {
-    /// Directory not recognized, disabled, or config already complete.
+    /// It stays as it is.
     NoOp,
-    /// Config file did not exist and was generated from scratch.
-    Generated,
-    /// Config file existed but lacked core sections, which were appended non-destructively.
+    /// It was brought up to date.
     Completed,
 }
 
@@ -73,103 +61,29 @@ impl Plugin for Auto {
     fn start(ctx: Ctx, settings: Settings, srs: Srs) -> Result<Self> {
         ctx.provide("auto")?;
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let games = srs
-            .state("srs.games")
-            .map(|state| state.value(|v| Game::decode(&String::from_utf8_lossy(v.unwrap_or(&[])))));
-        let games = games.unwrap_or_default();
-        let found = find_game_dir(&cwd, &games);
-        if let Some(found) = &found {
-            say(ctx, found)?;
-            if let Some(version) = found.version(&cwd) {
-                ctx.log(format!("the game is version {version}"));
-                srs.state("game_version")?.set(version.to_string().as_bytes());
-            }
-        }
-        let describing = srs.describing()?;
-        if settings.write_file && !describing {
-            let plugins = srs.plugins()?;
-            if !plugins.is_empty() {
-                ensure_plugins_dir(&cwd.join(plugins));
-            }
-        }
-        let config_path = PathBuf::from(srs.config()?);
-        let import = (!config_path.exists()).then(|| import_segatools(&cwd, &games)).flatten();
-        let generated = ensure_config(&cwd, &config_path, &games) == AutoAction::Generated;
-        let mut import = import.filter(|_| generated);
-        // The folder was one of segatools until now.
+        let may_write = settings.write_file && !srs.describing()?;
         let plugins = srs.plugins()?;
-        let tidy = settings.write_file && !describing;
-        if let Some(import) = import.as_mut().filter(|_| tidy && config_path.exists()) {
-            if !plugins.is_empty() {
-                for line in import.tidy(&cwd.join(&plugins)) {
-                    ctx.log(line);
-                }
-            }
+        if may_write && !plugins.is_empty() {
+            ensure_plugins_dir(&cwd.join(&plugins));
         }
-        // What was declared, by key and by table, in which language, and what was not to stay.
-        type Lists = (BTreeSet<String>, BTreeSet<String>);
-        type Seen =
-            (BTreeMap<String, (TomlValue, String)>, BTreeMap<String, String>, String, Lists);
-        let seen = std::sync::Mutex::new(None::<Seen>);
+        let writer = Arc::new(Writer {
+            ctx,
+            srs,
+            config: PathBuf::from(srs.config()?),
+            cwd,
+            plugins,
+            may_write,
+            places: ctx.when_service("launch", |_, launch| launch.state("places"))?,
+            kept: Mutex::default(),
+        });
+        let told = writer.clone();
         srs.state("srs.settings.declared")?.subscribe(true, move |u| {
-            let Some(data) = u.data else { return };
-            let mut declared = Declared::decode(data);
-            // srs says what nothing uses, and what is to go, before it says what is declared.
-            let keys = |state: &str| -> BTreeSet<String> {
-                let text = srs.state(state).ok().and_then(|state| {
-                    state.value(|v| v.map(|data| String::from_utf8_lossy(data).into_owned()))
-                });
-                text.iter().flat_map(|text| text.lines()).map(str::to_string).collect()
-            };
-            declared.unused = keys("srs.settings.unused");
-            declared.dropped = keys("srs.settings.dropped");
-            let lists = (declared.unused.clone(), declared.dropped.clone());
-            let lang = srs.language().unwrap_or_default();
-            let should_refresh = {
-                let mut guard = seen.lock().unwrap();
-                match &mut *guard {
-                    None => {
-                        *guard = Some((
-                            declared
-                                .settings
-                                .iter()
-                                .map(|(k, v, c)| (k.clone(), (v.clone(), c.clone())))
-                                .collect(),
-                            declared.sections.clone(),
-                            lang.clone(),
-                            lists,
-                        ));
-                        true
-                    }
-                    Some((seen_settings, seen_sections, seen_lang, seen_lists)) => {
-                        let mut changed = *seen_lang != lang || *seen_lists != lists;
-                        if changed {
-                            (*seen_lang, *seen_lists) = (lang.clone(), lists);
-                        }
-                        for (k, v, c) in &declared.settings {
-                            if seen_settings.get(k) != Some(&(v.clone(), c.clone())) {
-                                seen_settings.insert(k.clone(), (v.clone(), c.clone()));
-                                changed = true;
-                            }
-                        }
-                        for (t, c) in &declared.sections {
-                            if seen_sections.get(t) != Some(c) {
-                                seen_sections.insert(t.clone(), c.clone());
-                                changed = true;
-                            }
-                        }
-                        changed
-                    }
-                }
-            };
-            if !should_refresh {
-                return;
+            if let Some(data) = u.data {
+                told.declared(Some(data));
             }
-            let note = import.as_ref().map(|import| import.note(&lang));
-            let version =
-                version_line(&srs.version().unwrap_or_default(), &srs.commit().unwrap_or_default());
-            let _ = refresh(&config_path, &declared, &lang, note.as_deref(), &version);
         })?;
+        // A folder that has no config gets one when a game is known to be there.
+        srs.state("game")?.subscribe(true, move |_| writer.declared(None))?;
         Ok(Self)
     }
 
@@ -179,22 +93,150 @@ impl Plugin for Auto {
     }
 }
 
-/// Tells `launch` what the game is and `amdaemon` where it is, whenever they are there.
-fn say(ctx: Ctx, found: &FoundGame) -> Result<()> {
-    let game = found.command();
-    ctx.when_service("launch", move |_, launch| {
-        let state = launch.state("game")?;
-        state.set(game.as_bytes());
-        Ok(state)
-    })?;
-    if let Some(path) = found.amdaemon() {
-        ctx.when_service("amdaemon", move |_, amdaemon| {
-            let state = amdaemon.state("path")?;
-            state.set(path.as_bytes());
-            Ok(state)
-        })?;
+/// What was declared, by key and by table, in which language, and what was not to stay.
+type Seen = (
+    BTreeMap<String, (TomlValue, String)>,
+    BTreeMap<String, String>,
+    String,
+    (BTreeSet<String>, BTreeSet<String>),
+);
+
+/// What `auto` goes by from one time that it writes the config to the next.
+#[derive(Default)]
+struct Kept {
+    /// What plugins have declared last, as srs said it.
+    declared: Option<Vec<u8>>,
+    seen: Option<Seen>,
+    /// What was taken from segatools when the config was made.
+    import: Option<segatools::Import>,
+}
+
+struct Writer {
+    ctx: Ctx,
+    srs: Srs,
+    config: PathBuf,
+    cwd: PathBuf,
+    /// The plugins folder, empty for none.
+    plugins: String,
+    /// Whether it may make a config where there is none.
+    may_write: bool,
+    /// `places` of `launch`, while that is there.
+    places: When<State>,
+    kept: Mutex<Kept>,
+}
+
+impl Writer {
+    /// Makes the config for a folder that has none, once a game is known to be there: with what
+    /// was set up for segatools, which knows better than defaults. False if there is nothing to
+    /// make.
+    fn generate(&self, kept: &mut Kept) -> bool {
+        if !self.may_write || self.config.exists() {
+            return false;
+        }
+        let family = self.srs.game().unwrap_or_default();
+        if family.is_empty() {
+            return false;
+        }
+        let places = self
+            .places
+            .get()
+            .map(|places| places.value(|v| String::from_utf8_lossy(v.unwrap_or(&[])).into_owned()));
+        let mut dirs: Vec<PathBuf> =
+            places.iter().flat_map(|places| places.lines()).map(PathBuf::from).collect();
+        dirs.push(self.cwd.clone());
+        let dirs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
+        let mut import = segatools::find(&dirs).and_then(|path| segatools::import(&path, &family));
+        let entries: Vec<Default> = import
+            .iter()
+            .flat_map(|import| import.settings.iter())
+            .map(|(key, value)| (key.clone(), value.clone(), String::new()))
+            .collect();
+        let header = header(crate::config::language(""));
+        let nothing = (BTreeMap::new(), BTreeSet::new());
+        let text = merge_missing_keys_into_toml(&header, &entries, &nothing.0, &nothing.1)
+            .unwrap_or(header);
+        if let Some(parent) = self.config.parent().filter(|p| !p.as_os_str().is_empty()) {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        if !write(&self.config, &text, "generated") {
+            return false;
+        }
+        // The folder was one of segatools until now.
+        if let Some(import) = import.as_mut().filter(|_| !self.plugins.is_empty()) {
+            for line in import.tidy(&self.cwd.join(&self.plugins)) {
+                self.ctx.log(line);
+            }
+        }
+        kept.import = import;
+        true
     }
-    Ok(())
+
+    /// Plugins have declared their settings anew, as `data` has it, or it has become known which
+    /// game is there: the config is written as it is to be now, if that is another.
+    fn declared(&self, data: Option<&[u8]>) {
+        let mut kept = self.kept.lock().unwrap();
+        if let Some(data) = data {
+            kept.declared = Some(data.to_vec());
+        }
+        if self.generate(&mut kept) {
+            kept.seen = None;
+        }
+        let Some(data) = kept.declared.clone() else { return };
+        let srs = self.srs;
+        let mut declared = Declared::decode(&data);
+        // srs says what nothing uses, and what is to go, before it says what is declared.
+        let keys = |state: &str| -> BTreeSet<String> {
+            let text = srs.state(state).ok().and_then(|state| {
+                state.value(|v| v.map(|data| String::from_utf8_lossy(data).into_owned()))
+            });
+            text.iter().flat_map(|text| text.lines()).map(str::to_string).collect()
+        };
+        declared.unused = keys("srs.settings.unused");
+        declared.dropped = keys("srs.settings.dropped");
+        let lists = (declared.unused.clone(), declared.dropped.clone());
+        let lang = srs.language().unwrap_or_default();
+        let should_refresh = match &mut kept.seen {
+            None => {
+                kept.seen = Some((
+                    declared
+                        .settings
+                        .iter()
+                        .map(|(k, v, c)| (k.clone(), (v.clone(), c.clone())))
+                        .collect(),
+                    declared.sections.clone(),
+                    lang.clone(),
+                    lists,
+                ));
+                true
+            }
+            Some((seen_settings, seen_sections, seen_lang, seen_lists)) => {
+                let mut changed = *seen_lang != lang || *seen_lists != lists;
+                if changed {
+                    (*seen_lang, *seen_lists) = (lang.clone(), lists);
+                }
+                for (k, v, c) in &declared.settings {
+                    if seen_settings.get(k) != Some(&(v.clone(), c.clone())) {
+                        seen_settings.insert(k.clone(), (v.clone(), c.clone()));
+                        changed = true;
+                    }
+                }
+                for (t, c) in &declared.sections {
+                    if seen_sections.get(t) != Some(c) {
+                        seen_sections.insert(t.clone(), c.clone());
+                        changed = true;
+                    }
+                }
+                changed
+            }
+        };
+        if !should_refresh {
+            return;
+        }
+        let note = kept.import.as_ref().map(|import| import.note(&lang));
+        let version =
+            version_line(&srs.version().unwrap_or_default(), &srs.commit().unwrap_or_default());
+        let _ = refresh(&self.config, &declared, &lang, note.as_deref(), &version);
+    }
 }
 
 /// A setting: key, value, and what it means.
@@ -712,233 +754,9 @@ fn find_table_header(lines: &[String], table: &str) -> Option<usize> {
     })
 }
 
-/// Checks `config_path` against `dir`:
-/// - Missing file -> generates a full default `srs.toml` if `dir` is a recognized game directory.
-/// - Existing file -> respects `[auto] enable` / `write_file`; if core sections are missing,
-///   appends only the missing sections non-destructively.
-pub fn ensure_config(dir: &Path, config_path: &Path, games: &[Game]) -> AutoAction {
-    if !config_path.exists() {
-        let Some(toml) = detect_and_generate(dir, games) else {
-            return AutoAction::NoOp;
-        };
-        if let Some(parent) = config_path.parent().filter(|p| !p.as_os_str().is_empty()) {
-            let _ = std::fs::create_dir_all(parent);
-        }
-        if !write(config_path, &toml, "generated") {
-            return AutoAction::NoOp;
-        }
-        return AutoAction::Generated;
-    }
-
-    let Ok(existing) = std::fs::read_to_string(config_path) else {
-        return AutoAction::NoOp;
-    };
-    let doc = TomlDoc::parse(&existing);
-    if !may_change(&doc) {
-        return AutoAction::NoOp;
-    }
-    let Some(found) = find_game_dir(dir, games) else {
-        return AutoAction::NoOp;
-    };
-    if doc.get("srs.platform.game_id").is_some() {
-        return AutoAction::NoOp;
-    }
-    let missing = detected(dir, &found);
-    let Some(merged) =
-        merge_missing_keys_into_toml(&existing, &missing, &BTreeMap::new(), &BTreeSet::new())
-    else {
-        return AutoAction::NoOp;
-    };
-    if !write(config_path, &merged, "completed") {
-        return AutoAction::NoOp;
-    }
-    AutoAction::Completed
-}
-
-/// What only a look at the game tells. Everything else comes from what plugins declare.
-fn detected(root_dir: &Path, found: &FoundGame) -> Vec<Default> {
-    let am = read_amdaemon_config(&found.game_dir);
-    let (game_id, platform_id) = resolve_platform_ids(root_dir, found, &am);
-    [("srs.platform.game_id", game_id), ("srs.platform.platform_id", platform_id)]
-        .map(|(key, value)| (key.to_string(), TomlValue::Str(value), String::new()))
-        .into()
-}
-
-/// Inspects `dir` for known SEGA arcade game files and generates a `srs.toml` with what it finds.
-/// The rest follows once plugins say what they need. `None` if `dir` is not a known game.
-pub fn detect_and_generate(dir: &Path, games: &[Game]) -> Option<String> {
-    let found = find_game_dir(dir, games)?;
-    let header = header(crate::config::language(""));
-    let mut entries = detected(dir, &found);
-    // What the user has set up for segatools knows better.
-    let import = import_segatools(dir, games).map(|import| import.settings).unwrap_or_default();
-    for (key, value) in import {
-        match entries.iter_mut().find(|(k, ..)| *k == key) {
-            Some(entry) => entry.1 = value,
-            None => entries.push((key, value, String::new())),
-        }
-    }
-    merge_missing_keys_into_toml(&header, &entries, &BTreeMap::new(), &BTreeSet::new())
-}
-
-/// The `segatools.ini` of the game in `dir`, if there is one.
-fn import_segatools(dir: &Path, games: &[Game]) -> Option<segatools::Import> {
-    let found = find_game_dir(dir, games)?;
-    let path = segatools::find(&[&found.game_dir, dir])?;
-    segatools::import(&path, &found.game.service)
-}
-
-fn exists_ci(dir: &Path, filename: &str) -> bool {
-    if dir.join(filename).exists() {
-        return true;
-    }
-    let Ok(entries) = std::fs::read_dir(dir) else {
-        return false;
-    };
-    entries.flatten().any(|e| e.file_name().to_string_lossy().eq_ignore_ascii_case(filename))
-}
-
-struct FoundGame<'a> {
-    game_dir: PathBuf,
-    rel_prefix: Option<&'static str>,
-    game: &'a Game,
-}
-
-impl FoundGame<'_> {
-    /// The game, with its arguments, as srs starts it from `root`.
-    fn command(&self) -> String {
-        let exe = join_rel(self.rel_prefix, &self.game.exe);
-        match self.game.args.as_str() {
-            "" => exe,
-            args => format!("{exe} {args}"),
-        }
-    }
-
-    fn amdaemon(&self) -> Option<String> {
-        exists_ci(&self.game_dir, "amdaemon.exe").then(|| join_rel(self.rel_prefix, "amdaemon.exe"))
-    }
-
-    /// The version of the game. Its own files know better than an ICF, which stays as it is when
-    /// the game is replaced.
-    fn version(&self, root: &Path) -> Option<dump::Version> {
-        let installed = || icf::read_icf_from_dirs(&self.game_dir, root)?.version;
-        self.game.version(&self.game_dir).or_else(installed)
-    }
-}
-
-fn find_game_dir<'a>(root: &Path, games: &'a [Game]) -> Option<FoundGame<'a>> {
-    for sub in [None, Some("bin"), Some("Package")] {
-        let candidate = match sub {
-            Some(s) => root.join(s),
-            None => root.to_path_buf(),
-        };
-        if let Some(game) = games.iter().find(|game| exists_ci(&candidate, &game.exe)) {
-            return Some(FoundGame { game_dir: candidate, rel_prefix: sub, game });
-        }
-    }
-    None
-}
-
-fn join_rel(prefix: Option<&str>, name: &str) -> String {
-    match prefix {
-        Some(p) => format!("{p}\\{name}"),
-        None => name.to_string(),
-    }
-}
-
-fn resolve_platform_ids(
-    root_dir: &Path,
-    found: &FoundGame,
-    am: &AmdaemonConfig,
-) -> (String, String) {
-    let game = found.game;
-    let icf = icf::read_icf_from_dirs(&found.game_dir, root_dir);
-
-    let own = game.id(&found.game_dir);
-    let installed = icf.as_ref().map(|h| h.game_id.clone());
-    if let (Some(own), Some(installed)) = (&own, &installed) {
-        if own != installed {
-            dprintf!("Auto: WARNING: the game is {own}, but its ICF1 is for {installed}\n");
-        }
-    }
-    let game_id =
-        own.or(installed).or_else(|| am.game_id.clone()).unwrap_or_else(|| game.ids[0].clone());
-
-    let platform_id = if let Some(hdr) = icf.as_ref().filter(|h| (1..=9).contains(&h.platform_gen))
-    {
-        format!("{}{}", hdr.platform_prefix, hdr.platform_gen)
-    } else if let Some(pid) = am.platform_id.as_ref() {
-        pid.clone()
-    } else if let Some(hdr) = icf.as_ref() {
-        if game.platform.starts_with(&hdr.platform_prefix) {
-            game.platform.clone()
-        } else {
-            format!("{}0", hdr.platform_prefix)
-        }
-    } else {
-        game.platform.clone()
-    };
-
-    (game_id, platform_id)
-}
-
-#[derive(Default)]
-struct AmdaemonConfig {
-    game_id: Option<String>,
-    platform_id: Option<String>,
-}
-
-/// The first ID of a game or platform under one of `keys`, anywhere in `json`.
-fn find_id(json: &Value, keys: &[&str]) -> Option<String> {
-    match json {
-        Value::Object(map) => {
-            let own = keys.iter().filter_map(|key| map.get(*key)?.as_str());
-            let own = own.map(str::trim).find(|id| dump::is_id(id));
-            own.map(str::to_ascii_uppercase)
-                .or_else(|| map.values().find_map(|value| find_id(value, keys)))
-        }
-        Value::Array(items) => items.iter().find_map(|value| find_id(value, keys)),
-        _ => None,
-    }
-}
-
-/// What the files for amdaemon next to the game say it is, `config_*.json` by name.
-fn read_amdaemon_config(game_dir: &Path) -> AmdaemonConfig {
-    let mut cfg = AmdaemonConfig::default();
-    let names = std::fs::read_dir(game_dir).into_iter().flatten().flatten();
-    let names = names.map(|entry| entry.file_name().to_string_lossy().into_owned());
-    let mut names: Vec<String> = names
-        .filter(|name| {
-            let name = name.to_ascii_lowercase();
-            name.starts_with("config_") && name.ends_with(".json")
-        })
-        .collect();
-    names.sort();
-    for candidate in &names {
-        let Ok(content) = std::fs::read_to_string(game_dir.join(candidate)) else {
-            continue;
-        };
-        let json: Value = match serde_json::from_str(content.trim_start_matches('\u{feff}')) {
-            Ok(json) => json,
-            Err(e) => {
-                dprintf!("Auto: cannot read {candidate}: {e}\n");
-                continue;
-            }
-        };
-        if let Some(v) = find_id(&json, &["game_id", "gameId"]) {
-            cfg.game_id = Some(v);
-        }
-        if let Some(v) = find_id(&json, &["platform_id", "platformId"]) {
-            cfg.platform_id = Some(v);
-        }
-    }
-    cfg
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::dump::tests::games;
     use std::sync::atomic::{AtomicU32, Ordering};
     use winhook::toml::TomlDoc;
 
@@ -951,112 +769,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
-    }
-
-    #[test]
-    fn detects_mai2_and_reads_amdaemon_json() {
-        let games = games();
-        let dir = temp_dir("sdez");
-        let pkg = dir.join("Package");
-        std::fs::create_dir_all(&pkg).unwrap();
-        std::fs::write(pkg.join("Sinmai.exe"), b"").unwrap();
-        std::fs::write(pkg.join("amdaemon.exe"), b"").unwrap();
-        std::fs::write(
-            pkg.join("config_common.json"),
-            r#"{
-                "usb_io": { "enable": false },
-                "aime": {
-                    "enable": true,
-                    "unit": [ { "port": 3, "id": 1 } ],
-                    "high_baudrate": false
-                },
-                "emoney": { "enable": false, "display_port": 7 }
-            }"#,
-        )
-        .unwrap();
-        std::fs::write(pkg.join("config_server.json"), b"{}").unwrap();
-        std::fs::create_dir_all(pkg.join("amfs")).unwrap();
-        std::fs::write(
-            pkg.join("amfs").join("ICF1"),
-            icf::tests::make_test_icf(b"SDGA", b"ACA", 0),
-        )
-        .unwrap();
-
-        let toml = detect_and_generate(&dir, &games).expect("should detect Package/Sinmai.exe");
-        let doc = TomlDoc::parse(&toml);
-        assert_eq!(doc.get_str("srs.platform.game_id", ""), "SDGA");
-        assert_eq!(doc.get_str("srs.platform.platform_id", ""), "ACA1");
-        // What the cabinet is like, the plugin of the game says on the bus.
-        for key in ["emulate.io4.enable", "devices.nfc.port", "amdaemon.path", "launch.game"] {
-            assert!(doc.get(key).is_none(), "{key}");
-        }
-        let found = find_game_dir(&dir, &games).unwrap();
-        // How it shows is what its plugin says while it runs, see `game_args` of `launch`.
-        assert_eq!(found.command(), r"Package\Sinmai.exe");
-        assert_eq!(found.amdaemon().as_deref(), Some(r"Package\amdaemon.exe"));
-        // What plugins declare is theirs to write, see `srs.settings.declared`.
-        assert!(doc.get("keychip.id").is_none());
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn a_dump_that_nobody_has_set_up_says_which_game_it_is() {
-        let games = games();
-        let dir = temp_dir("bare");
-        let pkg = dir.join("Package");
-        let (code, data) = ("Sinmai_Data/Managed", "Sinmai_Data/StreamingAssets/A000");
-        std::fs::create_dir_all(pkg.join(code)).unwrap();
-        std::fs::create_dir_all(pkg.join(data)).unwrap();
-        std::fs::create_dir_all(pkg.join("amfs")).unwrap();
-        std::fs::write(pkg.join("Sinmai.exe"), b"").unwrap();
-        let id = || {
-            let toml = detect_and_generate(&dir, &games).unwrap();
-            TomlDoc::parse(&toml).get_str("srs.platform.game_id", "")
-        };
-        let version = || find_game_dir(&dir, &games).unwrap().version(&dir).map(|v| v.to_string());
-        // With nothing to go by, it is what most are.
-        assert_eq!((id().as_str(), version()), ("SDEZ", None));
-        let time = icf::Time { year: 2026, month: 1, day: 2, hour: 3, minute: 4, second: 5 };
-        let old = icf::make_icf("SDEZ", "ACA1", "1.60.00".parse().unwrap(), time).unwrap();
-        std::fs::write(pkg.join("amfs/ICF1"), old).unwrap();
-        assert_eq!(version().as_deref(), Some("1.60.00"));
-        // What the game itself says counts for more than an ICF from elsewhere.
-        let dll = dump::tests::code_with(&["Y:/SDGB/", "SDGB"]);
-        std::fs::write(pkg.join(code).join("Assembly-CSharp.dll"), dll).unwrap();
-        std::fs::write(
-            pkg.join(data).join("DataConfig.xml"),
-            "<version><major>1</major><minor>70</minor><release>1</release></version>",
-        )
-        .unwrap();
-        assert_eq!((id().as_str(), version().as_deref()), ("SDGB", Some("1.70.01")));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn detects_subdir_extra_json_configs_and_json_platform_ids() {
-        let games = games();
-        let dir = temp_dir("bin-chusan");
-        let bin = dir.join("bin");
-        std::fs::create_dir_all(&bin).unwrap();
-        std::fs::write(bin.join("ChusanApp.exe"), b"").unwrap();
-        std::fs::write(bin.join("amdaemon.exe"), b"").unwrap();
-        std::fs::write(
-            bin.join("config_common.json"),
-            r#"{"system": {"game_id": "SDGS", "platform_id": "ACA2"}}"#,
-        )
-        .unwrap();
-        std::fs::write(bin.join("config_cvt.json"), b"{}").unwrap();
-        std::fs::write(bin.join("config_hook.json"), b"{}").unwrap();
-
-        let toml = detect_and_generate(&dir, &games).expect("should detect bin/ChusanApp.exe");
-        let doc = TomlDoc::parse(&toml);
-        assert_eq!(doc.get_str("srs.platform.game_id", ""), "SDGS");
-        assert_eq!(doc.get_str("srs.platform.platform_id", ""), "ACA2");
-        assert_eq!(find_game_dir(&dir, &games).unwrap().command(), r"bin\ChusanApp.exe");
-        assert!(doc.get("devices.slider.port").is_none());
-
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -1235,45 +947,6 @@ mod tests {
     }
 
     #[test]
-    fn returns_none_for_unknown_directory() {
-        let dir = temp_dir("empty");
-        assert!(detect_and_generate(&dir, &games()).is_none());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn ensure_config_generates_completes_missing_core_and_respects_disable() {
-        let dir = temp_dir("ensure");
-        std::fs::write(dir.join("ChusanApp.exe"), b"").unwrap();
-        std::fs::write(dir.join("amdaemon.exe"), b"").unwrap();
-        let cfg = dir.join("srs.toml");
-
-        // 1. Missing file -> full generate.
-        assert_eq!(ensure_config(&dir, &cfg, &games()), AutoAction::Generated);
-        let doc = TomlDoc::load_file(&cfg).unwrap();
-        assert_eq!(doc.get_str("srs.platform.game_id", ""), "SDHD");
-
-        // 2. Complete file -> NoOp.
-        assert_eq!(ensure_config(&dir, &cfg, &games()), AutoAction::NoOp);
-
-        // 3. Partial file (only [dns], missing [platform]) -> non-destructive completion.
-        std::fs::write(&cfg, "[dns]\ndefault = \"my.custom.server\"\n").unwrap();
-        assert_eq!(ensure_config(&dir, &cfg, &games()), AutoAction::Completed);
-        let doc = TomlDoc::load_file(&cfg).unwrap();
-        assert_eq!(doc.get_str("dns.default", ""), "my.custom.server");
-        assert_eq!(doc.get_str("srs.platform.game_id", ""), "SDHD");
-        assert!(doc.get("launch.game").is_none() && doc.get("devices.io4.type").is_none());
-
-        // 4. Disabled via [auto] enable = false -> never modifies partial file.
-        std::fs::write(&cfg, "[auto]\nenable = false\n[dns]\ndefault = \"only.dns\"\n").unwrap();
-        assert_eq!(ensure_config(&dir, &cfg, &games()), AutoAction::NoOp);
-        let doc = TomlDoc::load_file(&cfg).unwrap();
-        assert!(doc.get("srs.platform.game_id").is_none());
-
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn merge_missing_keys_inserts_into_existing_tables_and_appends_new_ones() {
         let existing =
             "[network_card]\nlisten = \"0.0.0.0:8765\"\n\n[dns]\ndefault = \"127.0.0.1\"\n";
@@ -1324,7 +997,7 @@ mod tests {
             let cfg_str = cfg_path.to_string_lossy().into_owned();
             let bus: &'static bus::Bus = Box::leak(Box::default());
             let context: &'static crate::host::Context = Box::leak(Box::new(
-                crate::host::Context::new(bus, std::sync::Arc::new(TomlDoc::parse(cfg_text)), ""),
+                crate::host::Context::new(bus, std::sync::Arc::new(TomlDoc::parse(cfg_text))),
             ));
             let mock_srs = crate::loader::builtin_spec(move |reg| {
                 reg.name("srs");
@@ -1337,6 +1010,7 @@ mod tests {
                         ("plugins", plugins_str.as_bytes()),
                         ("describe", describe.as_bytes()),
                         ("language", b"en"),
+                        ("game", b""),
                     ] {
                         let s = svc.state(k, srs_plugin::MergeMode::Highest)?;
                         s.set(v);

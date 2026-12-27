@@ -466,7 +466,7 @@ mod tests {
         let doc = Arc::new(winhook::toml::TomlDoc::parse("[legacy]\npoll_rate_hz = 2000\n"));
         let bus: &'static bus::Bus = Box::leak(Box::default());
         let context: &'static crate::host::Context =
-            Box::leak(Box::new(crate::host::Context::new(bus, doc, "SDEZ")));
+            Box::leak(Box::new(crate::host::Context::new(bus, doc)));
         let mut spec = crate::loader::collect_builtin(bus::PluginOrder::builtin(10, 0), register);
         spec.name = "legacy".into();
         let captured: Arc<std::sync::Mutex<Option<u64>>> = Arc::default();

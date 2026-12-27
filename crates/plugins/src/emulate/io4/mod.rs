@@ -375,8 +375,8 @@ mod tests {
     use super::*;
     use crate::emulate::test::Rig;
 
-    fn rig(game_id: &str, config: &str) -> (Rig<crate::frame::Io4Board>, Io4) {
-        let rig = Rig::new("io4", config, game_id, crate::frame::Io4Board::new);
+    fn rig(config: &str) -> (Rig<crate::frame::Io4Board>, Io4) {
+        let rig = Rig::new("io4", config, crate::frame::Io4Board::new);
         let io4 = rig.service_as();
         (rig, io4)
     }
@@ -416,7 +416,7 @@ mod tests {
 
     #[test]
     fn polling_does_not_allocate() {
-        let (rig, io4) = rig("SDEZ", "");
+        let (rig, io4) = rig("");
         let _al = io4.set_active_low([0xF80D, 0xF80D]).unwrap();
         let _sw = io4.switch(0, 2).unwrap();
         _sw.set(true);
@@ -438,7 +438,7 @@ mod tests {
 
     #[test]
     fn set_without_subscribers_does_not_allocate_and_insert_coin_errors() {
-        let t = crate::host::test::TestBus::new("SDEZ", "");
+        let t = crate::host::test::TestBus::new("");
         let (_, owner_ctx) = t.plugin_with("owner", &["svc"], &[]);
         let st = owner_ctx.provide("svc").unwrap().state("st", MergeMode::Latest).unwrap();
 
@@ -475,7 +475,7 @@ mod tests {
 
     #[test]
     fn frame_hook_runs_zero_alloc_and_merges_with_simple_state() {
-        let (rig, io4) = rig("SDEZ", "");
+        let (rig, io4) = rig("");
         // Simple State plugin sets switch(0, 2)
         let _sw = io4.switch(0, 2).unwrap();
         _sw.set(true);
@@ -502,7 +502,7 @@ mod tests {
 
     #[test]
     fn switches_active_low_and_adc_release_work() {
-        let (rig, io4) = rig("SDEZ", "");
+        let (rig, io4) = rig("");
         assert_eq!(words(&rig.device.poll().unwrap(), 29), [0, 0]);
         let _al = io4.set_active_low([0xF80D, 0xF80D]).unwrap();
         assert_eq!(words(&rig.device.poll().unwrap(), 29), [0xF80D, 0xF80D]);
@@ -528,7 +528,7 @@ mod tests {
 
     #[test]
     fn whoever_moves_the_lever_has_it() {
-        let t = crate::host::test::TestBus::new("", "");
+        let t = crate::host::test::TestBus::new("");
         let state = t
             .plugin_with("io4", &["x"], &[])
             .1
@@ -559,7 +559,7 @@ mod tests {
 
     #[test]
     fn coins_add_up_and_reports_reach_subscribers() {
-        let (rig, io4) = rig("SDEZ", "");
+        let (rig, io4) = rig("");
         let log = rig.record("io4", &["io4.gpio.changed"]);
         io4.insert_coin(0, 1).unwrap();
         io4.insert_coin(0, 2).unwrap();
@@ -589,7 +589,7 @@ mod tests {
 
     #[test]
     fn a_plugin_can_replace_poll() {
-        let (rig, _) = rig("SDEZ", "");
+        let (rig, _) = rig("");
         rig.service_as::<srs_plugin::command::Mux<Io4>>()
             .on_command(|cmd| match cmd.opcode {
                 OP_POLL => {
@@ -604,7 +604,7 @@ mod tests {
 
     #[test]
     fn active_low_is_what_the_plugin_loaded_last_says() {
-        let (rig, io4) = rig("SDEZ", "");
+        let (rig, io4) = rig("");
         let _al1 = io4.set_active_low([(1 << 2) | (1 << 3), 0]).unwrap();
         assert_eq!(words(&rig.device.poll().unwrap(), 29), [(1 << 2) | (1 << 3), 0]);
         // Pressing 0.2 drops it to 0.
@@ -650,7 +650,7 @@ mod tests {
             }
         }
 
-        let t = crate::host::test::TestBus::new("SDEZ", "");
+        let t = crate::host::test::TestBus::new("");
         let (frame_plugin, frame_ctx) = t.plugin_with("frame.io4", &["frame.io4"], &[]);
         let sdk_dev = frame_ctx
             .register_transport(
@@ -900,7 +900,7 @@ mod tests {
             }
         }
 
-        let t = crate::host::test::TestBus::new("SDEZ", "");
+        let t = crate::host::test::TestBus::new("");
         let (_frame_plugin, frame_ctx) = t.plugin_with("frame.io4", &["frame.io4"], &[]);
         let transport = srs_plugin::device::Transport::Hid {
             path: r"\\?\hid#io4".into(),

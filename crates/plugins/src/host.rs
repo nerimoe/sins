@@ -50,19 +50,17 @@ type OnSettled = Arc<dyn Fn(&Context) + Send + Sync>;
 pub struct Context {
     pub bus: &'static Bus,
     pub doc: RwLock<Arc<TomlDoc>>,
-    pub game_id: RwLock<String>,
     pub loaders: Mutex<Vec<Loader>>,
     pub instances: Instances,
     on_settled: Mutex<Option<OnSettled>>,
 }
 
 impl Context {
-    pub fn new(bus: &'static Bus, doc: Arc<TomlDoc>, game_id: &str) -> Self {
+    pub fn new(bus: &'static Bus, doc: Arc<TomlDoc>) -> Self {
         bind();
         Self {
             bus,
             doc: RwLock::new(doc),
-            game_id: RwLock::new(game_id.to_string()),
             loaders: Mutex::default(),
             instances: Instances::default(),
             on_settled: Mutex::default(),
@@ -87,14 +85,6 @@ impl Context {
     pub fn set_doc(&self, doc: Arc<TomlDoc>) {
         *self.doc.write().unwrap() = doc;
     }
-
-    pub fn game_id_str(&self) -> String {
-        self.game_id.read().unwrap().clone()
-    }
-
-    pub fn set_game_id(&self, game_id: &str) {
-        *self.game_id.write().unwrap() = game_id.to_string();
-    }
 }
 
 /// What an instance of a plugin and the host exchange while it runs.
@@ -106,7 +96,7 @@ pub struct Live {
     /// The settings that it has no use for, see `unused_settings`: those to turn off, and those
     /// to remove.
     refused: Mutex<Arc<(Vec<String>, Vec<String>)>>,
-    /// The services that it has opened while it runs, under a name declared with `.*`.
+    /// The services that it has open now.
     offered: Mutex<std::collections::BTreeSet<String>>,
 }
 
@@ -122,6 +112,11 @@ impl Live {
 
     pub(crate) fn offers(&self, service: &str) -> bool {
         self.offered.lock().unwrap().contains(service)
+    }
+
+    /// Whether it has any service open now.
+    pub(crate) fn offers_any(&self) -> bool {
+        !self.offered.lock().unwrap().is_empty()
     }
 
     pub fn new(values: Values) -> Self {
@@ -1208,13 +1203,11 @@ unsafe extern "C" fn when(
         copy_of: None,
         settings: Arc::new([]),
         version: String::new(),
-        games: Vec::new(),
         min_srs: String::new(),
         provides: Vec::new(),
         uses: services.iter().map(|s| text(*s).to_string()).collect(),
         resident: false,
         update_url: String::new(),
-        game_files: Vec::new(),
         category: Default::default(),
         source: None,
         init,
@@ -1490,10 +1483,10 @@ pub mod test {
     }
 
     impl TestBus {
-        pub fn new(game_id: &str, config: &str) -> Self {
+        pub fn new(config: &str) -> Self {
             let bus: &'static Bus = Box::leak(Box::default());
             let doc = Arc::new(TomlDoc::parse(config));
-            let context = Box::leak(Box::new(Context::new(bus, doc, game_id)));
+            let context = Box::leak(Box::new(Context::new(bus, doc)));
             Self { bus, context }
         }
 
@@ -1626,7 +1619,7 @@ mod tests {
     fn plugins_offer_services_to_each_other() {
         use srs_plugin::{MergeMode, RefTransform};
 
-        let t = TestBus::new("", "");
+        let t = TestBus::new("");
         let (phone, phone_ctx) = t.plugin_with("phone", &["remote"], &[]);
         let (user, user_ctx) = t.plugin_with("user", &[], &["remote"]);
         let log = Arc::new(Mutex::new(Vec::new()));
@@ -1719,7 +1712,7 @@ mod tests {
     fn state_updates_tell_connections_with_the_same_label_apart() {
         use srs_plugin::MergeMode;
 
-        let t = TestBus::new("", "");
+        let t = TestBus::new("");
         let (owner, owner_ctx) = t.plugin_with("shell", &["demo"], &[]);
         let (_writer, writer_ctx) = t.plugin_with("writer", &[], &["demo"]);
         let svc = owner_ctx.provide("demo").unwrap();
@@ -1765,7 +1758,7 @@ mod tests {
     fn services_hooks_and_states_work_across_c_abi() {
         use srs_plugin::MergeMode;
 
-        let t = TestBus::new("", "");
+        let t = TestBus::new("");
         let (owner, owner_ctx) = t.plugin_with("shell", &["demo"], &[]);
         let (p1, p1_ctx) = t.plugin_with("p1", &["demo"], &["demo"]);
         let (p2, p2_ctx) = t.plugin_with("p2", &[], &["demo"]);
@@ -1873,7 +1866,7 @@ mod tests {
 
     #[test]
     fn commands_find_whoever_answers_them() {
-        let t = TestBus::new("", "");
+        let t = TestBus::new("");
         let provide = |ctx| Dispatcher::provide(ctx, "frame.x", &[]).unwrap();
         let x = provide(t.plugin_with("frame", &["frame.x"], &[]).1);
         let (_, mux) = t.plugin_with("mux", &["mux.x"], &["frame.x"]);
@@ -1968,7 +1961,7 @@ mod tests {
 
     #[test]
     fn the_game_gets_answers_while_nobody_is_there() {
-        let t = TestBus::new("", "");
+        let t = TestBus::new("");
         let x = Dispatcher::provide(t.plugin_with("frame", &["frame.x"], &[]).1, "frame.x", &[])
             .unwrap();
         let (mux_plugin, mux) = t.plugin_with("mux", &["mux.x"], &["frame.x"]);
@@ -2030,7 +2023,7 @@ mod tests {
     #[test]
     fn stuck_handler_is_isolated_so_other_plugins_go_on() {
         use std::sync::mpsc;
-        let t = TestBus::new("", "");
+        let t = TestBus::new("");
         let x = Dispatcher::provide(t.plugin_with("frame", &["frame.x"], &[]).1, "frame.x", &[])
             .unwrap();
         let (mux_plugin, mux) = t.plugin_with("mux", &["mux.x"], &["frame.x"]);
@@ -2099,7 +2092,7 @@ mod tests {
     #[test]
     fn stuck_reply_handler_is_isolated_too() {
         use std::sync::mpsc;
-        let t = TestBus::new("", "");
+        let t = TestBus::new("");
         let x = Dispatcher::provide(t.plugin_with("frame", &["frame.x"], &[]).1, "frame.x", &[])
             .unwrap();
         let (mux_plugin, mux) = t.plugin_with("mux", &["mux.x"], &["frame.x"]);
@@ -2155,7 +2148,7 @@ mod tests {
 
     #[test]
     fn holding_a_command_keeps_others_out_until_it_is_over() {
-        let t = TestBus::new("", "");
+        let t = TestBus::new("");
         let x = Dispatcher::provide(t.plugin_with("frame", &["frame.x"], &[]).1, "frame.x", &[])
             .unwrap();
         let (_, mux) = t.plugin_with("mux", &["mux.x"], &["frame.x"]);
@@ -2229,7 +2222,7 @@ mod tests {
         use std::time::{Duration, Instant};
         const LOOK: u32 = 1;
         const OTHER: u32 = 2;
-        let t = TestBus::new("", "");
+        let t = TestBus::new("");
         let x = Dispatcher::provide(t.plugin_with("frame", &["frame.x"], &[]).1, "frame.x", &[])
             .unwrap();
         let (_, mux) = t.plugin_with("mux", &["mux.x"], &["frame.x"]);
@@ -2287,7 +2280,7 @@ mod tests {
     #[test]
     fn plugins_read_their_own_section() {
         let config = "[a]\nport = 'COM3'\nled = 1\n[a.sub]\nn = 5\n[b]\nx = 1";
-        let t = TestBus::new("SDEZ", config);
+        let t = TestBus::new(config);
         let (_, ctx) = t.plugin_with("a", &[], &[]);
         let settings = ctx.settings();
         assert_eq!(ctx.name(), "a");
@@ -2305,7 +2298,7 @@ mod tests {
         use srs_plugin::graph::MemberKind;
         use srs_plugin::{MergeMode, RefTransform};
 
-        let t = TestBus::new("", "");
+        let t = TestBus::new("");
         let (_p_raw, raw_ctx) = t.plugin_with("raw", &["raw"], &[]);
         let raw_exp = raw_ctx.provide("raw").unwrap();
         let pin_state = raw_exp.state("switch.0.2", MergeMode::Or).unwrap();
@@ -2382,7 +2375,7 @@ mod tests {
     fn state_ref_preserves_caller_identity_and_label_and_transforms_across_abi() {
         use srs_plugin::{BitMap, MergeMode, RefTransform};
 
-        let t = TestBus::new("", "");
+        let t = TestBus::new("");
         let (p_io4, io4_ctx) = t.plugin_with("io4", &["io4"], &[]);
         let io4_exp = io4_ctx.provide("io4").unwrap();
         let switches = io4_exp.state("switches", MergeMode::Or).unwrap();
@@ -2488,7 +2481,7 @@ mod tests {
     fn own_state_handles_are_shared_lazy_and_outlive_drops() {
         use srs_plugin::MergeMode;
 
-        let t = TestBus::new("", "");
+        let t = TestBus::new("");
         let (_owner, owner_ctx) = t.plugin_with("owner", &["svc"], &[]);
         let slot = owner_ctx.provide("svc").unwrap().state("slot", MergeMode::Highest).unwrap();
         let (user, user_ctx) = t.plugin_with("user", &[], &["svc"]);
@@ -2529,7 +2522,7 @@ mod tests {
     fn closing_labelled_handles_frees_bookkeeping_and_keeps_stale_handles_safe() {
         use srs_plugin::MergeMode;
 
-        let t = TestBus::new("", "");
+        let t = TestBus::new("");
         let (_owner, owner_ctx) = t.plugin_with("owner", &["svc"], &[]);
         let exp = owner_ctx.provide("svc").unwrap();
         let _slot = exp.state("slot", MergeMode::Highest).unwrap();
@@ -2577,7 +2570,7 @@ mod tests {
             }
         }
 
-        let t = TestBus::new("", "");
+        let t = TestBus::new("");
         let (_owner, owner_ctx) = t.plugin_with("owner", &["svc"], &[]);
         let exp = owner_ctx.provide("svc").unwrap();
         let slot = exp.state("slot", MergeMode::Latest).unwrap();
@@ -2733,7 +2726,7 @@ mod tests {
 
     #[test]
     fn command_prebuild_flag_reaches_command_and_reply_handlers_without_packing_keep() {
-        let t = TestBus::new("", "");
+        let t = TestBus::new("");
         let disp = Dispatcher::provide(t.plugin_with("frame", &["frame.x"], &[]).1, "frame.x", &[])
             .unwrap();
         let (_mux_plugin, mux) = t.plugin_with("mux", &["mux.x"], &["frame.x"]);
@@ -2778,7 +2771,7 @@ mod tests {
     fn mirror_telemetry_uses_dedicated_states_leaving_commands_hook_clean() {
         use std::sync::atomic::{AtomicUsize, Ordering};
 
-        let t = TestBus::new("", "");
+        let t = TestBus::new("");
         let disp = Dispatcher::provide(t.plugin_with("frame", &["frame.x"], &[]).1, "frame.x", &[])
             .unwrap();
         let (_mux_plugin, mux) = t.plugin_with("mux", &["mux.x"], &["frame.x"]);

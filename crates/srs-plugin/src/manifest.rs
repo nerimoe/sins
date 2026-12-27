@@ -9,11 +9,9 @@
 //! version = "1.2.0"       # them in what it exports
 //! update_url = "https://example.com/example.json"
 //! min_srs = "0.5.0"
-//! games = ["SDEZ"]
 //! provides = ["example"]
 //! uses = ["nfc"]
 //! resident = true
-//! game_files = ["..."]
 //!
 //! [category]
 //! order = 30
@@ -135,11 +133,9 @@ pub struct Manifest {
     pub version: String,
     pub update_url: String,
     pub min_srs: String,
-    pub games: Vec<String>,
     pub provides: Vec<String>,
     pub uses: Vec<String>,
     pub resident: bool,
-    pub game_files: Vec<String>,
     /// Where it is among the categories, and what the category is called by language.
     pub category: Option<(u32, Vec<(String, String)>)>,
     pub settings: Vec<Setting>,
@@ -157,12 +153,7 @@ impl Manifest {
         for (key, text) in words.into_iter().filter(|(_, text)| !text.is_empty()) {
             out.push_str(&format!("{key} = {}\n", quote(text)));
         }
-        let lists = [
-            ("games", &self.games),
-            ("provides", &self.provides),
-            ("uses", &self.uses),
-            ("game_files", &self.game_files),
-        ];
+        let lists = [("provides", &self.provides), ("uses", &self.uses)];
         for (key, items) in lists.into_iter().filter(|(_, items)| !items.is_empty()) {
             out.push_str(&format!("{key} = {}\n", list(items)));
         }

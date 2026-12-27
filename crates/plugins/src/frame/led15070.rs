@@ -320,7 +320,7 @@ mod tests {
 
     #[test]
     fn acks_start_after_reset_and_bad_frames_do_not_stall() {
-        let t = crate::host::test::TestBus::new("", "");
+        let t = crate::host::test::TestBus::new("");
         let (_, ctx) = t.plugin_with("frame", &["frame"], &[]);
         let board = Board::new(Dispatcher::provide(ctx, "frame", COMMANDS).unwrap(), 0);
         let (_, ctx) = t.plugin_with("handler", &[], &["frame"]);

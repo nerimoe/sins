@@ -116,6 +116,9 @@ const t = words({
   search: ["Search plugins and settings", "搜索插件和设置", "プラグインと設定を検索"],
   running: ["Running", "运行中", "実行中"],
   idle: ["Not running", "未运行", "停止中"],
+  standby: ["Standby", "待命", "待機中"],
+  standbyIs: ["Standby: ", "待命：", "待機中："],
+  notProviding: ["Does not provide {0}", "未提供 {0}", "{0} を提供していません"],
   still: ["Still running", "仍在运行", "まだ実行中"],
   off: ["it is turned off", "已停用", "無効になっています"],
   why: ["Not running: ", "未运行：", "停止中："],
@@ -179,6 +182,9 @@ let picked = null;
 const nameOf = (p) => say(p.settings.find((s) => s.key === p.name && s.kind === "section")?.texts) || p.name;
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 const up = (p) => p.state === "running";
+// It runs, and does not do what it is there for now: none of its services is there.
+const standby = (p) => p.state === "standby";
+const notProviding = (p) => t("notProviding").replace("{0}", p.provides.filter((s) => !s.endsWith("*")).join(", "));
 const isEnable = (p, s) => s.key === `${p.name}.enable`;
 const hasSettings = (p) => p.settings.some((s) => s.kind !== "section" && !isEnable(p, s)) || pages.some((page) => page.plugin === p.name);
 /** The plugin that provides `service`: the one that runs, else one that would. */
@@ -232,7 +238,7 @@ function list() {
     "aria-current": p.name === chosen ? "true" : null,
     class: up(p) ? null : "idle",
     onclick: () => choose(p.name),
-  }, nameOf(p), up(p) ? null : el("span", { class: "badge" }, t("idle")),
+  }, nameOf(p), up(p) ? null : el("span", { class: "badge" }, t(standby(p) ? "standby" : "idle")),
     nameOf(p) !== p.name ? el("span", { class: "mono" }, p.name) : null))))] : []);
   // What has neither a name for players nor anything to set is how srs works inside: only for those who ask or look for it.
   const inner = (p) => nameOf(p) === p.name && !hasSettings(p);
@@ -543,12 +549,13 @@ function draw() {
     el("header", { class: "head" },
       el("div", {},
         // Said only where it is not what the switch says.
-        el("h1", {}, nameOf(p), up(p) !== p.enabled ? el("span", { class: "badge warn" }, t(up(p) ? "still" : "idle")) : ""),
+        el("h1", {}, nameOf(p), (up(p) || standby(p)) !== p.enabled ? el("span", { class: "badge warn" }, t(up(p) || standby(p) ? "still" : "idle")) : ""),
         el("p", { class: "mono muted" }, [p.name, p.version, p.external ? p.file : ""].filter(Boolean).join("  "))),
       p.name !== "srs" ? use : ""),
     own ? el("p", { class: "doc" }, say(own.texts, "doc")) : "",
     p.resident ? el("p", { class: "muted" }, t("resident")) : "",
-    !up(p) ? el("p", { class: "state" }, el("strong", {}, t("why")), p.enabled ? p.why ?? p.state : t("off")) : "",
+    standby(p) ? el("p", { class: "state" }, el("strong", {}, t("standbyIs")), notProviding(p))
+      : !up(p) ? el("p", { class: "state" }, el("strong", {}, t("why")), p.enabled ? p.why ?? p.state : t("off")) : "",
     relations(p),
     el("form", { id: "form", novalidate: true, onsubmit: save },
       ...(mine.length ? [] : normal),

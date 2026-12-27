@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use srs_plugin::{config, Ctx, Plugin, Result, Srs, Update};
 use winhook::path::{parse_line, redirect};
 
-use crate::icf::crc32;
+use srs_plugin::icf::crc32;
 
 /// On a cabinet.
 const FILE: &str = r"E:\sysfile.dat";

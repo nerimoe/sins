@@ -322,7 +322,7 @@ mod tests {
     use srs_plugin::Flow;
 
     fn board() -> (crate::host::test::TestBus, Board) {
-        let t = crate::host::test::TestBus::new("", "");
+        let t = crate::host::test::TestBus::new("");
         let (_, ctx) = t.plugin_with("frame", &["frame"], &[]);
         let board = Board::new(Dispatcher::provide(ctx, "frame", COMMANDS).unwrap(), 0);
         let (_, ctx) = t.plugin_with("handler", &[], &["frame"]);

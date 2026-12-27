@@ -75,12 +75,8 @@ fn what_a_plugin_says_of_itself_is_read_as_the_sample_has_it() {
     assert_eq!((read.name.as_str(), read.version.as_str()), ("example", "1.2.0"));
     assert_eq!(read.update_url, "https://example.com/update.json");
     assert_eq!((read.min_srs.as_str(), read.resident), ("1.0.0", true));
-    assert_eq!(
-        (read.games.join(" "), read.provides.join(" ")),
-        ("SDEZ SDHD".into(), "example raw.*".into())
-    );
+    assert_eq!(read.provides.join(" "), "example raw.*");
     assert_eq!((read.uses.join(" "), read.category.order), ("nfc mux.nfc".into(), 30));
-    assert_eq!(read.game_files, ["exe Sinmai.exe\nargs -a \"b\"\n"]);
     let texts: Vec<(&str, &str)> =
         read.category.texts.iter().map(|(lang, name)| (lang.as_str(), name.as_str())).collect();
     assert_eq!(texts, [("en", "Lights"), ("zh", "灯光")]);
@@ -178,7 +174,7 @@ unsafe extern "C" fn to_vec(user_data: *mut c_void, data: *const u8, len: usize)
 /// What srs says of the bus, as plugins read it: for a bus with all that there is to say.
 #[test]
 fn what_srs_says_of_the_bus_is_written_as_the_sample_has_it() {
-    let t = TestBus::new("", "");
+    let t = TestBus::new("");
     let (_, raw) = t.plugin_with("raw", &["raw"], &[]);
     let service = raw.provide("raw").unwrap();
     let pin = service.state("switch.0.2", MergeMode::Or).unwrap();

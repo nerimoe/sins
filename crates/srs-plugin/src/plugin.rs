@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::game_files::GameFiles;
+use crate::game::Game;
 use crate::settings::Config;
 use crate::{Ctx, Registrar, Result, Uses};
 
@@ -15,8 +15,6 @@ pub trait Plugin: Sized + Send + 'static {
     const NAME: &'static str;
     /// Empty for that of the crate.
     const VERSION: &'static str = "";
-    /// IDs of the games it is for, such as `SDEZ`. Empty for all.
-    const GAMES: &'static [&'static str] = &[];
     const MIN_SRS: &'static str = "";
     /// Services it offers to others, see [`Ctx::provide`].
     const PROVIDES: &'static [&'static str] = &[];
@@ -28,9 +26,10 @@ pub trait Plugin: Sized + Send + 'static {
     const UPDATE_URL: &'static str = "";
     /// What it is for, see [`Category`]. Lists of plugins show those of a category together.
     const CATEGORY: Category = Category::NONE;
-    /// For the plugin of a game: what the game looks like on disk. srs recognizes it by that, and
-    /// then runs the plugins that are for it. Usually one; several for a game with several exes.
-    const GAME_FILES: &'static [GameFiles] = &[];
+    /// For the plugin of a game: the game. Such a plugin is started while the cabinet is of its
+    /// game, and its settings are in the config then, see [`crate::game`]. A plugin that is only
+    /// for some games is not one of these: it uses the services of those games.
+    const GAME: Option<Game> = None;
 
     /// See [`config!`](crate::config). `()` for none.
     type Config: Config;
@@ -75,7 +74,7 @@ pub enum Update {
 
 /// Tells srs about a plugin.
 pub fn register<P: Plugin>(reg: &mut Registrar<'_>) {
-    reg.name(P::NAME).games(P::GAMES);
+    reg.name(P::NAME);
     if !P::VERSION.is_empty() {
         reg.version(P::VERSION);
     }
@@ -85,9 +84,6 @@ pub fn register<P: Plugin>(reg: &mut Registrar<'_>) {
     for service in P::PROVIDES {
         reg.provides(service);
     }
-    for service in P::Uses::names() {
-        reg.uses(service);
-    }
     if P::RESIDENT {
         reg.resident();
     }
@@ -95,8 +91,11 @@ pub fn register<P: Plugin>(reg: &mut Registrar<'_>) {
         reg.update_url(P::UPDATE_URL);
     }
     reg.category(&P::CATEGORY);
-    for files in P::GAME_FILES {
-        reg.game_files(files.text());
+    if let Some(game) = P::GAME {
+        return crate::game::register::<P>(reg, game);
+    }
+    for service in P::Uses::names() {
+        reg.uses(service);
     }
     for setting in P::Config::describe() {
         reg.setting(&setting);

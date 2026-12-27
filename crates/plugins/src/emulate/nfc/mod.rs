@@ -468,7 +468,7 @@ mod tests {
 
     fn rig() -> (NfcRig, Nfc) {
         let config = "[emulate.nfc.card_file]\nenable = false";
-        let rig = Rig::new("nfc", config, "SDEZ", crate::frame::Reader::new);
+        let rig = Rig::new("nfc", config, crate::frame::Reader::new);
         let nfc = rig.service_as::<Nfc>();
         (rig, nfc)
     }
@@ -637,7 +637,7 @@ mod tests {
         assert_eq!(run(&rig, 0, 0x61, &[0; 0x2B]), Some((STATUS_INVALID_COMMAND, vec![])));
 
         let config = "[emulate.nfc]\ngen = 3\n[emulate.nfc.card_file]\nenable = false";
-        let rig: NfcRig = Rig::new("nfc", config, "SDEZ", crate::frame::Reader::new);
+        let rig: NfcRig = Rig::new("nfc", config, crate::frame::Reader::new);
         rig.service("nfc").state("model").unwrap().set(b"1");
         assert_eq!(version(&rig), b"837-15396");
     }
@@ -686,7 +686,7 @@ mod tests {
             "[emulate.nfc.card_file]\nenable = true\naime_gen = false\naime_path = '{}'",
             aime.to_string_lossy().replace('\\', "\\\\")
         );
-        let rig = Rig::new("nfc", &config, "SDEZ", crate::frame::Reader::new);
+        let rig = Rig::new("nfc", &config, crate::frame::Reader::new);
         let nfc = rig.service_as::<Nfc>();
         assert_eq!(run(&rig, 0, 0x40, &[]), Some((0, vec![])));
         assert_eq!(run(&rig, 0, 0x42, &[]), Some((0, vec![0])));
@@ -717,8 +717,7 @@ mod tests {
             }
         }
 
-        let t =
-            crate::host::test::TestBus::new("SDEZ", "[emulate.nfc.card_file]\nenable = false\n");
+        let t = crate::host::test::TestBus::new("[emulate.nfc.card_file]\nenable = false\n");
         let (_fp, frame_ctx) = t.plugin_with("frame.nfc", &["frame.nfc"], &[]);
         let dev = frame_ctx
             .register_transport(

@@ -1181,6 +1181,7 @@ fn self_exe_quoted() -> String {
 
 const BASE_CONFIG: &str = r#"
 [srs.platform]
+game = "mai2"
 game_id = "SDEZ"
 platform_id = "ACA1"
 
@@ -1552,14 +1553,14 @@ fn the_hook_goes_into_a_32_bit_game_too() {
     let dir = TestDir::new("x86");
     let system = std::env::var("SystemRoot").unwrap();
     // The game of CHUNITHM gets all of srs, as amdaemon does.
-    let base = BASE_CONFIG.replace("SDEZ", "SDHD");
+    let base = BASE_CONFIG.replace("SDEZ", "SDHD").replace("mai2", "chusan");
     dir.write_config(&format!(
         "{base}\n[amdaemon]\nenable = false\n\
          [launch]\ngame = '{system}\\SysWOW64\\cmd.exe /c exit 0'\ngame_new_console = false\n"
     ));
     let log = dir.run_with(&[]);
     assert!(!log.contains("LoadLibraryW"), "{log}");
-    assert!(log.contains("End  srs hook startup (game=SDHD"), "{log}");
+    assert!(log.contains("End  srs hook startup"), "{log}");
     assert!(log.contains("Transport: hooked HID"), "{log}");
 }
 
@@ -1742,7 +1743,7 @@ fn two_processes_at_once_via_launch_and_unused_warnings_once() {
     let marker = dir.0.join("daemon_ready.txt");
     let exe = self_exe_quoted();
     // The game of CHUNITHM talks to devices itself, too.
-    let base = BASE_CONFIG.replace("SDEZ", "SDBT");
+    let base = BASE_CONFIG.replace("SDEZ", "SDBT").replace("mai2", "chuni");
     dir.write_config(&format!(
         "{base}\n\
          [launch]\n\
@@ -1790,17 +1791,13 @@ fn two_processes_at_once_via_launch_and_unused_warnings_once() {
         }
     }
 
-    // Each config typo must be warned about exactly once, even with two hooked processes.
-    assert_eq!(
-        stderr.matches("Config: WARNING: nothing uses 'launch.typo_launch'").count(),
-        1,
-        "stderr:\n{stderr}"
-    );
-    assert_eq!(
-        stderr.matches("Config: WARNING: nothing uses 'srs.openssl.typo_openssl'").count(),
-        1,
-        "stderr:\n{stderr}"
-    );
+    // Each config typo is told of exactly once, even with two hooked processes: by `auto`, which
+    // turns it off, or by srs where the config stays as it is.
+    let told = |key: &str| {
+        stderr.lines().filter(|line| line.contains("nothing uses") && line.contains(key)).count()
+    };
+    assert_eq!(told("launch.typo_launch"), 1, "stderr:\n{stderr}");
+    assert_eq!(told("srs.openssl.typo_openssl"), 1, "stderr:\n{stderr}");
 }
 
 #[test]
@@ -1869,9 +1866,7 @@ fn self_check_outputs_valid_json() {
 #[test]
 fn describe_prints_refs_controls_and_connections() {
     let dir = TestDir::new("describe");
-    dir.write_config(
-        "[srs.platform]\ngame_id = 'SDEZ'\nplatform_id = 'ACA1'\n[vfs]\nenable = false\n",
-    );
+    dir.write_config("[srs.platform]\ngame = 'mai2'\ngame_id = 'SDEZ'\n[vfs]\nenable = false\n");
     let out = Command::new(srs_exe())
         .current_dir(&dir.0)
         .env("SRS_PLUGINS", dir.0.join("plugins"))
@@ -1914,15 +1909,98 @@ fn a_plugin_brings_a_game_that_srs_does_not_know() {
     let stderr = String::from_utf8_lossy(&out.stderr);
     let all = format!("stdout:\n{stdout}\nstderr:\n{stderr}");
     assert!(out.status.success(), "{all}");
-    let toml = std::fs::read_to_string(dir.0.join("srs.toml")).expect(&all);
-    assert!(toml.contains("game_id = \"SDXY\""), "{toml}");
-    assert!(toml.contains("platform_id = \"ACA2\""), "{toml}");
-    for said in ["game_version = 3.01.00", "game = bin\\New Game.exe -new"] {
-        assert!(stdout.contains(said), "{said}\n{all}");
+    // Its plugin tells which game it is, and `launch` what its program is called.
+    let told = ["game = new_game", "game_id = SDXY", "platform_id = ACA2"];
+    let more = ["game_version = 3.01.00", "game = \"New Game.exe\" -new"];
+    for said in told.into_iter().chain(more) {
+        assert!(stdout.contains(&format!("  {said}  <- ")), "{said}\n{all}");
     }
-    // It is for that game, so it runs, and the plugins of other games do not.
+    // The game is its own, so it takes part, and the plugins of other games do not.
     assert!(stdout.contains("  here = yes  <- test_game"), "{all}");
     assert!(!stdout.contains("[mai2]"), "{all}");
+    // Only saying what plugins say writes nothing.
+    assert!(!dir.0.join("srs.toml").exists(), "{all}");
+}
+
+/// A folder that has a game and no config gets one, and it names no game: which game is there is
+/// told anew each time srs starts, so the same config goes with another game.
+#[test]
+fn a_folder_without_a_config_gets_one_that_names_no_game() {
+    let dir = TestDir::new("fresh");
+    std::fs::copy(example_dll("test_game"), dir.0.join("plugins").join("test_game.dll")).unwrap();
+    std::fs::create_dir_all(dir.0.join("bin").join("data")).unwrap();
+    // No program at all, so that srs ends once it has tried to start it.
+    std::fs::write(dir.0.join("bin").join("New Game.exe"), "").unwrap();
+    let run = |args: &[&str]| {
+        let out = Command::new(srs_exe())
+            .current_dir(&dir.0)
+            .env("SRS_PLUGINS", dir.0.join("plugins"))
+            .env("SRS_LOG_STDERR", "1")
+            .env("SRS_UPDATE", "0")
+            .args(args)
+            .output()
+            .expect("run srs.exe");
+        let (out, err) =
+            (String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
+        format!("stdout:\n{out}\nstderr:\n{err}")
+    };
+    let all = run(&[]);
+    assert!(all.contains("Auto: generated"), "{all}");
+    assert!(all.contains(r#"cannot start "bin\New Game.exe" -new"#), "{all}");
+    assert!(!all.contains("the game is not started"), "{all}");
+    // Whether the config sets `key`, in whichever section.
+    let sets = |config: &str, key: &str| {
+        config.lines().any(|line| line.trim().starts_with(&format!("{key} =")))
+    };
+    let config = std::fs::read_to_string(dir.0.join("srs.toml")).expect(&all);
+    for key in ["game", "game_id", "platform_id"] {
+        assert!(!sets(&config, key), "{key}\n{config}");
+    }
+    // What is not written is said as a default.
+    assert!(config.contains("[srs.platform]") && config.contains("# game_id = \"\""), "{config}");
+
+    // Another game in its place, and the config as it is.
+    std::fs::remove_file(dir.0.join("bin").join("New Game.exe")).unwrap();
+    std::fs::write(dir.0.join("bin").join("mu3.exe"), "").unwrap();
+    let all = run(&["--describe"]);
+    for said in ["game = mu3", "game_id = SDDT", "game = mu3.exe"] {
+        assert!(all.contains(&format!("  {said}  <- ")), "{said}\n{all}");
+    }
+    // What the config says of defaults follows the game, and still it names none.
+    let config = std::fs::read_to_string(dir.0.join("srs.toml")).unwrap();
+    for key in ["game", "game_id", "platform_id"] {
+        assert!(!sets(&config, key), "{key}\n{config}");
+    }
+}
+
+/// For whoever has srs and amdaemon in a folder of their own, without the game: the config names
+/// the plugin of the game and the ID, nobody looks for the game, and amdaemon runs alone.
+#[test]
+fn amdaemon_runs_alone_where_the_game_is_named_and_not_there() {
+    let dir = TestDir::new("alone");
+    // Any program that ends by itself will do for amdaemon.
+    let system = std::env::var("SystemRoot").unwrap();
+    std::fs::copy(format!("{system}\\System32\\whoami.exe"), dir.0.join("amdaemon.exe")).unwrap();
+    dir.write_config(
+        "[srs.platform]\ngame = 'mai2'\ngame_id = 'SDGA'\n[vfs]\nenable = false\n\
+         [keyboard]\nenable = false\n[http]\nenable = false\n",
+    );
+    let out = Command::new(srs_exe())
+        .current_dir(&dir.0)
+        .env("SRS_PLUGINS", dir.0.join("plugins"))
+        .env("SRS_LOG_STDERR", "1")
+        .env("SRS_UPDATE", "0")
+        .output()
+        .expect("run srs.exe");
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        stderr.contains("Launch: there is no Sinmai.exe here: the game is not started"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("the game is taken to be"), "{stderr}");
+    assert!(stderr.contains("End  srs hook startup"), "the hook is in amdaemon\n{stderr}");
+    // srs ends when amdaemon does, with what that says.
+    assert_eq!(out.status.code(), Some(1), "{stderr}");
 }
 
 #[test]
@@ -1989,8 +2067,8 @@ fn other_device_mirrors_and_write_behind_work_end_to_end() {
     let sdhd_cfg = format!(
         "{}\n",
         BASE_CONFIG.replace("[devices]\nvfd = true", "[devices]\nvfd = true\nnfc = false").replace(
-            "game_id = \"SDEZ\"\nplatform_id = \"ACA1\"",
-            "game_id = \"SDHD\"\nplatform_id = \"ACA2\"",
+            "game = \"mai2\"\ngame_id = \"SDEZ\"\nplatform_id = \"ACA1\"",
+            "game = \"chusan\"\ngame_id = \"SDHD\"\nplatform_id = \"ACA2\"",
         )
     );
     let sdhd = run_game("dev_mirrors_sdhd", &sdhd_cfg, "fake_game_device_mirrors_sdhd");

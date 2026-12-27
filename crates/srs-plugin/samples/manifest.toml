@@ -2,10 +2,8 @@ name = "example"
 version = "1.2.0"
 update_url = "https://example.com/update.json"
 min_srs = "1.0.0"
-games = ["SDEZ", "SDHD"]
 provides = ["example", "raw.*"]
 uses = ["nfc", "mux.nfc"]
-game_files = ["exe Sinmai.exe\nargs -a \"b\"\n"]
 resident = true
 
 [category]

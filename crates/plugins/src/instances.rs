@@ -37,7 +37,6 @@ pub struct Spec {
     pub copy_of: Option<String>,
     pub settings: Arc<[Setting]>,
     pub version: String,
-    pub games: Vec<String>,
     pub min_srs: String,
     pub provides: Vec<String>,
     pub uses: Vec<String>,
@@ -45,8 +44,6 @@ pub struct Spec {
     pub resident: bool,
     /// Where its DLL gets new versions from: the URL of an update manifest, or empty.
     pub update_url: String,
-    /// What its game looks like on disk, see "Games" in `docs/plugins.md`.
-    pub game_files: Vec<String>,
     /// What it is for, as it says.
     pub category: Category,
     /// The DLL, for a plugin from one, which may be replaced.
@@ -111,7 +108,7 @@ enum State {
     Stuck,
     /// Others have all that it wants to have for itself.
     Displaced(String),
-    /// The user does not want it, or it is not for this game.
+    /// The user does not want it.
     Off(String),
 }
 
@@ -120,7 +117,9 @@ pub struct Overview {
     pub spec: Arc<Spec>,
     /// The settings that it has described while it runs.
     pub described: Arc<[Setting]>,
-    /// `running`, `waiting`, `failed`, `stuck`, `displaced` or `off`.
+    /// `running`, `standby`, `waiting`, `failed`, `stuck`, `displaced` or `off`. `standby` is a
+    /// plugin that runs and has none of the services open that it has declared by name: it is
+    /// there for them, so it takes no part now, such as the plugin of a game that is not here.
     pub state: &'static str,
     /// Why it does not run, if srs knows.
     pub why: Option<String>,
@@ -318,6 +317,14 @@ impl Unit {
 
     fn may_provide(&self, service: &str) -> bool {
         self.spec.provides.iter().any(|declared| offers(declared, service))
+    }
+
+    /// Whether it runs without any service open of those that it has declared, of which it has
+    /// named at least one: what it is there for, it does not do now.
+    fn stands_by(&self) -> bool {
+        self.state == State::Running
+            && self.spec.provides.iter().any(|declared| !declared.ends_with('*'))
+            && !self.live.as_ref().is_some_and(|live| live.offers_any())
     }
 }
 
@@ -612,8 +619,14 @@ impl Instances {
                 None => return self.with(id, |u| u.state = State::Failed),
             },
         };
+        // A part of a plugin may open what the plugin has declared, however deep it is in it.
         let provides = match parent {
-            Some(Parent::Scope(parent)) => self.with(parent, |u| u.spec.provides.clone()),
+            Some(Parent::Scope(mut owner)) => {
+                while let Some(Parent::Scope(above)) = self.with(owner, |u| u.parent) {
+                    owner = above;
+                }
+                self.with(owner, |u| u.spec.provides.clone())
+            }
             _ => spec.provides.clone(),
         };
         let ctx = make_ctx(&plugin, context, live.clone(), &spec, &provides);
@@ -1083,6 +1096,7 @@ impl Instances {
                 spec: unit.spec.clone(),
                 described: unit.live.as_ref().map_or_else(|| Arc::new([]) as _, |l| l.described()),
                 state: match unit.state {
+                    State::Running if unit.stands_by() => "standby",
                     State::Running => "running",
                     State::Waiting => "waiting",
                     State::Failed => "failed",
@@ -1433,7 +1447,7 @@ mod tests {
 
     fn context() -> &'static Context {
         let bus: &'static bus::Bus = Box::leak(Box::default());
-        Box::leak(Box::new(Context::new(bus, Arc::default(), "")))
+        Box::leak(Box::new(Context::new(bus, Arc::default())))
     }
 
     /// Adds a plugin, with `external` as its position if it is one.
@@ -1520,11 +1534,10 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("srs_instances_{}", std::process::id()));
         std::fs::create_dir_all(dir.join("plugins")).unwrap();
         std::env::set_var("SRS_PLUGINS", dir.join("plugins"));
-        for game_id in ["SDEZ", "SDDT", "SDHD", "SDBT"] {
+        for game in ["mai2", "mu3", "chusan", "chuni"] {
             let config = dir.join("srs.toml");
             // A port of its own: other tests have plugins listen as well, and http has to start.
-            let text =
-                format!("[srs.platform]\ngame_id = '{game_id}'\n[http]\nlisten = '127.0.0.1:0'\n");
+            let text = format!("[srs.platform]\ngame = '{game}'\n[http]\nlisten = '127.0.0.1:0'\n");
             std::fs::write(&config, text).unwrap();
             let bus: &'static bus::Bus = Box::leak(Box::default());
             let host = Host::new(bus, crate::Core { config: config.clone(), ..Default::default() });
@@ -1545,14 +1558,27 @@ mod tests {
             let files = files.unwrap_or_default();
             let files: Vec<&str> = files.lines().collect();
             let common = ["config_common.json", "config_server.json", "config_client.json"];
-            match game_id {
-                "SDHD" => assert_eq!(
+            match game {
+                "chusan" => assert_eq!(
                     files,
                     [&common[..], &["config_cvt.json", "config_sp.json"]].concat()
                 ),
-                "SDBT" => assert_eq!(files, [""; 0]),
+                "chuni" => assert_eq!(files, [""; 0]),
                 _ => assert_eq!(files, common),
             }
+            // The plugin of that game takes part, and the others do not.
+            for other in ["mai2", "mu3", "chusan", "chuni"] {
+                let part = context.bus.service(&format!("game.{other}.on")).is_some();
+                assert_eq!(part, other == game, "{other} for {game}");
+            }
+            // They stand by, and nothing else that runs does.
+            let overview = context.instances.overview(context);
+            let standby = overview.iter().filter(|p| p.state == "standby");
+            let standby: Vec<&str> = standby.map(|p| p.spec.name.as_str()).collect();
+            let others = ["mai2", "mu3", "chusan", "chuni"].into_iter().filter(|g| *g != game);
+            let mut others: Vec<String> = others.map(|g| format!("game.{g}")).collect();
+            others.sort();
+            assert_eq!(standby, others, "{game}");
             for name in &names {
                 context.instances.switch(context, name, false);
                 let left = context.instances.running();
@@ -2174,7 +2200,7 @@ mod tests {
 
     #[test]
     fn handles_are_harmless_after_the_end() {
-        let t = TestBus::new("", "a = 1");
+        let t = TestBus::new("a = 1");
         let (_, base) = t.plugin_with("base", &["svc"], &[]);
         let svc = base.provide("svc").unwrap();
         let own = (

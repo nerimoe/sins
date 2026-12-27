@@ -167,14 +167,30 @@ impl Srs {
         })
     }
 
-    /// The ID of the game, such as `SDEZ`, as `[srs.platform]` has it.
+    /// The family of the game that the cabinet is of, such as `mai2`: what `[srs.platform] game`
+    /// says, or else that of the plugin of a game that has taken the game for its own. Empty if
+    /// there is neither. A plugin that is for one family uses the service of that name instead.
+    pub fn game(&self) -> Result<String> {
+        self.text("game")
+    }
+
+    /// The ID of the game, such as `SDEZ`: what `[srs.platform] game_id` says, or else what the
+    /// plugin of the game takes it to be. Empty if there is neither.
     pub fn game_id(&self) -> Result<String> {
         self.text("game_id")
     }
 
-    /// The kind of cabinet, such as `ACA1`, as `[srs.platform]` has it.
+    /// The kind of cabinet, such as `ACA1`: what `[srs.platform] platform_id` says, or else what
+    /// the plugin of the game takes it to be. Empty if there is neither.
     pub fn platform_id(&self) -> Result<String> {
         self.text("platform_id")
+    }
+
+    /// What `[srs.platform]` itself says of `game`, `game_id` or `platform_id`, empty where it
+    /// says nothing: for the plugin of a game, which goes by `game`, see [`crate::game`]. Anyone
+    /// else wants what counts, which [`Self::game`] and the others give.
+    pub fn written(&self, key: &str) -> Result<String> {
+        self.text(&format!("platform.{key}"))
     }
 
     /// The version of the game, such as `2.55.00`. Empty if nobody knows it.

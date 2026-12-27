@@ -34,17 +34,17 @@ config! {
         id: String = "A69E-01A88888888",
         #[name(en = "Other game ID", zh = "另行指定游戏 ID", ja = "別のゲーム ID")]
         #[doc(
-            en = "Empty: the game ID of [srs.platform]. The game reports an error if it does not match.",
-            zh = "留空则使用 [srs.platform] 的游戏 ID。与游戏不符时游戏会报错。",
-            ja = "空欄なら [srs.platform] のゲーム ID。ゲームと一致しないとエラーになります。",
+            en = "Empty: the game ID as [srs.platform] has it, or else as the game plugin finds it. The game reports an error if it does not match.",
+            zh = "留空则使用 [srs.platform] 的游戏 ID；那里也留空时使用游戏插件识别出的。与游戏不符时游戏会报错。",
+            ja = "空欄なら [srs.platform] のゲーム ID、そこも空欄ならゲームのプラグインが判別した ID。ゲームと一致しないとエラーになります。",
         )]
         #[advanced]
         game_id: String = "",
         #[name(en = "Other platform ID", zh = "另行指定平台 ID", ja = "別のプラットフォーム ID")]
         #[doc(
-            en = "Empty: the platform ID of [srs.platform].",
-            zh = "留空则使用 [srs.platform] 的平台 ID。",
-            ja = "空欄なら [srs.platform] のプラットフォーム ID。",
+            en = "Empty: the platform ID as [srs.platform] has it, or else as the game plugin finds it.",
+            zh = "留空则使用 [srs.platform] 的平台 ID；那里也留空时使用游戏插件识别出的。",
+            ja = "空欄なら [srs.platform] のプラットフォーム ID、そこも空欄ならゲームのプラグインが判別した ID。",
         )]
         #[advanced]
         platform_id: String = "",

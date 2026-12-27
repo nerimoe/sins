@@ -332,7 +332,7 @@ fn main() {
     std::env::set_var("SRS_IPC", server.pipe_name());
 
     host.start();
-    dprintf!("---  End  srs startup (game={}) ---\n", host.game_id());
+    dprintf!("---  End  srs startup ---\n");
     if args.setup {
         if bus.service("webui").is_none() {
             let log = log.display();

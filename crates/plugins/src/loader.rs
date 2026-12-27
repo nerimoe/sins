@@ -353,13 +353,11 @@ fn spec_from_state(order: PluginOrder, file: String, state: Registered) -> Resul
         copy_of: None,
         settings: said.settings.into(),
         version: said.version,
-        games: said.games,
         min_srs: said.min_srs,
         provides: said.provides,
         uses: said.uses,
         resident: said.resident,
         update_url: said.update_url,
-        game_files: said.game_files,
         category: said.category,
         source: None,
         init,
@@ -484,7 +482,7 @@ pub fn parse_version(text: &str) -> Version {
 
 /// Says why a plugin should not run here, if so.
 pub fn objection(context: &Context, plugin: &Spec) -> Option<String> {
-    objection_by(plugin, &context.doc(), &context.game_id_str())
+    objection_by(plugin, &context.doc())
 }
 
 /// Whether the player wants `plugin`: `enable` of its section, else of one that its name is under,
@@ -513,7 +511,7 @@ pub fn enabled(plugin: &Spec, doc: &TomlDoc) -> bool {
 /// Why a plugin is off that the user has turned off, or that is off until it is turned on.
 pub(crate) const DISABLED: &str = "it is disabled";
 
-pub(crate) fn objection_by(plugin: &Spec, doc: &TomlDoc, game_id: &str) -> Option<String> {
+pub(crate) fn objection_by(plugin: &Spec, doc: &TomlDoc) -> Option<String> {
     let valid = !plugin.name.is_empty()
         && !plugin.name.contains(' ')
         && plugin.name.split('.').all(|seg| !seg.is_empty());
@@ -526,11 +524,6 @@ pub(crate) fn objection_by(plugin: &Spec, doc: &TomlDoc, game_id: &str) -> Optio
     }
     if !enabled(plugin, doc) {
         return Some(DISABLED.into());
-    }
-    let own_games = doc.get_string_list(&format!("{}.games", plugin.name));
-    let games = if own_games.is_empty() { &plugin.games } else { &own_games };
-    if !game_id.is_empty() && !games.is_empty() && !games.iter().any(|g| g == game_id) {
-        return Some(format!("it is only for {}", games.join(", ")));
     }
     None
 }
@@ -632,7 +625,7 @@ impl Host {
         let bridge: &'static Arc<CoreBridge> =
             Box::leak(Box::new(Arc::new(CoreBridge::new(core).on(bus))));
         let context: &'static Context =
-            Box::leak(Box::new(Context::new(bus, Arc::new(TomlDoc::default()), "")));
+            Box::leak(Box::new(Context::new(bus, Arc::new(TomlDoc::default()))));
         let settled_bridge = Arc::clone(bridge);
         context.set_on_settled(move |ctx| {
             let lang = config::language(&ctx.doc().get_str("srs.language", ""));
@@ -648,7 +641,6 @@ impl Host {
 
     fn read(&self) {
         let doc = config::load(self.config).unwrap_or_default();
-        self.context.set_game_id(&doc.get_str("srs.platform.game_id", ""));
         self.context.set_doc(Arc::new(doc));
     }
 
@@ -687,10 +679,6 @@ impl Host {
         TomlDoc::from_entries(self.bridge.hook_settings(values))
     }
 
-    pub fn game_id(&self) -> String {
-        self.context.game_id_str()
-    }
-
     /// Loads all built-in plugins and those in the plugins folder, and starts those that can run.
     /// From then on they follow changes of the settings, and files that come into the folder are
     /// taken like those that were there.
@@ -718,16 +706,14 @@ impl Host {
         plugins.push(webui::settings_page(PluginOrder::builtin(0, position), move |request| {
             manage::answer(context, config, request)
         }));
-        // Before any plugin runs: which of them are for the game depends on which game it is.
-        self.bridge.know_games(&plugins);
-
         let stamp = || std::fs::metadata(self.config).and_then(|m| m.modified()).ok();
         let before = stamp();
         context.instances.add(plugins);
         context.instances.add_unknown(unknown);
         context.instances.configure_quietly(context);
-        // Plugins may write the file as they start, such as `auto`. Nothing runs the game yet, so
-        // everything may change.
+        // Plugins may write the file as they start, such as `auto`, also for what they hear of
+        // each other then. Nothing runs the game yet, so everything may change.
+        context.instances.quiesce(context);
         if stamp() != before {
             self.read();
             context.instances.configure_quietly(context);
@@ -811,24 +797,10 @@ mod tests {
     }
 
     #[test]
-    fn plugins_say_where_they_belong_and_users_have_the_last_word() {
-        let mut p = plugin("a");
-        p.games = vec!["SDEZ".into(), "SDGA".into()];
-        let check = |p: &Spec, config: &str, game: &str| {
-            let doc = TomlDoc::parse(config);
-            objection_by(p, &doc, game).is_none()
-        };
-        assert!(check(&p, "", "SDGA"));
-        assert!(!check(&p, "", "SDDT"));
-        assert!(check(&p, "[a]\ngames = ['SDDT']", "SDDT"));
-        assert!(!check(&p, "[a]\nenable = false", "SDEZ"));
-    }
-
-    #[test]
     fn namespace_enable_cascades_and_allows_child_override() {
-        let check = |p: &Spec, cfg: &str, game: &str| {
+        let check = |p: &Spec, cfg: &str| {
             let doc = TomlDoc::parse(cfg);
-            objection_by(p, &doc, game).is_none()
+            objection_by(p, &doc).is_none()
         };
         let p_nfc = plugin("emulate.nfc");
         let p_io4 = plugin("emulate.io4");
@@ -837,24 +809,24 @@ mod tests {
 
         // Disabled at parent namespace cascades to all descendants.
         let cfg = "[emulate]\nenable = false\n";
-        assert!(!check(&p_nfc, cfg, "SDEZ"));
-        assert!(!check(&p_io4, cfg, "SDEZ"));
-        assert!(!check(&p_nested, cfg, "SDEZ"));
-        assert!(check(&p_other, cfg, "SDEZ"));
+        assert!(!check(&p_nfc, cfg));
+        assert!(!check(&p_io4, cfg));
+        assert!(!check(&p_nested, cfg));
+        assert!(check(&p_other, cfg));
 
         // Child re-enable overrides parent disable; sibling remains disabled.
         let cfg = "[emulate]\nenable = false\n[emulate.nfc]\nenable = true\n";
-        assert!(check(&p_nfc, cfg, "SDEZ"));
-        assert!(!check(&p_io4, cfg, "SDEZ"));
+        assert!(check(&p_nfc, cfg));
+        assert!(!check(&p_io4, cfg));
 
         // Intermediate namespace disable cascades to its subtree only.
         let cfg = "[emulate.ext]\nenable = false\n";
-        assert!(!check(&p_nested, cfg, "SDEZ"));
-        assert!(check(&p_nfc, cfg, "SDEZ"));
+        assert!(!check(&p_nested, cfg));
+        assert!(check(&p_nfc, cfg));
 
         // Invalid dotted names are rejected.
-        assert!(!check(&plugin(".leading"), "", "SDEZ"));
-        assert!(!check(&plugin("trailing."), "", "SDEZ"));
-        assert!(!check(&plugin("empty..seg"), "", "SDEZ"));
+        assert!(!check(&plugin(".leading"), ""));
+        assert!(!check(&plugin("trailing."), ""));
+        assert!(!check(&plugin("empty..seg"), ""));
     }
 }

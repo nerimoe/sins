@@ -134,7 +134,6 @@ fn list(context: &'static Context, config: &Path) -> Value {
             "version": spec.version,
             "external": spec.order.external,
             "copy_of": spec.copy_of,
-            "games": spec.games,
             "category": {
                 "order": spec.category.order,
                 "texts": spec.category.texts.iter().map(|(lang, name)| (lang.clone(), json!(name))).collect::<Map<String, Value>>(),

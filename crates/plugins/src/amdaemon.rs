@@ -18,7 +18,9 @@
 //! `output`, `jvs` and `credit.coin_selector_AS6DB` it puts together in ways of their own.
 //!
 //! - Setting `delivery`: whether this cabinet is the server of the shop, which is DIP switch 1.
-//! - State `path`: where amdaemon is, as `auto` finds it. None, no amdaemon.
+//! - Setting `path`: where amdaemon is. Without it, it is where `launch` looks for programs (its
+//!   state `places`), which is where the game is, or else in the folder of srs. Nowhere, no
+//!   amdaemon.
 //! - State `files`: the files of the game for it, one per line, in the order that the game has
 //!   them read in, as the plugin of the game says. They are next to amdaemon.
 //! - State `change`: changes to what the files say, one per line, `key = <JSON>`, such as
@@ -36,6 +38,7 @@ use serde_json::{Map, Value as Json};
 use std::sync::{Arc, Mutex};
 
 use srs_plugin::device::{Declared, Devices, Transport};
+use srs_plugin::game::has_file;
 use srs_plugin::srs::{DipSwitch, RegValue, Srs};
 use srs_plugin::{config, Ctx, Flow, MergeMode, Plugin, Result, State, Update, When};
 use winhook::dprintf;
@@ -73,7 +76,26 @@ config! {
                   ゲームの再起動後に反映されます。",
         )]
         delivery: String = "server",
+        #[name(en = "Location", zh = "位置", ja = "場所")]
+        #[doc(
+            en = "The path of amdaemon.exe. Empty: the one next to the game, or else the one next to srs. Takes effect when the game starts again.",
+            zh = "amdaemon.exe 的路径。留空则使用游戏旁边的；没有时使用 srs 旁边的。重新启动游戏后生效。",
+            ja = "amdaemon.exe のパス。空欄ならゲームと同じ場所のもの、なければ srs と同じ場所のものを使います。ゲームの再起動後に反映されます。",
+        )]
+        #[advanced]
+        path: String = "",
     }
+}
+
+/// The name of the program.
+const PROGRAM: &str = "amdaemon.exe";
+
+/// Where amdaemon is among `places`, as `launch` has them, a folder per line, or else in the
+/// folder of srs. Empty if it is in none of them.
+fn find(places: &str) -> String {
+    let mut dirs = places.lines().map(Path::new).chain([Path::new(".")]);
+    let dir = dirs.find(|dir| has_file(dir, PROGRAM));
+    dir.map(|dir| dir.join(PROGRAM).to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 impl Settings {
@@ -295,7 +317,10 @@ fn dipsw(srs: &Srs) -> u8 {
 /// What others say on the bus that amdaemon is started by.
 #[derive(Clone)]
 struct Said {
-    path: State,
+    /// What `[amdaemon] path` says.
+    path: Arc<Mutex<String>>,
+    /// `places` of `launch`, while that is there.
+    places: When<State>,
     files: State,
     change: State,
     /// `region` of `keychip`, while that is there.
@@ -313,21 +338,30 @@ impl Said {
         text.lines().map(str::trim).filter(|l| !l.is_empty()).map(str::to_string).collect()
     }
 
+    /// Where amdaemon is: where the settings say, or else where it is found. Empty without one.
+    fn path(&self) -> String {
+        let written = self.path.lock().unwrap().trim().to_string();
+        if !written.is_empty() {
+            return written;
+        }
+        find(&self.places.get().and_then(|places| read_text(&places)).unwrap_or_default())
+    }
+
     /// The command line that starts amdaemon on the cabinet as it is now, empty without one.
     fn command(&self, srs: &Srs) -> String {
-        let path = read_text(&self.path).unwrap_or_default();
-        command(&path, &self.files(), &self.cabinet(srs), &changes(&self.change))
+        command(&self.path(), &self.files(), &self.cabinet(srs), &changes(&self.change))
     }
 
     /// What amdaemon is started with on the cabinet as it is now. None without amdaemon.
     fn settings(&self, srs: &Srs) -> Option<Json> {
-        let path = read_text(&self.path).filter(|path| !path.trim().is_empty())?;
+        let path = Some(self.path()).filter(|path| !path.is_empty())?;
         Some(effective(&path, &self.files(), &self.cabinet(srs), &changes(&self.change)))
     }
 }
 
 pub struct Amdaemon {
     cabinet: When<(Srs, DipSwitch)>,
+    path: Arc<Mutex<String>>,
 }
 
 impl Plugin for Amdaemon {
@@ -339,8 +373,10 @@ impl Plugin for Amdaemon {
 
     fn start(ctx: Ctx, settings: Settings, (): ()) -> Result<Self> {
         let svc = ctx.provide("amdaemon")?;
+        let path = Arc::new(Mutex::new(settings.path.clone()));
         let said = Said {
-            path: svc.state("path", MergeMode::Highest)?,
+            path: path.clone(),
+            places: ctx.when_service("launch", |_, launch| launch.state("places"))?,
             files: svc.state("files", MergeMode::Highest)?,
             change: svc.state("change", MergeMode::Keyed)?,
             region: ctx.when_service("keychip", |_, keychip| keychip.state("region"))?,
@@ -379,10 +415,11 @@ impl Plugin for Amdaemon {
             })?;
             Ok((srs, dipsw1))
         })?;
-        Ok(Self { cabinet })
+        Ok(Self { cabinet, path })
     }
 
     fn update(&mut self, _: Ctx, settings: Settings) -> Result<Update> {
+        *self.path.lock().unwrap() = settings.path.clone();
         if let Some((_, dipsw1)) = self.cabinet.get() {
             dipsw1.set(settings.server());
             dprintf!("amdaemon: the new delivery applies the next time the game starts\n");
@@ -508,6 +545,19 @@ mod tests {
                 .unwrap();
         assert_eq!(read, all);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn amdaemon_is_where_the_game_is_or_else_in_the_folder_of_srs() {
+        let root = std::env::temp_dir().join(format!("srs_amdaemon_find_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let (bin, package) = (root.join("bin"), root.join("Package"));
+        std::fs::create_dir_all(&package).unwrap();
+        let places = format!("{}\n{}", bin.display(), package.display());
+        assert_eq!(find(&places), "");
+        std::fs::write(package.join("AMDaemon.exe"), b"").unwrap();
+        assert_eq!(find(&places), package.join(PROGRAM).to_string_lossy());
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[test]

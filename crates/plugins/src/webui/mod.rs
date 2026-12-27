@@ -124,8 +124,7 @@ pub(super) mod test {
     pub fn serve(plugins: impl IntoIterator<Item = Spec>) -> (&'static Context, String) {
         let bus: &'static ::bus::Bus = Box::leak(Box::default());
         let doc = TomlDoc::parse("[http]\nlisten = '127.0.0.1:0'\n");
-        let context: &'static Context =
-            Box::leak(Box::new(Context::new(bus, Arc::new(doc), "SDEZ")));
+        let context: &'static Context = Box::leak(Box::new(Context::new(bus, Arc::new(doc))));
         context.instances.add(plugins);
         for (n, plugin) in crate::http::ALL.iter().chain(ALL).enumerate() {
             context.instances.add([collect_builtin(PluginOrder::builtin(0, 50 + n), *plugin)]);

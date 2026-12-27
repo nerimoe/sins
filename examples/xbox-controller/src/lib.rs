@@ -189,13 +189,13 @@ impl Config for Mapping {
 
 impl Plugin for XboxController {
     const NAME: &'static str = "xbox_controller";
-    const GAMES: &'static [&'static str] = &["SDEZ", "SDGA", "SDGB", "SDDT"];
     type Config = Mapping;
     type Uses = ();
 
     fn start(ctx: Ctx, config: Mapping, (): ()) -> Result<Self> {
         let Mapping { pad, mai2, mu3 } = config;
-        // Only one of these games is there.
+        // It is for these games: each has a service with its controls, and only the one that
+        // the cabinet is of is there.
         ctx.when(move |ctx, game: Mai2| {
             let controller = Controller::new(&game.interface, &mai2, false)?;
             spawn_worker(ctx, pad, controller)

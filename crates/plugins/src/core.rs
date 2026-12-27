@@ -7,11 +7,17 @@
 //! - `State`: `exit`, with a `u32` exit code (`MergeMode::Latest`)
 //! - `State`: `srs.hook.ready`, when a process with the hook has read its settings (`MergeMode::Latest`)
 //! - `State`: `language` of what srs writes to the config, e.g. `zh`
-//! - `State`: `game_id` and `platform_id`, as `[srs.platform]` has them
-//! - `State`: `srs.games`, what games look like on disk, as their plugins say
-//!   (`Plugin::GAME_FILES`), whether they run or not, see "Games" in `docs/plugins.md`
-//! - `State`: `game_version`, such as `2.55.00`, set by whoever knows the game, such as `auto`.
-//!   Not set if nobody does
+//! - `State`: `game`, `game_id` and `platform_id`, what the cabinet is of: the family of the game
+//!   (such as `mai2`), its ID and the kind of cabinet. Each is what `[srs.platform]` says, or else
+//!   what the plugin of a game proposes, empty if there is neither. srs itself does not know what
+//!   any of them means, and no plugin runs or not by them
+//! - `State`: `platform.game`, `platform.game_id` and `platform.platform_id`, what `[srs.platform]`
+//!   itself says of them, empty where it says nothing: plugins of games go by the first
+//! - `State`: `proposed.game`, `proposed.game_id` and `proposed.platform_id`, which the plugin of
+//!   a game sets while it takes the game for its own, see `srs_plugin::game`. Of several, the
+//!   plugin loaded last counts, and srs says so
+//! - `State`: `game_version`, such as `2.55.00`, set by whoever knows the game, such as its
+//!   plugin. Not set if nobody does
 //! - `State`: `registry` (`MergeMode::Keyed`), values that games find in the registry of Windows in
 //!   place of what is really there, one per line, see `srs_plugin::srs::RegValue`. The hook gets
 //!   them when a game starts, and knows none by itself
@@ -152,32 +158,14 @@ struct SrsHandles {
 pub(crate) struct CoreBridge {
     core: Core,
     handles: Mutex<Option<SrsHandles>>,
-    /// What `srs.games` says, see [`games_text`].
-    games: Mutex<String>,
     /// Where plugins meet. Without it nothing is ignored, see [`Self::ignore`].
     bus: Option<&'static bus::Bus>,
-}
-
-/// What the games of `plugins` look like on disk, those of plugins that count more first: for each
-/// a line `game <plugin>`, its `ids` and its `service`, and what the plugin says.
-pub(crate) fn games_text(plugins: &[Spec]) -> String {
-    let mut plugins: Vec<&Spec> = plugins.iter().filter(|p| !p.games.is_empty()).collect();
-    plugins.sort_by_key(|p| std::cmp::Reverse(p.order));
-    let mut text = String::new();
-    for plugin in plugins {
-        for files in &plugin.game_files {
-            let service = plugin.provides.first().map_or("", String::as_str);
-            text.push_str(&format!("game {}\nids {}\n", plugin.name, plugin.games.join(" ")));
-            text.push_str(&format!("service {service}\n{}\n", files.trim()));
-        }
-    }
-    text
 }
 
 impl CoreBridge {
     pub(crate) fn new(core: Core) -> Self {
         set_hooks(&core.hooks);
-        Self { core, handles: Mutex::default(), games: Mutex::default(), bus: None }
+        Self { core, handles: Mutex::default(), bus: None }
     }
 
     pub(crate) fn on(mut self, bus: &'static bus::Bus) -> Self {
@@ -212,11 +200,6 @@ impl CoreBridge {
         if bus.ignored() != rules {
             bus.set_ignored(rules);
         }
-    }
-
-    /// Keeps what `plugins` say of their games for when `srs` starts.
-    pub(crate) fn know_games(&self, plugins: &[Spec]) {
-        *self.games.lock().unwrap() = games_text(plugins);
     }
 
     pub(crate) fn plugins_dir(&self, setting: &str) -> PathBuf {
@@ -372,27 +355,42 @@ config! {
 config! {
     #[name(en = "Game", zh = "游戏", ja = "ゲーム")]
     #[doc(
-        en = "The game and the type of cabinet. Detected and filled in by the auto plugin.",
-        zh = "游戏和机台的型号，由 auto 插件自动识别并填写。",
-        ja = "ゲームと筐体の種類。auto プラグインが自動で検出して記入します。",
+        en = "The game and the type of cabinet. Empty: srs recognizes the game in its folder each time it starts.",
+        zh = "游戏和机台的型号。留空时，srs 每次启动都按所在文件夹里的游戏识别。",
+        ja = "ゲームと筐体の種類。空欄なら、srs は起動のたびにフォルダー内のゲームから判別します。",
     )]
     struct PlatformSettings {
+        #[name(en = "Game", zh = "游戏", ja = "ゲーム")]
+        #[doc(
+            en = "Which game plugin to use: mai2, mu3, chusan or chuni. When set, that plugin is used without looking at the folder.",
+            zh = "使用哪个游戏的插件：mai2、mu3、chusan 或 chuni。填写后直接使用该插件，不再查看文件夹。",
+            ja = "どのゲームのプラグインを使うか：mai2、mu3、chusan、chuni のいずれか。指定すると、フォルダーを確認せずそのプラグインを使います。",
+        )]
+        #[advanced]
+        game: String = "",
         #[name(en = "Game ID", zh = "游戏 ID", ja = "ゲーム ID")]
         #[doc(
-            en = "A four-letter code, e.g. SDEZ for maimai DX. The game reports an error if it does not match.",
-            zh = "四位代码，例如 maimai DX 为 SDEZ。与游戏不符时游戏会报错。",
-            ja = "4 文字のコード。例えば maimai DX は SDEZ。ゲームと合わないとエラーになります。",
+            en = "A four-letter code, e.g. SDEZ for maimai DX. Empty: the one the game plugin finds. The game reports an error if it does not match.",
+            zh = "四位代码，例如 maimai DX 为 SDEZ。留空则使用游戏插件识别出的代码。与游戏不符时游戏会报错。",
+            ja = "4 文字のコード。例えば maimai DX は SDEZ。空欄ならゲームのプラグインが判別したコードを使います。ゲームと合わないとエラーになります。",
         )]
         #[advanced]
         game_id: String = "",
         #[name(en = "Platform ID", zh = "平台 ID", ja = "プラットフォーム ID")]
         #[doc(
-            en = "The type of cabinet, e.g. ACA1 for ALLS HX.",
-            zh = "机台类型，例如 ALLS HX 为 ACA1。",
-            ja = "筐体の種類。例えば ALLS HX は ACA1。",
+            en = "The type of cabinet, e.g. ACA1 for ALLS HX. Empty: the one the game plugin finds.",
+            zh = "机台类型，例如 ALLS HX 为 ACA1。留空则使用游戏插件识别出的类型。",
+            ja = "筐体の種類。例えば ALLS HX は ACA1。空欄ならゲームのプラグインが判別した種類を使います。",
         )]
         #[advanced]
-        platform_id: String = "ACA1",
+        platform_id: String = "",
+    }
+}
+
+impl PlatformSettings {
+    /// In the order of [`PLATFORM`].
+    fn values(&self) -> [&str; 3] {
+        [self.game.trim(), self.game_id.trim(), self.platform_id.trim()]
     }
 }
 
@@ -418,12 +416,88 @@ config! {
     }
 }
 
+/// What the cabinet is of, each a state of `srs`: the family of the game, its ID, and the kind
+/// of cabinet. srs keeps them, and knows what none of them means.
+const PLATFORM: [&str; 3] = ["game", "game_id", "platform_id"];
+
+/// What the cabinet is of, see [`PLATFORM`].
+#[derive(Clone)]
+struct Platform {
+    /// What `[srs.platform]` says, empty where it says nothing.
+    written: [State; 3],
+    /// What plugins of games propose.
+    proposed: [State; 3],
+    /// What counts: what is written, or else what is proposed.
+    counts: [State; 3],
+    /// The plugins that were last said to take the game for theirs at once.
+    rivals: Arc<Mutex<Vec<String>>>,
+}
+
+impl Platform {
+    fn new(svc: &srs_plugin::Export) -> Result<Self> {
+        let states = |prefix: &str, mode: MergeMode| -> Result<[State; 3]> {
+            let states = PLATFORM.map(|name| svc.state(&format!("{prefix}{name}"), mode));
+            let states: Vec<State> = states.into_iter().collect::<Result<_>>()?;
+            Ok(states.try_into().unwrap_or_else(|_| unreachable!("one for each")))
+        };
+        let platform = Self {
+            written: states("platform.", MergeMode::Highest)?,
+            proposed: states("proposed.", MergeMode::Highest)?,
+            counts: states("", MergeMode::Highest)?,
+            rivals: Arc::default(),
+        };
+        for proposed in &platform.proposed {
+            let all = platform.clone();
+            proposed.subscribe(false, move |_| all.settle())?;
+        }
+        Ok(platform)
+    }
+
+    fn write(&self, settings: &PlatformSettings) {
+        for (state, value) in self.written.iter().zip(settings.values()) {
+            state.set(value.as_bytes());
+        }
+        self.settle();
+    }
+
+    /// Says what counts, as it is now.
+    fn settle(&self) {
+        let text = |state: &State| {
+            state.value(|v| String::from_utf8_lossy(v.unwrap_or(&[])).trim().to_string())
+        };
+        for ((written, proposed), counts) in
+            self.written.iter().zip(&self.proposed).zip(&self.counts)
+        {
+            let value = Some(text(written)).filter(|w| !w.is_empty());
+            let value = value.unwrap_or_else(|| text(proposed));
+            if counts.value(|now| now != Some(value.as_bytes())) {
+                counts.set(value.as_bytes());
+            }
+        }
+        // Each plugin of a game tells by itself whether the game is its own.
+        let mut rivals = Vec::new();
+        self.proposed[0].sources(|source| rivals.push(source.plugin_name.to_string()));
+        rivals.sort();
+        let mut told = self.rivals.lock().unwrap();
+        if *told != rivals {
+            if rivals.len() > 1 {
+                dprintf!(
+                    "srs: WARNING: {} all take the game for theirs, and that of '{}' counts: \
+                     game in [srs.platform] says which plugin of a game to use\n",
+                    rivals.join(", "),
+                    text(&self.counts[0])
+                );
+            }
+            *told = rivals;
+        }
+    }
+}
+
 pub struct Srs {
     /// What `[srs] ignore` has, among what other plugins add.
     ignored: State,
     language: State,
-    /// The IDs of the game and of the kind of cabinet.
-    game: [State; 2],
+    platform: Platform,
     #[allow(dead_code)]
     states: Vec<State>,
     bridge: Option<Arc<CoreBridge>>,
@@ -441,16 +515,11 @@ impl Drop for Srs {
 impl Srs {
     fn start_with(ctx: Ctx, settings: Settings, bridge: Option<Arc<CoreBridge>>) -> Result<Self> {
         let core = bridge.as_ref().map(|b| b.core.clone()).unwrap_or_default();
-        let games = bridge.as_ref().map(|b| b.games.lock().unwrap().clone()).unwrap_or_default();
         let svc = ctx.provide("srs")?;
         let language = svc.state("language", MergeMode::Highest)?;
         language.set(config::language(&settings.language).as_bytes());
-        let game = [
-            svc.state("game_id", MergeMode::Highest)?,
-            svc.state("platform_id", MergeMode::Highest)?,
-        ];
-        game[0].set(settings.platform.game_id.as_bytes());
-        game[1].set(settings.platform.platform_id.as_bytes());
+        let platform = Platform::new(&svc)?;
+        platform.write(&settings.platform);
         let said = TABLES.map(|name| svc.state(name, MergeMode::Keyed));
         let said: Vec<State> = said.into_iter().collect::<Result<_>>()?;
         let said = said.try_into().unwrap_or_else(|_| unreachable!("one for each table"));
@@ -482,7 +551,6 @@ impl Srs {
                     .to_vec(),
             ),
             ("commit", core.commit.as_bytes().to_vec()),
-            ("srs.games", games.into_bytes()),
             ("command", core.command.as_bytes().to_vec()),
             ("hooks", core.hooks.join("\n").as_bytes().to_vec()),
             ("dlls", core.dlls.join("\n").as_bytes().to_vec()),
@@ -529,7 +597,7 @@ impl Srs {
                 tables,
             });
         }
-        Ok(Self { ignored, language, game, states, bridge })
+        Ok(Self { ignored, language, platform, states, bridge })
     }
 }
 
@@ -562,8 +630,7 @@ impl Plugin for Srs {
     fn update(&mut self, _: Ctx, settings: Settings) -> Result<Update> {
         self.ignored.set(settings.ignore.join("\n").as_bytes());
         self.language.set(config::language(&settings.language).as_bytes());
-        self.game[0].set(settings.platform.game_id.as_bytes());
-        self.game[1].set(settings.platform.platform_id.as_bytes());
+        self.platform.write(&settings.platform);
         dprintf!("srs: new [srs.*] settings apply to game processes that start from now on\n");
         Ok(Update::Applied)
     }

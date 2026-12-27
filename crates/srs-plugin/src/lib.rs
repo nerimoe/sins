@@ -59,8 +59,9 @@ pub mod command;
 pub mod control;
 pub mod device;
 pub mod functions;
-pub mod game_files;
+pub mod game;
 pub mod graph;
+pub mod icf;
 pub mod interface;
 pub mod manifest;
 mod mux;
@@ -969,18 +970,6 @@ impl Registrar<'_> {
         self
     }
 
-    pub fn game(&mut self, game_id: impl AsRef<str>) -> &mut Self {
-        self.manifest.games.push(game_id.as_ref().to_string());
-        self
-    }
-
-    pub fn games(&mut self, games: &[&str]) -> &mut Self {
-        for g in games {
-            self.game(g);
-        }
-        self
-    }
-
     pub fn min_srs(&mut self, min_srs: impl AsRef<str>) -> &mut Self {
         self.manifest.min_srs = min_srs.as_ref().to_string();
         self
@@ -1037,15 +1026,6 @@ impl Registrar<'_> {
         let texts = category.texts.iter().map(|(lang, name)| (lang.to_string(), name.to_string()));
         let texts: Vec<(String, String)> = texts.collect();
         self.manifest.category = (!texts.is_empty()).then_some((category.order, texts));
-        self
-    }
-
-    /// What the game of the plugin looks like on disk, for srs to recognize it, as text: see
-    /// "Games" in `docs/plugins.md`, and [`GameFiles::text`](game_files::GameFiles::text).
-    pub fn game_files(&mut self, text: impl AsRef<str>) -> &mut Self {
-        if !text.as_ref().trim().is_empty() {
-            self.manifest.game_files.push(text.as_ref().to_string());
-        }
         self
     }
 

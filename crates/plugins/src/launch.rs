@@ -3,7 +3,14 @@
 //!
 //! What it starts comes from `srs.exe <command>`, or else from `[launch]`: the game, or without one
 //! that of the state `game`, after the daemon, or without one what the hook `daemon` says, such as
-//! amdaemon as the plugin `amdaemon` has it. Notification states of `launch`:
+//! amdaemon as the plugin `amdaemon` has it. It goes by what it is told alone, and knows no game.
+//!
+//! Its state `places` says where it looks for programs, a folder per line: that of the game, where
+//! the command line of srs or `[launch] game` names it with one, or else the folder of srs, and
+//! `bin` and `Package` in it. A program that is named without a folder is started from the first
+//! of them that has it. Whoever looks for the game or for what comes with it looks there too.
+//! A game that a plugin names and that is in none of them is not started: the daemon runs alone
+//! then, and srs ends with it. Notification states of `launch`:
 //! - `launch.process.started`: `"<role>\t<process ID>\t<command line>"`
 //! - `launch.process.exited`: `"<role>\t<exit code>"`
 //!
@@ -12,7 +19,8 @@
 //! run goes by this, whether `[launch]` names them or plugins found them. It is said as well when
 //! srs is only being set up (`srs.exe --setup`), and nothing is started then. States of `launch`,
 //! which plugins set and `launch` reads when it starts the processes:
-//! - `game`: the game, with its arguments, for when `[launch]` names none, as `auto` finds it.
+//! - `game`: the game, with its arguments, for when `[launch]` names none, as the plugin of the
+//!   game says it: the name of its exe, which `launch` finds.
 //! - `game_devices`: the devices that the game opens itself, one ID per line, for a game that
 //!   leaves all else to amdaemon: it gets these of srs and nothing more. Not set: all of srs.
 //! - `game_args`: more to start the game with, after what `game` says, for when `[launch]` names
@@ -24,6 +32,7 @@
 //! start before the game sets it, as a command line. With `srs.exe --describe` it starts nothing.
 
 use std::ffi::c_void;
+use std::path::{Path, PathBuf};
 use std::ptr;
 use std::sync::{mpsc, Arc};
 use std::thread::JoinHandle;
@@ -50,6 +59,7 @@ use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, INFINITE, PROCESS_INFORMATION, STARTUPINFOW,
 };
 
+use srs_plugin::game::has_file;
 use srs_plugin::srs::Srs;
 use srs_plugin::{config, Ctx, MergeMode, Plugin, Result, State, Update};
 use winhook::dprintf;
@@ -77,9 +87,9 @@ config! {
         daemon: String = "",
         #[name(en = "Game", zh = "游戏", ja = "ゲーム")]
         #[doc(
-            en = "The game executable, optionally with arguments. Empty: the game srs finds. srs exits when the game exits.",
-            zh = "游戏程序，可带参数。留空则启动 srs 找到的游戏。游戏退出时 srs 随之退出。",
-            ja = "ゲームの実行ファイル。引数も指定できます。空欄なら srs が見つけたゲームを起動します。ゲームが終了すると srs も終了します。",
+            en = "The game executable, optionally with arguments. Empty: the game srs finds in its own folder. With a path, srs looks for the game in that folder instead. srs exits when the game exits.",
+            zh = "游戏程序，可带参数。留空则启动 srs 在所在文件夹里找到的游戏；填写路径时，改为在该路径的文件夹里识别游戏。游戏退出时 srs 随之退出。",
+            ja = "ゲームの実行ファイル。引数も指定できます。空欄なら srs が自身のフォルダーで見つけたゲームを起動します。パスを指定すると、そのフォルダーでゲームを判別します。ゲームが終了すると srs も終了します。",
         )]
         game: String = "",
         #[name(en = "Wait before the game", zh = "游戏延迟启动", ja = "ゲーム起動までの待ち時間")]
@@ -159,6 +169,51 @@ fn wait_any(handles: &[HANDLE], timeout: Duration) -> Option<usize> {
     (index < handles.len()).then_some(index)
 }
 
+/// The program that a command line starts.
+fn program(command: &str) -> &str {
+    let command = command.trim_start();
+    match command.strip_prefix('"') {
+        Some(rest) => rest.split('"').next().unwrap_or(rest),
+        None => command.split_whitespace().next().unwrap_or(""),
+    }
+}
+
+/// Whether `program` is named with the folder that it is in.
+fn has_folder(program: &str) -> bool {
+    Path::new(program).parent().is_some_and(|dir| !dir.as_os_str().is_empty())
+}
+
+/// Where programs are looked for, see `places`: the folder of the first of `commands` that names
+/// its program with one, or else the folder of srs, and `bin` and `Package` in it.
+fn places(commands: &[&str]) -> Vec<PathBuf> {
+    let named = commands.iter().map(|command| program(command)).find(|name| !name.is_empty());
+    match named.filter(|name| has_folder(name)).and_then(|name| Path::new(name).parent()) {
+        Some(dir) => vec![dir.to_path_buf()],
+        None => [".", "bin", "Package"].map(PathBuf::from).into(),
+    }
+}
+
+/// `command` with its program where it is: one that is named without a folder is in the first
+/// of `places` that has it, and is started by its path there, as Windows does not always look
+/// for a program in the folder that srs runs in. `None` if none of them has it.
+fn located(command: &str, places: &[PathBuf]) -> Option<String> {
+    let name = program(command);
+    if name.is_empty() || has_folder(name) {
+        return Some(command.to_string());
+    }
+    let dir = places.iter().find(|dir| has_file(dir, name))?;
+    let command = command.trim_start();
+    let rest = match command.strip_prefix('"') {
+        Some(quoted) => &quoted[(name.len() + 1).min(quoted.len())..],
+        None => &command[name.len()..],
+    };
+    let path = dir.join(name).to_string_lossy().into_owned();
+    Some(match path.contains([' ', '\t']) {
+        true => format!("\"{path}\"{rest}"),
+        false => format!("{path}{rest}"),
+    })
+}
+
 /// What to start.
 #[derive(Clone, PartialEq)]
 enum Plan {
@@ -191,26 +246,46 @@ impl Plan {
         }
     }
 
-    fn new(command: String, settings: &Settings, said: Said) -> Option<Self> {
+    /// What to start, and the game that a plugin names but that is not in `places`.
+    fn new(
+        command: String,
+        settings: &Settings,
+        said: Said,
+        places: &[PathBuf],
+    ) -> (Option<Self>, Option<String>) {
         if !command.is_empty() {
-            return Some(Plan::Single { command, hook: Hooked::All, role: Role::Game });
+            return (Some(Plan::Single { command, hook: Hooked::All, role: Role::Game }), None);
         }
         let game_hook = match settings.game_without_srs {
             true => Hooked::Devices(Vec::new()),
             false => said.game_hook,
         };
+        // What `[launch]` names is started as it is written, wherever its program may be.
+        let written = |command: &str| located(command, places).unwrap_or_else(|| command.into());
         let daemon = match settings.daemon.trim() {
             "" => said.daemon.trim().to_string(),
-            daemon => daemon.to_string(),
+            daemon => written(daemon),
         };
+        let mut missing = None;
         let game = match settings.game.trim() {
             // What plugins add is for the game that was found, and no game by itself.
             "" => match said.game.trim() {
                 "" => String::new(),
-                found => format!("{found} {}", said.game_args.trim()).trim().to_string(),
+                named => match located(named, places) {
+                    Some(found) => format!("{found} {}", said.game_args.trim()).trim().to_string(),
+                    None => {
+                        missing = Some(program(named).to_string());
+                        String::new()
+                    }
+                },
             },
-            game => game.to_string(),
+            game => written(game),
         };
+        let plan = Self::of(daemon, game, game_hook, settings);
+        (plan, missing)
+    }
+
+    fn of(daemon: String, game: String, game_hook: Hooked, settings: &Settings) -> Option<Self> {
         match (daemon.is_empty(), game.is_empty()) {
             (false, false) => Some(Plan::Pair {
                 daemon,
@@ -233,8 +308,8 @@ impl Plan {
 pub struct Launch {
     /// Ends every process when the plugin stops, or when srs does in whichever way.
     _job: Option<Job>,
-    /// What it starts, said for as long as the plugin runs.
-    _programs: State,
+    /// What it starts and where it looks for programs, said for as long as the plugin runs.
+    _said: [State; 2],
 }
 
 impl Plugin for Launch {
@@ -254,6 +329,10 @@ impl Plugin for Launch {
         // Nothing, until it knows: it says so from the start, not only once its thread gets to it.
         programs.set(&[]);
         let command = srs.command()?;
+        let places = places(&[&command, &settings.game]);
+        let lines: Vec<String> = places.iter().map(|dir| dir.to_string_lossy().into()).collect();
+        let said_places = svc.state("places", MergeMode::Latest)?;
+        said_places.set(lines.join("\n").as_bytes());
         // Not every game has amdaemon, so `launch` does not wait for it.
         let daemon = svc.hook("daemon")?;
         let game = svc.state("game", MergeMode::Highest)?;
@@ -272,7 +351,7 @@ impl Plugin for Launch {
             debug: srs.debug()?,
         };
         if srs.describing()? {
-            return Ok(Self { _job: Some(job), _programs: programs });
+            return Ok(Self { _job: Some(job), _said: [programs, said_places] });
         }
         let setting_up = srs.setting_up()?;
         // What the thread below waits for, next to the processes themselves: nothing is asked
@@ -304,13 +383,22 @@ impl Plugin for Launch {
                     Some(ids) => Hooked::Devices(text(ids).lines().map(String::from).collect()),
                 }),
             };
-            let plan = Plan::new(command, &settings, said);
+            let (plan, missing) = Plan::new(command, &settings, said, &places);
             says.set(plan.as_ref().map(Plan::programs).unwrap_or_default().as_bytes());
             if setting_up {
                 return;
             }
+            if let Some(game) = &missing {
+                dprintf!("Launch: there is no {game} here: the game is not started\n");
+            }
             let Some(plan) = plan else {
-                dprintf!("Launch: nothing to start, set 'game' in [launch]\n");
+                if missing.is_none() {
+                    dprintf!(
+                        "Launch: nothing to start: no plugin of a game names one. 'game' in \
+                         [srs.platform] says which plugin of a game to use, and 'game' in \
+                         [launch] what to start\n"
+                    );
+                }
                 return;
             };
             let code = processes.run(&plan, &stopping, &ready, &states);
@@ -318,7 +406,7 @@ impl Plugin for Launch {
                 let _ = srs.exit(code);
             }
         })?;
-        Ok(Self { _job: Some(job), _programs: programs })
+        Ok(Self { _job: Some(job), _said: [programs, said_places] })
     }
 
     fn update(&mut self, _: Ctx, _: Settings) -> Result<Update> {
@@ -748,6 +836,77 @@ impl Drop for Child {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn programs_are_looked_for_where_the_game_is_named_or_else_around_srs() {
+        let around: Vec<PathBuf> = [".", "bin", "Package"].map(PathBuf::from).into();
+        assert_eq!(places(&["", ""]), around);
+        assert_eq!(places(&["", "Sinmai.exe -x"]), around);
+        assert_eq!(places(&["", r"D:\Games\X\Sinmai.exe -x"]), [PathBuf::from(r"D:\Games\X")]);
+        assert_eq!(
+            places(&["", r#""D:\My Games\X\Sinmai.exe" -x"#]),
+            [PathBuf::from(r"D:\My Games\X")]
+        );
+        // What srs was started with comes first.
+        assert_eq!(places(&[r"E:\a\game.exe", r"D:\b\game.exe"]), [PathBuf::from(r"E:\a")]);
+    }
+
+    #[test]
+    fn a_program_named_without_a_folder_is_started_from_where_it_is() {
+        let root = std::env::temp_dir().join(format!("srs launch {}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("Package")).unwrap();
+        std::fs::write(root.join("Package").join("Game.exe"), b"").unwrap();
+        let places = [root.join("bin"), root.join("Package")];
+        let path = root.join("Package").join("game.exe").to_string_lossy().into_owned();
+        assert_eq!(located("game.exe -a 1", &places), Some(format!("\"{path}\" -a 1")));
+        assert_eq!(located("\"game.exe\" -a 1", &places), Some(format!("\"{path}\" -a 1")));
+        assert_eq!(located("other.exe", &places), None);
+        // One that says where it is, is taken at its word.
+        assert_eq!(located(r"x\other.exe -a", &places), Some(r"x\other.exe -a".to_string()));
+        // In the folder of srs, too, it is started by where it is.
+        let here = [PathBuf::from("."), PathBuf::from("bin")];
+        std::fs::write("srs-launch-test.exe", b"").unwrap();
+        let found = located("srs-launch-test.exe -x", &here);
+        std::fs::remove_file("srs-launch-test.exe").unwrap();
+        assert_eq!(found.as_deref(), Some(r".\srs-launch-test.exe -x"));
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_game_that_is_not_here_is_not_started_and_the_daemon_runs_alone() {
+        let settings = |game: &str| Settings {
+            daemon: String::new(),
+            game: game.into(),
+            game_delay_ms: 0,
+            game_new_console: false,
+            game_without_srs: false,
+            game_dlls: Vec::new(),
+            daemon_dlls: Vec::new(),
+        };
+        let said = |game: &str| Said {
+            daemon: "amdaemon.exe -f".into(),
+            game: game.into(),
+            game_args: "-x".into(),
+            game_hook: Hooked::All,
+        };
+        let nowhere = [PathBuf::from("srs-no-such-folder")];
+        let nothing = settings("");
+        let (plan, missing) = Plan::new(String::new(), &nothing, said("NoGame.exe"), &nowhere);
+        assert_eq!(missing.as_deref(), Some("NoGame.exe"));
+        assert_eq!(plan.unwrap().programs(), "single\tamdaemon.exe -f\n");
+        // Without anybody naming a game, that is all there is to start as well.
+        let (plan, missing) = Plan::new(String::new(), &nothing, said(""), &nowhere);
+        assert_eq!(
+            (plan.unwrap().programs().as_str(), missing),
+            ("single\tamdaemon.exe -f\n", None)
+        );
+        // What `[launch]` names is started as written.
+        let written = settings("NoGame.exe -y");
+        let (plan, missing) = Plan::new(String::new(), &written, said("Other.exe"), &nowhere);
+        assert_eq!(missing, None);
+        assert_eq!(plan.unwrap().programs(), "daemon\tamdaemon.exe -f\ngame\tNoGame.exe -y\n");
+    }
 
     #[test]
     fn a_plan_says_what_it_starts_a_line_for_each_program() {

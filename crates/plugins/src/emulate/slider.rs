@@ -114,7 +114,7 @@ mod tests {
 
     #[test]
     fn reports_the_hardest_touch_of_all_plugins() {
-        let rig = Rig::new("slider", "", "SDHD", Frame::new);
+        let rig = Rig::new("slider", "", Frame::new);
         let touch = rig.service_as::<Touch>().touch().unwrap();
         let mut cells = [0u8; SLIDER_CELLS];
         cells[0] = 40;
@@ -137,7 +137,7 @@ mod tests {
 
     #[test]
     fn columns_count_from_the_left() {
-        let rig = Rig::new("slider", "", "SDHD", Frame::new);
+        let rig = Rig::new("slider", "", Frame::new);
         let slider = rig.service_as::<Touch>();
         let _c1 = [slider.column_up(1).unwrap(), slider.column_down(1).unwrap()];
         _c1.iter().for_each(|cell| {
@@ -159,7 +159,7 @@ mod tests {
 
     #[test]
     fn the_cells_of_a_column_are_pressed_alone() {
-        let rig = Rig::new("slider", "", "SDHD", Frame::new);
+        let rig = Rig::new("slider", "", Frame::new);
         let slider = rig.service_as::<Touch>();
         let up = slider.column_up(1).unwrap();
         up.set(&[100]);
@@ -184,7 +184,7 @@ mod tests {
 
     #[test]
     fn lights_reach_plugins() {
-        let rig = Rig::new("slider", "", "SDHD", Frame::new);
+        let rig = Rig::new("slider", "", Frame::new);
         let log = rig.record("slider", &["slider.lights"]);
         let mut payload = vec![0x28];
         payload.extend((0..96).map(|i| i as u8));
@@ -210,7 +210,7 @@ mod tests {
             }
         }
 
-        let t = crate::host::test::TestBus::new("SDHD", "");
+        let t = crate::host::test::TestBus::new("");
         let (_fp, frame_ctx) = t.plugin_with("frame.slider", &["frame.slider"], &[]);
         let dev = frame_ctx
             .register_transport(

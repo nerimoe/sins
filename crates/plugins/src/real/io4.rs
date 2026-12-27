@@ -342,7 +342,7 @@ mod tests {
 
     #[test]
     fn the_game_reads_what_the_real_board_says_and_what_others_press() {
-        let rig = Rig::new("io4", "", "SDEZ", Io4Board::new);
+        let rig = Rig::new("io4", "", Io4Board::new);
         let game: Io4 = rig.service_as();
         let low = [0xF80D, 0xF80D];
         let _low = game.set_active_low(low).unwrap();

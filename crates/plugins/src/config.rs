@@ -14,7 +14,7 @@ use crate::host::Context;
 pub static WRITING: Mutex<()> = Mutex::new(());
 
 /// Settings that say how to run a plugin, rather than being its own.
-pub const RESERVED: [&str; 3] = ["enable", "use", "games"];
+pub const RESERVED: [&str; 2] = ["enable", "use"];
 
 /// What a plugin has said about one of its settings, or about a section of them.
 #[derive(Clone, Debug)]

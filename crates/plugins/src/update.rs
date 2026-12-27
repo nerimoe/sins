@@ -2296,9 +2296,9 @@ mod tests {
         // `[update] enable = false` turns all of it off.
         let spec = crate::loader::builtin_spec(srs_plugin::plugin::register::<Updater>);
         let off = winhook::toml::TomlDoc::parse("[update]\nenable = false\n");
-        assert!(crate::loader::objection_by(&spec, &off, "").is_some());
+        assert!(crate::loader::objection_by(&spec, &off).is_some());
         let on = winhook::toml::TomlDoc::parse("");
-        assert!(crate::loader::objection_by(&spec, &on, "").is_none());
+        assert!(crate::loader::objection_by(&spec, &on).is_none());
     }
 
     #[test]

@@ -333,7 +333,7 @@ mod tests {
 
     #[test]
     fn reports_only_while_scanning() {
-        let t = crate::host::test::TestBus::new("", "");
+        let t = crate::host::test::TestBus::new("");
         let (_, ctx) = t.plugin_with("frame", &["frame"], &[]);
         let slider = Slider::new(Dispatcher::provide(ctx, "frame", COMMANDS).unwrap());
         let (_, ctx) = t.plugin_with("handler", &[], &["frame"]);
