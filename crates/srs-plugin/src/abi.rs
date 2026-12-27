@@ -17,6 +17,13 @@
 //! ([`crate::manifest`]), what its settings are, how the game reaches a device and what srs
 //! answers for it, how a reference turns values, and who has to do with whom on the bus. What
 //! plugins say to each other through services is theirs, and is not in here.
+//!
+//! A function is in here if services are made with it, or if it is about the plugin that calls
+//! it, which srs knows by the handle. What a plugin could offer with these is a member of a
+//! service and not a function: so is all that srs itself knows and does besides, in its service
+//! `srs`, and what it comes to know and do later goes there too. A plugin that finds a member
+//! missing gets an error and goes on as it sees fit, so it runs with an srs that is older than
+//! it; with a function missing it would not be loaded.
 
 use std::ffi::{c_char, c_void};
 
@@ -146,7 +153,6 @@ type H = *mut Handle;
 pub struct Api {
     /// Takes any handle the plugin got, and logs under the plugin's name.
     pub log: unsafe extern "C" fn(handle: H, message: Str),
-    pub game_id: unsafe extern "C" fn(ctx: H) -> Str,
     pub plugin_name: unsafe extern "C" fn(ctx: H) -> Str,
     pub plugin_id: unsafe extern "C" fn(ctx: H) -> u32,
 
@@ -513,6 +519,6 @@ mod tests {
         use std::mem::size_of;
         let sizes = [size_of::<super::Api>(), size_of::<super::CRegistrar>()];
         let pointer = size_of::<usize>();
-        assert_eq!((super::ABI_VERSION, sizes), (1, [45 * pointer, 3 * pointer]));
+        assert_eq!((super::ABI_VERSION, sizes), (1, [44 * pointer, 3 * pointer]));
     }
 }

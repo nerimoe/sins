@@ -2130,7 +2130,7 @@ mod tests {
         );
         assert!(ctx.service("svc").is_err());
         assert!(ctx.provide("later").is_err());
-        assert_eq!((ctx.name(), ctx.game_id()), ("gone", ""));
+        assert_eq!(ctx.name(), "gone");
         let (tx, rx) = std::sync::mpsc::channel();
         ctx.on_stop(move || tx.send(()).unwrap());
         assert!(rx.try_recv().is_ok(), "there is nothing to wait for any more");

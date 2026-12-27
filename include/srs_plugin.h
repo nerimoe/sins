@@ -223,7 +223,6 @@ typedef HRESULT (*srs_loader_fn)(void *user_data, const char *file, srs_registra
 /* Use the functions below instead of this table. */
 struct srs_api {
     void (*log)(void *handle, const char *message); /* Any handle */
-    const char *(*game_id)(srs_ctx *);
     const char *(*plugin_name)(srs_ctx *);
     uint32_t (*plugin_id)(srs_ctx *);
 
@@ -304,12 +303,6 @@ static inline void srs_log(srs_ctx *ctx, const char *message)
 static inline uint32_t srs_plugin_id(srs_ctx *ctx)
 {
     return srs_plugin_api->plugin_id(ctx);
-}
-
-/* `platform.game_id` from the config, e.g. "SDEZ" */
-static inline const char *srs_game_id(srs_ctx *ctx)
-{
-    return srs_plugin_api->game_id(ctx);
 }
 
 /* Runs `callback` when the plugin stops, once nothing calls into it any more. The last one added
@@ -1264,7 +1257,6 @@ static inline HRESULT srs_device_mirror(
 /* <functions> */
 #define SRS_FUNCTIONS(X) \
     X(log, 0xddbabd53eebed10aULL) \
-    X(game_id, 0xa5af85ae51488551ULL) \
     X(plugin_name, 0xf22b3f7fa669d5e8ULL) \
     X(plugin_id, 0x9e484d5976d6d0f0ULL) \
     X(open_service, 0x5644fcf72e7885b8ULL) \

@@ -538,12 +538,6 @@ impl Ctx {
         name.to_str().unwrap_or_default()
     }
 
-    /// `platform.game_id` from the config, e.g. `SDEZ`.
-    pub fn game_id(&self) -> &'static str {
-        let id = unsafe { CStr::from_ptr((self.0.api().game_id)(self.0 .0)) };
-        id.to_str().unwrap_or_default()
-    }
-
     /// Opens a service that the plugin has declared to provide. One that it has declared with a
     /// name that ends in `.*`, such as `raw.*`, stands for any service of that beginning: the
     /// plugin opens those that it has while it runs, at any time, and takes them back with

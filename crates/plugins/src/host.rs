@@ -1,7 +1,7 @@
 //! Host side of the plugin interface: turns C calls into bus calls.
 
 use std::collections::HashMap;
-use std::ffi::{c_char, c_void, CStr, CString};
+use std::ffi::{c_char, c_void, CStr};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::Duration;
 
@@ -50,7 +50,7 @@ type OnSettled = Arc<dyn Fn(&Context) + Send + Sync>;
 pub struct Context {
     pub bus: &'static Bus,
     pub doc: RwLock<Arc<TomlDoc>>,
-    pub game_id: RwLock<&'static CStr>,
+    pub game_id: RwLock<String>,
     pub loaders: Mutex<Vec<Loader>>,
     pub instances: Instances,
     on_settled: Mutex<Option<OnSettled>>,
@@ -58,14 +58,12 @@ pub struct Context {
 
 impl Context {
     pub fn new(bus: &'static Bus, doc: Arc<TomlDoc>, game_id: &str) -> Self {
-        let c_game: &'static CStr =
-            Box::leak(CString::new(game_id).unwrap_or_default().into_boxed_c_str());
         // What is part of srs calls srs as plugins do, with the table of srs itself.
         unsafe { srs_plugin::bind(&API) };
         Self {
             bus,
             doc: RwLock::new(doc),
-            game_id: RwLock::new(c_game),
+            game_id: RwLock::new(game_id.to_string()),
             loaders: Mutex::default(),
             instances: Instances::default(),
             on_settled: Mutex::default(),
@@ -92,13 +90,11 @@ impl Context {
     }
 
     pub fn game_id_str(&self) -> String {
-        self.game_id.read().unwrap().to_string_lossy().into_owned()
+        self.game_id.read().unwrap().clone()
     }
 
     pub fn set_game_id(&self, game_id: &str) {
-        let c_game: &'static CStr =
-            Box::leak(CString::new(game_id).unwrap_or_default().into_boxed_c_str());
-        *self.game_id.write().unwrap() = c_game;
+        *self.game_id.write().unwrap() = game_id.to_string();
     }
 }
 
@@ -174,7 +170,6 @@ pub struct Loader {
 
 static API: Api = Api {
     log,
-    game_id,
     plugin_name,
     plugin_id,
     open_service,
@@ -651,13 +646,6 @@ unsafe extern "C" fn plugin_id(ctx: *mut Handle) -> u32 {
 
 unsafe extern "C" fn plugin_name(ctx: *mut Handle) -> *const c_char {
     (&*ctx.cast::<Owner>()).plugin.c_name.as_ptr()
-}
-
-unsafe extern "C" fn game_id(ctx: *mut Handle) -> *const c_char {
-    match get::<CtxObject>(ctx) {
-        Some(ctx) => ctx.inner.context.game_id.read().unwrap().as_ptr(),
-        None => c"".as_ptr(),
-    }
 }
 
 unsafe extern "C" fn open_service(ctx: *mut Handle, name: *const c_char) -> *mut Handle {
@@ -1568,6 +1556,7 @@ mod tests {
     use super::*;
     use srs_plugin::command::{serve_mux, CommandRecord, Commands, Dispatcher, Handlers, Request};
     use srs_plugin::{Flow as SdkFlow, HookOutcome as SdkOutcome};
+    use std::ffi::CString;
 
     /// What the SDK writes of a mirror is what srs reads, and srs says what it does not know.
     #[test]
@@ -2301,7 +2290,7 @@ mod tests {
         let t = TestBus::new("SDEZ", config);
         let (_, ctx) = t.plugin_with("a", &[], &[]);
         let settings = ctx.settings();
-        assert_eq!((ctx.name(), ctx.game_id()), ("a", "SDEZ"));
+        assert_eq!(ctx.name(), "a");
         assert_eq!(settings.get("port"), Some("COM3".to_string()));
         assert_eq!(settings.get::<String>("name"), None);
         assert_eq!((settings.get::<bool>("led"), settings.get("led")), (None, Some(1u8)));

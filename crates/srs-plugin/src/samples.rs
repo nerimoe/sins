@@ -11,9 +11,12 @@
 //! writes the samples anew (first those of srs, `cargo test -p plugins samples`, then these),
 //! and what has changed in the files is what a plugin built before, or an srs before, gets
 //! wrong. Before srs 1.0 that is all there is to it. After it, a sample stays as it was
-//! released, with the test that reads it, and what is written now becomes a sample beside it:
-//! texts and bytes only get more, as new keys or at their end, and what is there keeps what it
-//! means.
+//! released, with the test that reads it, and what is written now becomes a sample beside it.
+//! A text only gets more, as new keys or as fields at the end of a line, and what is there keeps
+//! what it means. So do bytes that say how long they are, or that are read no further than what
+//! is known of them, such as a control descriptor. All other bytes stay as they are, such as a
+//! card or the record of a command, which end where their last part ends: to say them otherwise
+//! is to offer another member, under another name, beside the one that there is.
 
 use std::path::{Path, PathBuf};
 

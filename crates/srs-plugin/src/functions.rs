@@ -3,9 +3,8 @@
 //! `abi.rs` by the test `interface::tests::the_list_is_what_abi_rs_says`, which says
 //! how.
 
-pub const FUNCTIONS: [(&str, u64); 45] = [
+pub const FUNCTIONS: [(&str, u64); 44] = [
     ("log", 0xddbabd53eebed10a),
-    ("game_id", 0xa5af85ae51488551),
     ("plugin_name", 0xf22b3f7fa669d5e8),
     ("plugin_id", 0x9e484d5976d6d0f0),
     ("open_service", 0x5644fcf72e7885b8),
