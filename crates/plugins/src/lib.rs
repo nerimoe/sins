@@ -35,7 +35,6 @@ mod loader;
 mod manage;
 mod manifest;
 mod mux;
-mod native;
 mod netenv;
 mod panels;
 mod patch;

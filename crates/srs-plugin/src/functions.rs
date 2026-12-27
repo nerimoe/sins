@@ -3,7 +3,7 @@
 //! `abi.rs` by the test `interface::tests::the_list_is_what_abi_rs_says`, which says
 //! how.
 
-pub const FUNCTIONS: [(&str, u64); 46] = [
+pub const FUNCTIONS: [(&str, u64); 45] = [
     ("log", 0xddbabd53eebed10a),
     ("plugin_name", 0xf22b3f7fa669d5e8),
     ("plugin_id", 0x9e484d5976d6d0f0),
@@ -37,7 +37,6 @@ pub const FUNCTIONS: [(&str, u64); 46] = [
     ("add_device", 0x055d0a0f6e1e9f09),
     ("hook_mirror", 0xd89f932cc918380b),
     ("add_plugin", 0x0a79fc921da73aed),
-    ("leave_file", 0xf234e6fe4898c0e1),
     ("add_loader", 0xc6a5822ba8a36898),
     ("on_stop", 0x6fab0b7ec0040ea0),
     ("is_stopping", 0xfd8c7b4c5fad70cb),

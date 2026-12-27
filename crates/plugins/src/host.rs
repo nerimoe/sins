@@ -199,7 +199,6 @@ static API: Api = Api {
     add_device,
     hook_mirror,
     add_plugin: crate::loader::add_plugin,
-    leave_file: crate::loader::leave_file,
     add_loader,
     on_stop,
     is_stopping,

@@ -1,6 +1,6 @@
-//! srs has the functions that plugins call, each as it is listed: a loader of plugin DLLs makes
-//! the table of a plugin of them (`srs_plugin::interface::table`), as `native` does. These are
-//! the tests of that with the functions of srs itself.
+//! srs has the functions that plugins call, each as it is listed, and makes the table of a
+//! plugin of them (`srs_plugin::interface::table`), as a loader can that runs plugin DLLs made
+//! for an srs before this one. These are the tests of that with the functions of srs itself.
 
 use srs_plugin::abi::Api;
 use srs_plugin::functions::FUNCTIONS;

@@ -650,10 +650,9 @@ impl Ctx {
     }
 
     /// Teaches srs to load another kind of plugin, such as scripts. `f` is asked about every file
-    /// in the plugins folder that no loader before it has made a plugin of, and again when a
-    /// file changes; return `true` after registering the plugin into `reg`, or `false` if this
-    /// file is not recognized, after [`Registrar::leave`] if it is of the kind and cannot be
-    /// used. Call this in `init`.
+    /// in the plugins folder that neither srs nor a loader before it has made a plugin of, and
+    /// again when a file changes; return `true` after registering the plugin into `reg`, or
+    /// `false` if this file is not recognized. Call this in `init`.
     pub fn add_loader<F>(&self, f: F) -> Result<()>
     where
         F: Fn(&File, &mut Registrar<'_>) -> bool + Send + Sync + 'static,
@@ -938,14 +937,6 @@ impl Registrar<'_> {
     /// as a plugin DLL of srs ([`abi::RegisterFn`]).
     pub fn as_raw(&self) -> *mut Handle {
         self.raw
-    }
-
-    /// Says why the loader makes no plugin of the file that it is asked about, where the file is
-    /// of its kind, and the loader then returns `false`: the user is told if no loader makes one
-    /// of it.
-    pub fn leave(&mut self, why: impl Display) {
-        let why = c_str(&why.to_string());
-        unsafe { (api().leave_file)(self.raw, why.as_ptr()) };
     }
 
     /// Registers what has been said, if it has an `init`: whoever made this with

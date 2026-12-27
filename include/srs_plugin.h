@@ -264,7 +264,6 @@ struct srs_api {
     HRESULT (*hook_mirror)(srs_hook_ref *, const char *name, const char *spec, srs_state *state);
 
     HRESULT (*add_plugin)(srs_registrar *, const char *manifest, srs_init_fn init, void *init_data);
-    void (*leave_file)(srs_registrar *, const char *why);
     HRESULT (*add_loader)(srs_ctx *, srs_loader_fn, void *user_data);
     HRESULT (*on_stop)(void *handle, srs_stop_fn, void *user_data); /* Any handle */
     int32_t (*is_stopping)(void *handle);                     /* Any handle */
@@ -518,8 +517,8 @@ static inline HRESULT srs_on_topology(srs_ctx *ctx, srs_topology_fn callback, vo
 }
 
 /* Teaches srs to load another kind of plugin, such as scripts. The callback is asked about every
-   file in the plugins folder that no loader before it has made a plugin of, and again when a
-   file changes. Call this in init. */
+   file in the plugins folder that neither srs nor a loader before it has made a plugin of, and
+   again when a file changes. Call this in init. */
 static inline HRESULT srs_add_loader(srs_ctx *ctx, srs_loader_fn callback, void *user_data)
 {
     return srs_plugin_api->add_loader(ctx, callback, user_data);
@@ -818,13 +817,6 @@ static inline HRESULT srs_add_plugin(
         srs_registrar *reg, const char *manifest, srs_init_fn init, void *init_data)
 {
     return srs_plugin_api->add_plugin(reg, manifest, init, init_data);
-}
-
-/* Says in a loader why it makes no plugin of the file that it is asked about, where the file is
-   of its kind: the user is told if no loader makes one of it. The loader returns S_FALSE then. */
-static inline void srs_leave_file(srs_registrar *reg, const char *why)
-{
-    srs_plugin_api->leave_file(reg, why);
 }
 
 /* Registers the plugin of this DLL, in `srs_plugin_register`, with what that is called with:
@@ -1304,7 +1296,6 @@ static inline HRESULT srs_device_mirror(
     X(add_device, 0x055d0a0f6e1e9f09ULL) \
     X(hook_mirror, 0xd89f932cc918380bULL) \
     X(add_plugin, 0x0a79fc921da73aedULL) \
-    X(leave_file, 0xf234e6fe4898c0e1ULL) \
     X(add_loader, 0xc6a5822ba8a36898ULL) \
     X(on_stop, 0x6fab0b7ec0040ea0ULL) \
     X(is_stopping, 0xfd8c7b4c5fad70cbULL) \

@@ -1,13 +1,19 @@
 use std::ffi::{c_void, CStr, CString};
+use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
 use windows_sys::core::HRESULT;
-use windows_sys::Win32::Foundation::S_OK;
+use windows_sys::Win32::Foundation::{GetLastError, HMODULE, S_OK};
+use windows_sys::Win32::System::LibraryLoader::{
+    AddDllDirectory, GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_DEFAULT_DIRS,
+    LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR,
+};
 
 use bus::{Bus, PluginOrder};
-use srs_plugin::abi::{Handle, InitFn, Str, E_FAIL};
+use srs_plugin::abi::{Api, Handle, InitFn, RegisterFn, Str, E_FAIL};
 use srs_plugin::interface::{self, CInterface};
 use srs_plugin::plugin::register;
 use srs_plugin::Registrar;
@@ -20,9 +26,147 @@ use crate::host::{Context, Loader, UserData, Version};
 use crate::instances::{self, Spec};
 use crate::{
     allnet, amdaemon, amvideo, auto, clock, config, data, devices, display, dns, duolinguo, dvd,
-    emulate, frame, games, http, keyboard, keychip, launch, legacy, manage, manifest, mux, native,
-    netenv, patch, pcbid, real, relay, system, system_info, update, vfs, webui, windows,
+    emulate, frame, games, http, keyboard, keychip, launch, legacy, manage, manifest, mux, netenv,
+    patch, pcbid, real, relay, system, system_info, update, vfs, webui, windows,
 };
+
+/// What a DLL exports that is a plugin of srs.
+pub const REGISTER: &str = "srs_plugin_register";
+
+/// A loaded plugin DLL. Never unloaded: it may have threads running, or callbacks in flight.
+pub struct Library(HMODULE);
+
+impl Library {
+    /// Loads a copy of `path`, so that it can be replaced while it runs. DLLs next to `path` are
+    /// found, too. The copy stays, as the DLL is never unloaded.
+    pub fn load_copy(path: &Path) -> Result<Self, String> {
+        static COPIES: AtomicUsize = AtomicUsize::new(0);
+        static FOLDERS: Mutex<Vec<PathBuf>> = Mutex::new(Vec::new());
+        let dir = copies();
+        std::fs::create_dir_all(&dir).map_err(|e| format!("cannot copy it: {e}"))?;
+        let n = COPIES.fetch_add(1, Ordering::SeqCst);
+        let copy = dir.join(format!("{n}-{}", file_name(path)));
+        std::fs::copy(path, &copy).map_err(|e| format!("cannot copy it: {e}"))?;
+        if let Some(folder) = path.parent() {
+            let mut folders = FOLDERS.lock().unwrap();
+            if !folders.iter().any(|f| f == folder) {
+                let wide: Vec<u16> = folder.as_os_str().encode_wide().chain([0]).collect();
+                unsafe { AddDllDirectory(wide.as_ptr()) };
+                folders.push(folder.to_path_buf());
+            }
+        }
+        let wide: Vec<u16> = copy.as_os_str().encode_wide().chain([0]).collect();
+        let flags = LOAD_LIBRARY_SEARCH_DEFAULT_DIRS | LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR;
+        let module = unsafe { LoadLibraryExW(wide.as_ptr(), std::ptr::null_mut(), flags) };
+        if module.is_null() {
+            let code = unsafe { GetLastError() };
+            return Err(format!(
+                "cannot load it: {}",
+                std::io::Error::from_raw_os_error(code as i32)
+            ));
+        }
+        Ok(Self(module))
+    }
+
+    /// # Safety
+    /// `F` must be the function pointer type of the exported symbol.
+    pub unsafe fn symbol<F: Copy>(&self, name: &str) -> Option<F> {
+        const { assert!(std::mem::size_of::<F>() == std::mem::size_of::<usize>()) };
+        let c_name = CString::new(name).ok()?;
+        let address = GetProcAddress(self.0, c_name.as_ptr().cast())?;
+        Some(std::mem::transmute_copy(&address))
+    }
+}
+
+/// Where the copies of [`Library::load_copy`] are, for this srs. Those of earlier ones are removed,
+/// as far as they are not in use.
+fn copies() -> PathBuf {
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        let all = std::env::temp_dir().join("srs-plugins");
+        let stale = std::time::Duration::from_secs(60);
+        for old in std::fs::read_dir(&all).into_iter().flatten().flatten() {
+            let expired = old
+                .metadata()
+                .and_then(|m| m.modified())
+                .is_ok_and(|t| t.elapsed().is_ok_and(|d| d > stale));
+            if expired {
+                let _ = std::fs::remove_dir_all(old.path());
+            }
+        }
+        all.join(std::process::id().to_string())
+    })
+    .clone()
+}
+
+/// A table of the functions of srs that the plugin DLL `file` lists in what it exports, in the
+/// order of its list. `Err` says why it cannot have them, for the user. All of this is read from
+/// the file, so that nothing of a DLL runs that uses a function that is not there, or that is
+/// another than it takes it for.
+pub fn fits(file: &[u8]) -> Result<Vec<usize>, String> {
+    let said = exported(file, interface::EXPORT).and_then(CInterface::read);
+    let Some(said) = said else {
+        return Err("it does not say what it is in what it exports, as plugins made for an \
+                    earlier srs do not: it needs to be updated"
+            .into());
+    };
+    let list = exported(file, interface::FUNCTIONS_EXPORT).and_then(|at| said.read_functions(at));
+    let Some(list) = list else {
+        let what = match (said.name(), said.version()) {
+            ("", _) => "it does".to_string(),
+            (name, "") => format!("it is {name}, which does"),
+            (name, version) => format!("it is {name} {version}, which does"),
+        };
+        return Err(format!(
+            "{what} not say which functions of srs it uses, as plugins made for an earlier srs \
+             do not: it needs to be updated"
+        ));
+    };
+    interface::table(&list)
+}
+
+/// Lets the plugin DLL at `path` register with `reg`, from a copy that is loaded for it. `Err`
+/// says why it does not, and then nothing of the DLL has run unless it is what it registers with
+/// that fails.
+fn register_dll(path: &Path, reg: *mut Handle) -> Result<(), String> {
+    let file = std::fs::read(path).map_err(|e| format!("cannot read it: {e}"))?;
+    if !matches!(inspect(&file), Dll::Exports { native: true, .. }) {
+        return Err("it is not a 64-bit DLL".into());
+    }
+    // Never freed: the DLL is never unloaded, and has it for as long as srs runs.
+    let api = Vec::leak(fits(&file)?).as_ptr().cast::<Api>();
+    let lib = Library::load_copy(path)?;
+    let register = unsafe { lib.symbol::<RegisterFn>(REGISTER) }.ok_or("it has no register")?;
+    match unsafe { register(api, reg) } {
+        S_OK => Ok(()),
+        hr => Err(format!("register returned 0x{:08x}", hr as u32)),
+    }
+}
+
+/// What srs itself makes of `file`: the plugin that registers, if the file is a plugin DLL of srs
+/// (it exports [`REGISTER`]) for the functions that this srs has. Else the file is back, for the
+/// loaders, with why srs does not load it if it is such a DLL. srs knows the plugins that are
+/// made for it as it is; of everything else, a loader may know what to do.
+pub fn own(mut file: Unknown) -> Result<Spec, Box<Unknown>> {
+    if !file.exports.iter().any(|export| export == REGISTER) {
+        return Err(Box::new(file));
+    }
+    let path = file.path.clone();
+    match made_of(&file, |reg| register_dll(&path, reg).map(|()| true)) {
+        Made::Plugin(spec) => return Ok(*spec),
+        Made::Nothing => file.left(Some("it registers nothing".into())),
+        Made::Left(why) => file.left(why),
+    }
+    Err(Box::new(file))
+}
+
+/// What the plugin DLL at `path` registers, from a copy that is loaded but not started: also for
+/// a new version of a DLL, before it takes the place of the old one (`srs.exe --check-plugin`).
+/// Nothing of a DLL that is not for the functions of this srs is loaded.
+pub fn register_copy(path: &Path, order: PluginOrder) -> Result<Spec, String> {
+    crate::host::bind();
+    own(look(path.to_path_buf(), order)?).map_err(|file| file.why().to_string())
+}
 
 /// When a file was last written, and how long it is.
 pub type Stamp = Option<(SystemTime, u64)>;
@@ -62,13 +206,13 @@ pub fn deferred(path: &Path, stamp: Stamp) -> bool {
     DEFERRED.lock().unwrap().iter().any(|(p, s)| p == path && *s == stamp)
 }
 
-/// A file of the plugins folder, which loaders are asked about: srs makes no plugin of a file
-/// itself.
+/// A file of the plugins folder. srs makes plugins of the DLLs that are made for it ([`own`]),
+/// and loaders are asked about all others.
 pub struct Unknown {
     path: PathBuf,
     exports: Vec<String>,
     order: PluginOrder,
-    /// Why a loader that knows this kind of file makes no plugin of it, if one says.
+    /// For a plugin DLL of srs that srs does not load, why not.
     why: Option<String>,
     /// What it says of itself in what it exports, if it is a DLL that does
     /// ([`srs_plugin::interface`]): srs reads that without running anything of it.
@@ -88,7 +232,7 @@ impl Unknown {
     #[cfg(test)]
     pub fn plugin_for_test(path: impl Into<PathBuf>, said: CInterface) -> Self {
         let why = Some("it is for another interface".to_string());
-        Self { why, said: Some(said), ..Self::for_test(path, vec![native::REGISTER.into()]) }
+        Self { why, said: Some(said), ..Self::for_test(path, vec![REGISTER.into()]) }
     }
 
     /// A plugin that no loader takes, if it says in its file what it is called and where its
@@ -119,7 +263,7 @@ impl Unknown {
         asked
     }
 
-    /// A loader leaves it, and says `why` if it knows the kind: the first to say so is heard.
+    /// Nothing is made of it, because of `why` if that is known: what is said first stays.
     pub fn left(&mut self, why: Option<String>) {
         self.why = self.why.take().or(why);
     }
@@ -148,12 +292,13 @@ impl Unknown {
     }
 }
 
-/// What a loader makes of a file of the plugins folder.
+/// What is made of a file of the plugins folder, by srs or by a loader.
 pub enum Made {
     Plugin(Box<Spec>),
-    /// It knows the file and makes nothing of it on purpose: nobody else is asked.
+    /// A loader knows the file and makes nothing of it on purpose: nobody else is asked.
     Nothing,
-    /// It leaves the file to other loaders, and says why if the file is of its kind.
+    /// Nothing is made of it here, and others may know what to do with it. srs says why it does
+    /// not load a plugin DLL of its own.
     Left(Option<String>),
 }
 
@@ -169,15 +314,6 @@ unsafe fn text(s: Str) -> String {
 struct Registered {
     manifest: String,
     init: Option<(InitFn, UserData)>,
-    /// Why whoever was asked makes no plugin of the file, if it says.
-    why: Option<String>,
-}
-
-/// `Api::leave_file`: `reg` is the [`Registered`] that a loader was called with.
-pub(crate) unsafe extern "C" fn leave_file(reg: *mut Handle, why: Str) {
-    if let Some(state) = reg.cast::<Registered>().as_mut() {
-        state.why = Some(text(why));
-    }
 }
 
 /// `Api::add_plugin`: `reg` is the [`Registered`] that whoever registers was called with.
@@ -293,7 +429,7 @@ fn identified(mut spec: Spec, said: &CInterface) -> Result<Spec, String> {
 }
 
 /// What whoever `ask` calls makes of `file`, with what it is called with (`Api::add_plugin`): it
-/// says whether it has made something of the file, or why it leaves a file of its kind. The
+/// says whether it has made something of the file, or why it makes nothing of it. The
 /// plugin has what the file says of itself in what it exports, if it does, and the file as the
 /// one that it is from.
 pub(crate) fn made_of(
@@ -304,7 +440,7 @@ pub(crate) fn made_of(
     let mut state = Registered::default();
     match ask((&raw mut state).cast()) {
         Ok(true) => {}
-        Ok(false) => return Made::Left(state.why),
+        Ok(false) => return Made::Left(None),
         Err(why) => return Made::Left(Some(why)),
     }
     if state.init.is_none() {
@@ -427,16 +563,18 @@ pub fn look(path: PathBuf, order: PluginOrder) -> std::result::Result<Unknown, S
     Ok(Unknown { path, exports, order, why: None, said, asked: Vec::new() })
 }
 
-/// Looks at everything in the plugins folder, which has `files`.
-fn scan(files: &[PathBuf]) -> Vec<Unknown> {
-    let mut found = Vec::new();
+/// Looks at everything in the plugins folder, which has `files`: the plugins that srs makes of
+/// them itself, and the files that loaders may know.
+fn scan(files: &[PathBuf]) -> (Vec<Spec>, Vec<Unknown>) {
+    let (mut plugins, mut unknown) = (Vec::new(), Vec::new());
     for (position, path) in files.iter().enumerate() {
-        match look(path.clone(), PluginOrder::external(0, position)) {
-            Ok(file) => found.push(file),
+        match look(path.clone(), PluginOrder::external(0, position)).map(own) {
+            Ok(Ok(plugin)) => plugins.push(plugin),
+            Ok(Err(file)) => unknown.push(*file),
             Err(why) => dprintf!("Plugins: {} is not used: {why}\n", file_name(path)),
         }
     }
-    found
+    (plugins, unknown)
 }
 
 /// The plugins that are part of srs, in no particular order: what starts when is only a matter of the
@@ -565,17 +703,12 @@ impl Host {
         dprintf!("Plugins: looking in {}\n", folder.display());
         // As it is before any plugin runs: what comes later is taken when it comes.
         let files = files(&folder);
-        let unknown = scan(&files);
-        // The first of all, and so the first to run: what it makes of the files of the plugins
-        // folder is there when the others start, as `srs` tells them which games there are.
-        let first = PluginOrder::builtin(0, 0);
-        let mut plugins = vec![collect_builtin(first, register::<native::Native>)];
+        let (mut plugins, unknown) = scan(&files);
         for (position, register) in builtin().enumerate() {
-            let order = PluginOrder::builtin(0, position + 1);
             let spec = if position == 0 {
-                core::spec(order, Arc::clone(self.bridge))
+                core::spec(PluginOrder::builtin(0, position), Arc::clone(self.bridge))
             } else {
-                collect_builtin(order, register)
+                collect_builtin(PluginOrder::builtin(0, position), register)
             };
             plugins.push(spec);
         }
@@ -585,9 +718,8 @@ impl Host {
         plugins.push(webui::settings_page(PluginOrder::builtin(0, position), move |request| {
             manage::answer(context, config, request)
         }));
-        // Which plugins are for the game depends on which game it is: `srs` says what games look
-        // like as it starts, of all plugins that there are by then.
-        self.bridge.know_games(move || core::games_text(&context.instances.specs()));
+        // Before any plugin runs: which of them are for the game depends on which game it is.
+        self.bridge.know_games(&plugins);
 
         let stamp = || std::fs::metadata(self.config).and_then(|m| m.modified()).ok();
         let before = stamp();
