@@ -1,49 +1,11 @@
-//! The functions that plugins call, by name. A plugin lists the ones it uses, each with what it
-//! takes it to be, and gets a table of them in the order of its list, see
-//! `srs_plugin::interface`.
-
-use std::collections::HashMap;
-use std::sync::LazyLock;
+//! srs has the functions that plugins call, each as it is listed: a loader of plugin DLLs makes
+//! the table of a plugin of them (`srs_plugin::interface::table`), as `native` does. These are
+//! the tests of that with the functions of srs itself.
 
 use srs_plugin::abi::Api;
 use srs_plugin::functions::FUNCTIONS;
+use srs_plugin::interface::table;
 
-/// The functions of srs: where each is, by its name and what it is.
-fn own() -> &'static HashMap<(&'static str, u64), usize> {
-    static OWN: LazyLock<HashMap<(&'static str, u64), usize>> = LazyLock::new(|| {
-        // Its own table is in the order of its own list, and has nothing but functions.
-        let table = (crate::host::api() as *const Api).cast::<usize>();
-        let at = |n: usize| unsafe { table.add(n).read() };
-        FUNCTIONS
-            .iter()
-            .enumerate()
-            .map(|(n, (name, signature))| ((*name, *signature), at(n)))
-            .collect()
-    });
-    &OWN
-}
-
-/// The functions in `list`, in that order: the table of a plugin that lists them. `Err` says
-/// which function is missing, for the user.
-pub fn table(list: &[(String, u64)]) -> Result<Vec<usize>, String> {
-    let function = |(name, signature): &(String, u64)| {
-        own().get(&(name.as_str(), *signature)).copied().ok_or_else(|| {
-            match own().keys().any(|(known, _)| known == name) {
-                true => format!(
-                    "it uses the function '{name}' of srs as it is in another version of srs \
-                     than this one: update it, and srs"
-                ),
-                false => format!(
-                    "it uses the function '{name}' of srs, which this srs does not have: \
-                     update it, and srs"
-                ),
-            }
-        })
-    };
-    list.iter().map(function).collect()
-}
-
-#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -53,6 +15,7 @@ mod tests {
 
     #[test]
     fn a_plugin_gets_its_functions_in_the_order_it_lists_them() {
+        crate::host::bind();
         let api = crate::host::api();
         let all = listed();
         // As srs has them itself.
@@ -75,6 +38,7 @@ mod tests {
     /// `srs-plugin/samples/functions.txt` has all: srs goes on having each as it was.
     #[test]
     fn what_plugins_were_built_with_is_still_there() {
+        crate::host::bind();
         let text = include_str!("../../srs-plugin/samples/functions.txt");
         let functions = text.lines().filter(|line| !line.starts_with('#') && !line.is_empty());
         let mut seen = 0;
@@ -95,6 +59,7 @@ mod tests {
 
     #[test]
     fn a_function_that_is_not_there_is_named() {
+        crate::host::bind();
         let mut list = listed();
         list.push(("fly".into(), 7));
         let why = table(&list).unwrap_err();

@@ -199,6 +199,7 @@ static API: Api = Api {
     add_device,
     hook_mirror,
     add_plugin: crate::loader::add_plugin,
+    leave_file: crate::loader::leave_file,
     add_loader,
     on_stop,
     is_stopping,
@@ -214,6 +215,7 @@ static API: Api = Api {
 };
 
 /// The functions that srs has for plugins, as its own table.
+#[cfg(test)]
 pub(crate) fn api() -> &'static Api {
     &API
 }

@@ -152,8 +152,8 @@ struct SrsHandles {
 pub(crate) struct CoreBridge {
     core: Core,
     handles: Mutex<Option<SrsHandles>>,
-    /// What `srs.games` says, see [`games_text`].
-    games: Mutex<String>,
+    /// Gives what `srs.games` says, see [`games_text`].
+    games: Mutex<Option<Box<dyn Fn() -> String + Send>>>,
     /// Where plugins meet. Without it nothing is ignored, see [`Self::ignore`].
     bus: Option<&'static bus::Bus>,
 }
@@ -214,9 +214,9 @@ impl CoreBridge {
         }
     }
 
-    /// Keeps what `plugins` say of their games for when `srs` starts.
-    pub(crate) fn know_games(&self, plugins: &[Spec]) {
-        *self.games.lock().unwrap() = games_text(plugins);
+    /// `games` gives what plugins say of their games, for when `srs` starts.
+    pub(crate) fn know_games(&self, games: impl Fn() -> String + Send + 'static) {
+        *self.games.lock().unwrap() = Some(Box::new(games));
     }
 
     pub(crate) fn plugins_dir(&self, setting: &str) -> PathBuf {
@@ -441,7 +441,8 @@ impl Drop for Srs {
 impl Srs {
     fn start_with(ctx: Ctx, settings: Settings, bridge: Option<Arc<CoreBridge>>) -> Result<Self> {
         let core = bridge.as_ref().map(|b| b.core.clone()).unwrap_or_default();
-        let games = bridge.as_ref().map(|b| b.games.lock().unwrap().clone()).unwrap_or_default();
+        let games = bridge.as_ref().and_then(|b| b.games.lock().unwrap().as_ref().map(|f| f()));
+        let games = games.unwrap_or_default();
         let svc = ctx.provide("srs")?;
         let language = svc.state("language", MergeMode::Highest)?;
         language.set(config::language(&settings.language).as_bytes());

@@ -149,6 +149,32 @@ impl CInterface {
     }
 }
 
+/// The table for a plugin that lists the functions `list` ([`CInterface::read_functions`]), in
+/// the order of that list, made of the functions that this plugin has itself: for a loader of
+/// plugin DLLs of srs, which calls what such a DLL exports to register with it
+/// ([`RegisterFn`](crate::abi::RegisterFn)). `Err` says which function is missing, for the user.
+/// The table has to stay where it is for as long as srs runs.
+pub fn table(list: &[(String, u64)]) -> Result<Vec<usize>, String> {
+    // Its own table is in the order of its own list, and has nothing but functions.
+    let own = (crate::api() as *const crate::abi::Api).cast::<usize>();
+    let function = |(name, signature): &(String, u64)| {
+        let at = FUNCTIONS.iter().position(|(known, is)| known == name && is == signature);
+        at.map(|n| unsafe { own.add(n).read() }).ok_or_else(|| {
+            match FUNCTIONS.iter().any(|(known, _)| known == name) {
+                true => format!(
+                    "it uses the function '{name}' of srs as it is in another version of srs \
+                     than this one: update it, and srs"
+                ),
+                false => format!(
+                    "it uses the function '{name}' of srs, which this srs does not have: \
+                     update it, and srs"
+                ),
+            }
+        })
+    };
+    list.iter().map(function).collect()
+}
+
 fn mix(mut number: u64, text: &str) -> u64 {
     // FNV-1a, with an end to each text so that two texts are not one longer text.
     for byte in text.bytes().chain([0xff]) {

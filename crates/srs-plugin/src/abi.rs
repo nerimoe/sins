@@ -306,6 +306,13 @@ pub struct Api {
         init: Option<InitFn>,
         init_data: *mut c_void,
     ) -> HResult,
+    /// Says of the file that a [`LoaderFn`] is asked about why it makes no plugin of it, where
+    /// the file is of its kind: the user is told if no loader makes one of it. `reg` is what
+    /// the loader was called with, which answers `S_FALSE` after this.
+    pub leave_file: unsafe extern "C" fn(reg: H, why: Str),
+    /// Has `cb` asked about every file of the plugins folder, and again when a file changes:
+    /// it makes plugins of the files that it knows, with what it is called with
+    /// (`add_plugin`). They run while the plugin that has added the loader does.
     pub add_loader:
         unsafe extern "C" fn(ctx: H, cb: Option<LoaderFn>, user_data: *mut c_void) -> HResult,
     /// Takes any handle. Runs `cb` when the plugin stops, once nothing calls into it any more. The
@@ -619,6 +626,6 @@ mod tests {
     fn the_layout_is_as_known() {
         use std::mem::size_of;
         let pointer = size_of::<usize>();
-        assert_eq!((super::ABI_VERSION, size_of::<super::Api>()), (1, 45 * pointer));
+        assert_eq!((super::ABI_VERSION, size_of::<super::Api>()), (1, 46 * pointer));
     }
 }

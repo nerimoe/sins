@@ -24,7 +24,7 @@ use winhook::toml::TomlValue;
 use crate::config::{self, Setting};
 use crate::folder::Changes;
 use crate::host::{make_ctx, Context, Live, UserData};
-use crate::loader::{self, HostedLoad, Unknown};
+use crate::loader::{self, Made, Unknown};
 
 /// What a plugin has said about itself, and how to start it, as often as needed.
 #[derive(Clone)]
@@ -164,6 +164,16 @@ pub(crate) fn offers(declared: &str, service: &str) -> bool {
         start.ends_with('.') && service.len() > start.len() && service.starts_with(start)
     };
     declared == service || declared.strip_suffix('*').is_some_and(of_those)
+}
+
+/// What became of a file that the loaders were asked about.
+enum Offered {
+    /// The plugin that a loader has made of it, and the unit that this loader runs as.
+    Made(Box<Spec>, usize),
+    /// No loader has made anything of it so far.
+    Left(Box<Unknown>),
+    /// A loader knows it and makes nothing of it on purpose.
+    Nothing,
 }
 
 /// `units` as far as it matters for what to do next.
@@ -341,11 +351,11 @@ impl Instances {
         self.unknown.lock().unwrap().extend(files);
     }
 
-    /// Files have come into the plugins folder while srs runs: the plugins in them, and what
-    /// loaders may know. They are taken as those that were there when srs started.
-    pub fn arrive(&self, context: &'static Context, plugins: Vec<Spec>, unknown: Vec<Unknown>) {
+    /// Files have come into the plugins folder while srs runs, or have changed while nothing
+    /// was made of them: the loaders are asked about them as about those that were there when
+    /// srs started.
+    pub fn arrive(&self, context: &'static Context, unknown: Vec<Unknown>) {
         let came: Vec<PathBuf> = unknown.iter().map(|file| file.path().to_path_buf()).collect();
-        self.add(plugins);
         self.add_unknown(unknown);
         {
             let _busy = self.busy.lock().unwrap();
@@ -356,6 +366,26 @@ impl Instances {
         for file in unknown.iter().filter(|f| f.is_dll() && came.iter().any(|p| p == f.path())) {
             dprintf!("Plugins: {} is not used: {}\n", file.file_name(), file.why());
         }
+    }
+
+    /// The files that no loader has made anything of so far.
+    pub fn unknown_paths(&self) -> Vec<PathBuf> {
+        self.unknown.lock().unwrap().iter().map(|file| file.path().to_path_buf()).collect()
+    }
+
+    /// The file at `path` is no longer one that the loaders are to be asked about, as it has
+    /// changed and is looked at anew. Gives the place that it had among the files.
+    pub fn forget(&self, path: &Path) -> Option<PluginOrder> {
+        let mut unknown = self.unknown.lock().unwrap();
+        let at = unknown.iter().position(|file| file.path() == path)?;
+        Some(unknown.remove(at).order())
+    }
+
+    /// What all plugins that there are say of themselves, whether they run or not.
+    pub fn specs(&self) -> Vec<Spec> {
+        let units = self.units.lock().unwrap();
+        let top = units.iter().filter(|u| !matches!(u.parent, Some(Parent::Scope(_))));
+        top.map(|u| (*u.spec).clone()).collect()
     }
 
     /// Files that still nobody knows, and why each is not used.
@@ -635,19 +665,52 @@ impl Instances {
     }
 
     fn ask_loaders(&self, context: &'static Context) {
+        let files = std::mem::take(&mut *self.unknown.lock().unwrap());
+        for file in files {
+            match self.offer(context, file) {
+                Offered::Made(spec, loader) => {
+                    _ = self.add_unit(*spec, Some(Parent::Loader(loader)))
+                }
+                Offered::Left(file) => self.unknown.lock().unwrap().push(*file),
+                Offered::Nothing => {}
+            }
+        }
+    }
+
+    /// Asks the loaders that run about `file`, each once, in the order in which they were added.
+    fn offer(&self, context: &'static Context, mut file: Unknown) -> Offered {
         let loaders = context.loaders.lock().unwrap().clone();
         for loader in loaders {
-            let Some(parent) = self.running_as(&loader.plugin) else { continue };
-            let files = std::mem::take(&mut *self.unknown.lock().unwrap());
-            for file in files {
-                match loader::load_hosted(&loader, &file) {
-                    HostedLoad::Spec(spec) => {
-                        _ = self.add_unit(*spec, Some(Parent::Loader(parent)))
-                    }
-                    HostedLoad::Ignored => {}
-                    HostedLoad::Unknown => self.unknown.lock().unwrap().push(file),
-                }
+            let Some(unit) = self.running_as(&loader.plugin) else { continue };
+            if file.ask(loader.plugin.id) {
+                continue;
             }
+            match loader::load_hosted(&loader, &file) {
+                Made::Plugin(spec) => return Offered::Made(spec, unit),
+                Made::Nothing => return Offered::Nothing,
+                Made::Left(why) => file.left(why),
+            }
+        }
+        Offered::Left(Box::new(file))
+    }
+
+    /// The file at `path`, of which a loader has made plugins, has changed: the loaders are asked
+    /// about it again, and what one makes of it takes the place of what runs of the old one.
+    /// `Err` says why nothing does, and then the old one goes on.
+    pub fn changed(
+        &self,
+        context: &'static Context,
+        path: &Path,
+        order: PluginOrder,
+    ) -> std::result::Result<(), String> {
+        let file = loader::look(path.to_path_buf(), order)?;
+        match self.offer(context, file) {
+            Offered::Made(new, loader) => {
+                self.replace(context, path, *new, Some(loader));
+                Ok(())
+            }
+            Offered::Left(file) => Err(file.why().to_string()),
+            Offered::Nothing => Err("its loader makes nothing of it".into()),
         }
     }
 
@@ -1051,11 +1114,11 @@ impl Instances {
         }
     }
 
-    /// The DLLs of plugins, each once, with the place of its plugins.
+    /// The files that loaders have made plugins of, each once, with the place of its plugins.
     pub fn sources(&self) -> Vec<(loader::Source, PluginOrder)> {
         let units = self.units.lock().unwrap();
         let mut all: Vec<(loader::Source, PluginOrder)> = Vec::new();
-        for unit in units.iter().filter(|u| u.parent.is_none()) {
+        for unit in units.iter() {
             if let Some(source) = &unit.spec.source {
                 if !all.iter().any(|(s, _)| s.path == source.path) {
                     all.push((source.clone(), unit.spec.order));
@@ -1065,12 +1128,12 @@ impl Instances {
         all
     }
 
-    /// The plugins from DLLs that say where their updates are, each DLL once, whether they run or
-    /// not, and after them those that srs does not load: an update may be one that it does.
+    /// The plugins from files that say where their updates are, each file once, whether they run
+    /// or not, and after them those that no loader takes: an update may be one that one does.
     pub fn updatable(&self) -> Vec<Updatable> {
         let units = self.units.lock().unwrap();
         let mut all: Vec<Updatable> = Vec::new();
-        for unit in units.iter().filter(|u| u.parent.is_none() && u.spec.copy_of.is_none()) {
+        for unit in units.iter().filter(|u| u.spec.copy_of.is_none()) {
             let spec = &unit.spec;
             let Some(source) = spec.source.as_ref().filter(|_| !spec.update_url.is_empty()) else {
                 continue;
@@ -1106,16 +1169,15 @@ impl Instances {
         }
     }
 
-    /// The DLL at `path` has changed, and `new` has been loaded from it: what runs of the old one
-    /// stops, and the new one takes its place, with as many instances.
-    pub fn replace(&self, context: &'static Context, path: &Path, new: Spec) {
+    /// The file at `path` has changed, and a loader has made `new` of it: what runs of the old
+    /// one stops, and the new one takes its place, with as many instances. `loader` is the unit
+    /// that the loader runs as, if it is another than the one that made the old one.
+    fn replace(&self, context: &'static Context, path: &Path, new: Spec, loader: Option<usize>) {
         let _busy = self.busy.lock().unwrap();
         let _changing = context.bus.changing();
         let ids: Vec<usize> = {
             let units = self.units.lock().unwrap();
-            let from = |u: &&Unit| {
-                u.parent.is_none() && u.spec.source.as_ref().is_some_and(|s| s.path == path)
-            };
+            let from = |u: &&Unit| u.spec.source.as_ref().is_some_and(|s| s.path == path);
             units.iter().filter(from).map(|u| u.id).collect()
         };
         dprintf!("Plugins: {} has changed\n", new.file);
@@ -1154,6 +1216,7 @@ impl Instances {
             };
             self.with(id, |u| {
                 u.spec = Arc::new(spec);
+                u.parent = loader.map(Parent::Loader).or(u.parent);
                 if u.state == State::Failed {
                     u.state = State::Waiting;
                 }
@@ -1237,7 +1300,8 @@ pub fn watch(context: &'static Context, path: PathBuf, folder: PathBuf, files: V
             seen = claims.wait_changed(seen, Duration::from_secs(3600));
         }
     });
-    // Plugin DLLs, which may be replaced, and files that come into the folder.
+    // Files of which loaders have made plugins, which may be replaced, and files that come into
+    // the folder.
     let mut known: BTreeMap<PathBuf, loader::Stamp> = BTreeMap::new();
     // Those that were no use as they were: they may have been half written.
     let mut useless: BTreeSet<PathBuf> = BTreeSet::new();
@@ -1260,10 +1324,14 @@ pub fn watch(context: &'static Context, path: PathBuf, folder: PathBuf, files: V
             is
         };
         let mut again = false;
+        // Files that nothing was made of are looked at again when they change, as those are
+        // that were no use.
+        let unused = context.instances.unknown_paths();
         for file in loader::files(&folder) {
             let now = loader::stamp(&file);
             let new = !known.contains_key(&file);
-            if !(new || (useless.contains(&file) && known.get(&file) != Some(&now))) {
+            let idle = useless.contains(&file) || unused.contains(&file);
+            if !(new || (idle && known.get(&file) != Some(&now))) {
                 continue;
             }
             if !quiet(&file, now) {
@@ -1275,11 +1343,15 @@ pub fn watch(context: &'static Context, path: PathBuf, folder: PathBuf, files: V
             if new {
                 dprintf!("Plugins: {name} has come\n");
                 count += 1;
+            } else if loader::deferred(&file, now) {
+                dprintf!("Plugins: {name} has been replaced; it is used when srs starts again\n");
+                continue;
             }
-            match loader::look(file.clone(), count - 1) {
-                Ok((plugins, unknown)) => {
+            let order = context.instances.forget(&file);
+            match loader::look(file.clone(), order.unwrap_or(PluginOrder::external(0, count - 1))) {
+                Ok(found) => {
                     useless.remove(&file);
-                    context.instances.arrive(context, plugins, unknown);
+                    context.instances.arrive(context, vec![found]);
                 }
                 Err(why) => {
                     dprintf!("Plugins: {name} is not used: {why}\n");
@@ -1303,8 +1375,8 @@ pub fn watch(context: &'static Context, path: PathBuf, folder: PathBuf, files: V
                 context.instances.seen(&source.path, now);
                 continue;
             }
-            match loader::load_native(&source.path, order) {
-                Ok(new) => context.instances.replace(context, &source.path, new),
+            match context.instances.changed(context, &source.path, order) {
+                Ok(()) => {}
                 Err(why) => {
                     let file = source.path.display();
                     dprintf!("Plugins: {file} has changed, but is not used: {why}\n");
@@ -1532,7 +1604,7 @@ mod tests {
         assert_eq!(*log.lock().unwrap(), ["p 1 starts", "second 1 starts"]);
         log.lock().unwrap().clear();
 
-        c.instances.replace(c, &path, spec("2"));
+        c.instances.replace(c, &path, spec("2"), None);
         assert_eq!(c.instances.running(), ["p", "second", "user"]);
         let mut happened = std::mem::take(&mut *log.lock().unwrap());
         happened.sort();
@@ -2408,7 +2480,7 @@ mod tests {
         spec2.order = PluginOrder::external(0, 0);
         spec2.file = "bad.dll".into();
         spec2.source = Some(loader::Source { path: path.clone(), stamp: None });
-        c.instances.replace(c, &path, spec2);
+        c.instances.replace(c, &path, spec2, None);
         assert!(!c.instances.running().contains(&"bad".to_string()));
         assert_eq!(layers::ask(c, &[]), "emulate.x");
 
@@ -2444,6 +2516,70 @@ mod tests {
         c.instances.stop_all(c);
     }
 
+    /// A file that a loader has made a plugin of is offered to the loaders again when it
+    /// changes, and so is one that nothing was made of. A loader is asked once about a file as
+    /// it is, and says why it leaves one of its kind.
+    #[test]
+    fn a_file_is_offered_to_the_loaders_again_when_it_changes() {
+        let c = context();
+        let dir = std::env::temp_dir().join(format!("srs-offer-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (log, asked) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicUsize::new(0)));
+        let (said, count) = (log.clone(), asked.clone());
+        add(c, None, move |reg| {
+            reg.name("loader").on_init(move |ctx| {
+                let (said, count) = (said.clone(), count.clone());
+                ctx.add_loader(move |file, reg| {
+                    count.fetch_add(1, Ordering::SeqCst);
+                    let text = std::fs::read_to_string(file.path()).unwrap_or_default();
+                    let Some(version) = text.strip_prefix("plugin ") else {
+                        reg.leave(format!("it says '{text}'"));
+                        return false;
+                    };
+                    let (said, version) = (said.clone(), version.to_string());
+                    reg.name(file.stem()).on_init(move |ctx| {
+                        said.lock().unwrap().push(format!("{} {version}", ctx.name()));
+                        Ok(())
+                    });
+                    true
+                })
+            });
+        });
+        c.instances.settle(c);
+        let order = PluginOrder::external(0, 0);
+        let (a, b) = (dir.join("a.thing"), dir.join("b.thing"));
+        std::fs::write(&a, "plugin 1").unwrap();
+        std::fs::write(&b, "nothing").unwrap();
+        let found = [&a, &b].map(|path| loader::look(path.clone(), order).unwrap());
+        c.instances.arrive(c, found.into());
+        assert_eq!(c.instances.running(), ["a", "loader"]);
+        assert_eq!(c.instances.unknown_paths(), std::slice::from_ref(&b));
+        // However often there is something to settle.
+        c.instances.settle(c);
+        c.instances.settle(c);
+        assert_eq!(asked.load(Ordering::SeqCst), 2);
+
+        std::fs::write(&a, "plugin 2").unwrap();
+        assert_eq!(c.instances.changed(c, &a, order), Ok(()));
+        assert_eq!(*log.lock().unwrap(), ["a 1", "a 2"]);
+        assert_eq!(c.instances.sources().len(), 1);
+        // What no loader makes anything of leaves what runs as it is.
+        std::fs::write(&a, "broken").unwrap();
+        assert_eq!(c.instances.changed(c, &a, order), Err("it says 'broken'".to_string()));
+        assert_eq!(c.instances.running(), ["a", "loader"]);
+
+        // The other file was left, and is looked at anew now that it has changed.
+        std::fs::write(&b, "plugin 7").unwrap();
+        let place = c.instances.forget(&b).unwrap();
+        c.instances.arrive(c, vec![loader::look(b.clone(), place).unwrap()]);
+        assert_eq!(c.instances.running(), ["a", "b", "loader"]);
+        assert_eq!(c.instances.unknown_paths(), Vec::<PathBuf>::new());
+        assert_eq!(log.lock().unwrap().last().map(String::as_str), Some("b 7"));
+        c.instances.stop_all(c);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A file that comes into the plugins folder while srs runs is taken like one that was there.
     #[test]
     fn what_comes_into_the_folder_later_starts_like_what_was_there() {
@@ -2460,18 +2596,12 @@ mod tests {
         });
         c.instances.settle(c);
         assert_eq!(c.instances.running(), ["loader"]);
-        let plugin = builtin_spec(|reg| {
-            reg.name("late").on_init(|_| Ok(()));
-        });
-        c.instances.arrive(
-            c,
-            vec![plugin],
-            vec![
-                Unknown::for_test("a.dll", vec!["handle".into()]),
-                Unknown::for_test("c.dll", vec!["other".into()]),
-            ],
-        );
-        assert_eq!(c.instances.running(), ["handled", "late", "loader"]);
+        let files = vec![
+            Unknown::for_test("a.dll", vec!["handle".into()]),
+            Unknown::for_test("c.dll", vec!["other".into()]),
+        ];
+        c.instances.arrive(c, files);
+        assert_eq!(c.instances.running(), ["handled", "loader"]);
         let unknown = [("c.dll".to_string(), "it is not a plugin".to_string())];
         assert_eq!(c.instances.unknown_files(), unknown);
         c.instances.stop_all(c);

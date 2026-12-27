@@ -19,6 +19,7 @@ mod emulate;
 mod exports;
 mod folder;
 mod frame;
+#[cfg(test)]
 mod functions;
 mod games;
 mod host;
@@ -34,6 +35,7 @@ mod loader;
 mod manage;
 mod manifest;
 mod mux;
+mod native;
 mod netenv;
 mod panels;
 mod patch;

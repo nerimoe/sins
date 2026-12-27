@@ -1384,7 +1384,7 @@ fn verify_pe(bytes: &[u8], kind: Kind) -> std::result::Result<(), String> {
         Kind::Exe => Ok(()),
         Kind::Plugin if !dll => Err("downloaded file is not a DLL".to_string()),
         Kind::Plugin => match inspect(bytes) {
-            Dll::Exports { names, .. } if names.iter().any(|n| n == crate::loader::REGISTER) => {
+            Dll::Exports { names, .. } if names.iter().any(|n| n == crate::native::REGISTER) => {
                 Ok(())
             }
             _ => Err("downloaded DLL is not an srs plugin".to_string()),
@@ -1421,7 +1421,7 @@ pub const CHECK_PLUGIN_ARG: &str = "--check-plugin";
 /// if it says none), from a copy that is loaded but not started, or as `error` why this srs does
 /// not load it. Whoever publishes the plugin has what its update manifest is to say from this.
 pub fn describe_plugin(path: &Path) -> String {
-    match crate::loader::register_copy(path, bus::PluginOrder::external(0, 0)) {
+    match crate::native::register_copy(path, bus::PluginOrder::external(0, 0)) {
         Ok(spec) => serde_json::json!({
             "name": spec.name, "version": spec.version, "min_srs": spec.min_srs
         }),
@@ -2088,7 +2088,7 @@ mod tests {
         let root = std::env::var("SystemRoot").unwrap();
         std::fs::copy(format!(r"{root}\System32\version.dll"), &dll).unwrap();
         // srs runs a copy of it, as it does of every plugin DLL.
-        let _running = crate::loader::Library::load_copy(&dll).unwrap();
+        let _running = crate::native::Library::load_copy(&dll).unwrap();
         let before = crate::loader::stamp(&dll);
         let files = || {
             let entries = std::fs::read_dir(&dir).unwrap().flatten();
