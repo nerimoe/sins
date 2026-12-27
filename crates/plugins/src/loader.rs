@@ -13,7 +13,7 @@ use windows_sys::Win32::System::LibraryLoader::{
 };
 
 use bus::{Bus, PluginOrder};
-use srs_plugin::abi::{Api, CRegistrar, InitFn, RegisterFn, Str, ABI_VERSION, E_FAIL, E_NOTIMPL};
+use srs_plugin::abi::{Api, CRegistrar, InitFn, RegisterFn, Str, E_FAIL};
 use srs_plugin::interface::{self, CInterface};
 use srs_plugin::plugin::register;
 use srs_plugin::Registrar;
@@ -240,13 +240,7 @@ unsafe extern "C" fn reg_register(
 
 /// What a plugin registers with, into `state`. `api` is the table of whoever's code that is.
 fn make_c_registrar(state: &mut Registered, api: *const Api) -> CRegistrar {
-    CRegistrar {
-        struct_size: std::mem::size_of::<CRegistrar>() as u32,
-        abi_version: ABI_VERSION,
-        opaque: (state as *mut Registered).cast(),
-        api,
-        add_plugin: reg_register,
-    }
+    CRegistrar { opaque: (state as *mut Registered).cast(), api, add_plugin: reg_register }
 }
 
 /// The plugin that `state` has, which comes from `file`, and whose code has the table `api`.
@@ -293,9 +287,6 @@ fn collect_registration(
     let mut state = Registered::default();
     let mut c_reg = make_c_registrar(&mut state, api);
     let hr = run(&mut c_reg);
-    if hr == E_NOTIMPL {
-        return Err("it was made for another version of srs".into());
-    }
     if hr != S_OK {
         return Err(format!("register returned 0x{:08x}", hr as u32));
     }

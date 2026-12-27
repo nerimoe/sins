@@ -320,6 +320,20 @@ mod tests {
         assert_eq!(in_header(&header), header, "srs_plugin.h is not what abi.rs says");
     }
 
+    /// The number of a function is made of what `abi.rs` declares. So what a function names is
+    /// declared there, or is of the language: a struct of another file would not count.
+    #[test]
+    fn what_the_functions_name_is_declared_in_abi_rs() {
+        let source = include_str!("abi.rs").replace("\r\n", "\n");
+        let code = source.split("#[cfg(test)]").next().unwrap();
+        let from_elsewhere = |line: &&str| {
+            let code = line.split("//").next().unwrap_or_default();
+            code.trim_start().starts_with("use ") || code.contains("crate::")
+        };
+        let found: Vec<&str> = code.lines().filter(from_elsewhere).collect();
+        assert_eq!(found, ["use std::ffi::{c_char, c_void};"]);
+    }
+
     /// Every entry of the table is a function, and each is another.
     #[test]
     fn the_table_is_read_whole() {

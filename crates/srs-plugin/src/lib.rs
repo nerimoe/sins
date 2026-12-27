@@ -1865,9 +1865,6 @@ pub unsafe fn run_register(
     if reg.is_null() {
         return abi::E_FAIL;
     }
-    if (*reg).abi_version != abi::ABI_VERSION {
-        return abi::E_NOTIMPL;
-    }
     let mut registrar = Registrar::from_raw(&mut *reg);
     if !default_version.is_empty() {
         registrar.version(default_version);

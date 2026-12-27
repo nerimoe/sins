@@ -208,8 +208,6 @@ typedef void (*srs_drop_fn)(void *user_data);
 /* What `srs_plugin_register` and a `srs_loader_fn` get to register a plugin with, see
    srs_register. */
 typedef struct srs_registrar {
-    uint32_t struct_size;
-    uint32_t abi_version;
     void *opaque; /* For the function below */
     /* The functions that whoever registers here lists, in the order of that list: for a plugin
        DLL, those of its `srs_plugin_functions`. It stays where it is. See srs_plugin_api. */
@@ -828,8 +826,8 @@ static inline void srs_reply(srs_command *cmd, const void *data, size_t len)
 static inline HRESULT srs_register(
         srs_registrar *reg, const char *manifest, srs_init_fn init, void *init_data)
 {
-    if (reg == NULL || reg->abi_version != SRS_ABI_VERSION) {
-        return E_NOTIMPL;
+    if (reg == NULL) {
+        return E_FAIL;
     }
 
     srs_plugin_api = reg->api;
@@ -1298,7 +1296,7 @@ static inline HRESULT srs_device_mirror(
     X(hook_detach, 0x8bf1f3e716f95b85ULL) \
     X(add_device, 0x055d0a0f6e1e9f09ULL) \
     X(hook_mirror, 0xd89f932cc918380bULL) \
-    X(add_loader, 0x986634a62346fdedULL) \
+    X(add_loader, 0xeea22b516e045bcbULL) \
     X(on_stop, 0x6fab0b7ec0040ea0ULL) \
     X(is_stopping, 0xfd8c7b4c5fad70cbULL) \
     X(when, 0xae6f22daedcfb8f5ULL) \

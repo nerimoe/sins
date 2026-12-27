@@ -37,7 +37,7 @@ pub const FUNCTIONS: [(&str, u64); 45] = [
     ("hook_detach", 0x8bf1f3e716f95b85),
     ("add_device", 0x055d0a0f6e1e9f09),
     ("hook_mirror", 0xd89f932cc918380b),
-    ("add_loader", 0x986634a62346fded),
+    ("add_loader", 0xeea22b516e045bcb),
     ("on_stop", 0x6fab0b7ec0040ea0),
     ("is_stopping", 0xfd8c7b4c5fad70cb),
     ("when", 0xae6f22daedcfb8f5),

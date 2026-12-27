@@ -27,7 +27,6 @@ pub const ABI_VERSION: u32 = 1;
 pub const S_OK: HResult = 0;
 pub const S_FALSE: HResult = 1;
 pub const E_FAIL: HResult = 0x8000_4005_u32 as i32;
-pub const E_NOTIMPL: HResult = 0x8000_4001_u32 as i32;
 
 /// Hook handler return codes (`Flow::Continue` / `Flow::Stop`).
 pub const HOOK_CONTINUE: i32 = 0;
@@ -372,8 +371,6 @@ pub type InitFn = unsafe extern "C" fn(user_data: *mut c_void, ctx: H) -> HResul
 /// What `srs_plugin_register` and `LoaderFn` get to register a plugin with.
 #[repr(C)]
 pub struct CRegistrar {
-    pub struct_size: u32,
-    pub abi_version: u32,
     pub opaque: *mut c_void,
     /// The functions that whoever registers here lists, in the order of that list: for a plugin
     /// DLL, those of its `srs_plugin_functions`. It stays where it is for the life of the process.
@@ -450,7 +447,6 @@ mod tests {
             ("S_OK", S_OK as i64, 0),
             ("S_FALSE", S_FALSE as i64, 1),
             ("E_FAIL", E_FAIL as u32 as i64, 0x8000_4005),
-            ("E_NOTIMPL", E_NOTIMPL as u32 as i64, 0x8000_4001),
             ("HOOK_CONTINUE", HOOK_CONTINUE as i64, 0),
             ("HOOK_STOP", HOOK_STOP as i64, 1),
             ("HOOK_OUT_STOPPED", HOOK_OUT_STOPPED as i64, 1),
@@ -517,6 +513,6 @@ mod tests {
         use std::mem::size_of;
         let sizes = [size_of::<super::Api>(), size_of::<super::CRegistrar>()];
         let pointer = size_of::<usize>();
-        assert_eq!((super::ABI_VERSION, sizes), (1, [45 * pointer, 8 + 3 * pointer]));
+        assert_eq!((super::ABI_VERSION, sizes), (1, [45 * pointer, 3 * pointer]));
     }
 }
