@@ -179,6 +179,12 @@ impl Unknown {
         self.why.as_deref().unwrap_or("it is not a plugin")
     }
 
+    /// What a loader is asked about it with: its path, and then what it exports, in lines.
+    pub fn asked(&self) -> String {
+        let path = self.path.to_string_lossy().into_owned();
+        std::iter::once(path).chain(self.exports.clone()).collect::<Vec<_>>().join("\n")
+    }
+
     /// Others may be anything, so there is no need to mention them.
     pub fn is_dll(&self) -> bool {
         !self.exports.is_empty()
@@ -394,10 +400,7 @@ fn identified(mut spec: Spec, said: &CInterface) -> Result<Spec, String> {
 
 /// Asks a loader whether it can make a plugin out of a file.
 pub fn load_hosted(loader: &Loader, file: &Unknown) -> HostedLoad {
-    // Its path, and then what it exports, in lines.
-    let said =
-        std::iter::once(file.path.to_string_lossy().into_owned()).chain(file.exports.clone());
-    let Ok(said) = CString::new(said.collect::<Vec<_>>().join("\n")) else {
+    let Ok(said) = CString::new(file.asked()) else {
         return HostedLoad::Unknown;
     };
     let mut state = Registered::default();

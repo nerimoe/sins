@@ -546,7 +546,7 @@ fn answer(
 }
 
 /// The event in a `DEVICE_MIRROR_EVENT` message, after its first byte.
-fn mirror_event(data: &[u8]) -> Option<MirrorEvent<'_>> {
+pub(crate) fn mirror_event(data: &[u8]) -> Option<MirrorEvent<'_>> {
     fn part(rest: &[u8]) -> Option<(&[u8], &[u8])> {
         let (len, rest) = rest.split_at_checked(2)?;
         rest.split_at_checked(u16::from_le_bytes([len[0], len[1]]) as usize)

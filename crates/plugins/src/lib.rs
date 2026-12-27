@@ -40,6 +40,8 @@ mod patch;
 mod pcbid;
 mod real;
 mod relay;
+#[cfg(test)]
+mod samples;
 mod segatools;
 mod system;
 mod system_info;

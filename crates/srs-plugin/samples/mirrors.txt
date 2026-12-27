@@ -1,0 +1,95 @@
+== serial_req_reply
+kind = "serial_req_reply"
+code = 0
+exact_len = 7
+key = [48, 255]
+mask = [255, 15]
+patches = [1, 2, 3, 4, 5, 6]
+[framing]
+mode = "delimited"
+sync = 224
+escape = "add"
+esc = 208
+esc_arg = 1
+include_sync = true
+len_offset = 3
+len_bias = 4
+min_body_len = 5
+checksum = "neg_sum"
+checksum_start = 1
+== hid_read
+kind = "hid_read"
+code = 0
+exact_len = 0
+key = []
+mask = []
+patches = []
+[framing]
+mode = "raw"
+sync = 0
+escape = "none"
+esc = 0
+esc_arg = 0
+include_sync = false
+len_offset = 0
+len_bias = 0
+min_body_len = 0
+checksum = "none"
+checksum_start = 0
+== ioctl
+kind = "ioctl"
+code = 2228228
+exact_len = 0
+key = []
+mask = []
+patches = []
+[framing]
+mode = "raw"
+sync = 0
+escape = "none"
+esc = 0
+esc_arg = 0
+include_sync = false
+len_offset = 0
+len_bias = 0
+min_body_len = 0
+checksum = "none"
+checksum_start = 0
+== serial_stream
+kind = "serial_stream"
+code = 1000
+exact_len = 0
+key = []
+mask = []
+patches = []
+[framing]
+mode = "delimited"
+sync = 224
+escape = "add"
+esc = 208
+esc_arg = 1
+include_sync = true
+len_offset = 3
+len_bias = 4
+min_body_len = 5
+checksum = "neg_sum"
+checksum_start = 1
+== write_behind
+kind = "write_behind"
+code = 0
+exact_len = 0
+key = [1]
+mask = []
+patches = []
+[framing]
+mode = "delimited"
+sync = 224
+escape = "add"
+esc = 208
+esc_arg = 1
+include_sync = true
+len_offset = 3
+len_bias = 4
+min_body_len = 5
+checksum = "neg_sum"
+checksum_start = 1

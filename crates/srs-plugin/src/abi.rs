@@ -438,6 +438,78 @@ mod tests {
         }
     }
 
+    /// The numbers of this file, as plugins built before have them in their code. A function
+    /// that changes is another function to them, which srs sees; a number that changes means
+    /// another thing to them, and nothing sees it. So these stay as they are, and what comes is
+    /// added here, and to the header.
+    #[test]
+    fn the_numbers_are_what_plugins_built_before_take_them_for() {
+        use super::*;
+        let known: &[(&str, i64, i64)] = &[
+            ("ABI_VERSION", ABI_VERSION as i64, 1),
+            ("S_OK", S_OK as i64, 0),
+            ("S_FALSE", S_FALSE as i64, 1),
+            ("E_FAIL", E_FAIL as u32 as i64, 0x8000_4005),
+            ("E_NOTIMPL", E_NOTIMPL as u32 as i64, 0x8000_4001),
+            ("HOOK_CONTINUE", HOOK_CONTINUE as i64, 0),
+            ("HOOK_STOP", HOOK_STOP as i64, 1),
+            ("HOOK_OUT_STOPPED", HOOK_OUT_STOPPED as i64, 1),
+            ("HOOK_OUT_MODIFIED", HOOK_OUT_MODIFIED as i64, 2),
+            ("NOBODY", NOBODY as i64, 0xFFFF_FFFF),
+            ("MERGE_HIGHEST", MERGE_HIGHEST as i64, 0),
+            ("MERGE_OR", MERGE_OR as i64, 1),
+            ("MERGE_MAX", MERGE_MAX as i64, 2),
+            ("MERGE_LATEST", MERGE_LATEST as i64, 3),
+            ("MERGE_KEYED", MERGE_KEYED as i64, 4),
+            ("MIRROR_NONE", MIRROR_NONE as i64, 0),
+            ("MIRROR_HID_READ", MIRROR_HID_READ as i64, 1),
+            ("MIRROR_IOCTL", MIRROR_IOCTL as i64, 2),
+            ("MIRROR_SERIAL_REQ_REPLY", MIRROR_SERIAL_REQ_REPLY as i64, 3),
+            ("MIRROR_SERIAL_STREAM", MIRROR_SERIAL_STREAM as i64, 4),
+            ("MIRROR_WRITE_BEHIND", MIRROR_WRITE_BEHIND as i64, 5),
+            ("DEVICE_OPEN", DEVICE_OPEN as i64, 11),
+            ("DEVICE_CLOSE", DEVICE_CLOSE as i64, 12),
+            ("DEVICE_WRITE", DEVICE_WRITE as i64, 13),
+            ("DEVICE_READ", DEVICE_READ as i64, 14),
+            ("DEVICE_IOCTL", DEVICE_IOCTL as i64, 15),
+            ("DEVICE_WRITE_BEHIND", DEVICE_WRITE_BEHIND as i64, 16),
+            ("DEVICE_MIRROR_EVENT", DEVICE_MIRROR_EVENT as i64, 17),
+            ("DEVICE_MIRROR_OVERFLOW", DEVICE_MIRROR_OVERFLOW as i64, 18),
+            ("VALUE_BOOL", VALUE_BOOL as i64, 1),
+            ("VALUE_INT", VALUE_INT as i64, 2),
+            ("VALUE_STR", VALUE_STR as i64, 3),
+            ("VALUE_LIST", VALUE_LIST as i64, 4),
+            ("VALUE_ANY", VALUE_ANY as i64, 0),
+        ];
+        for (name, is, was) in known {
+            assert_eq!(is, was, "{name} is another number than it was");
+        }
+        // All of them are here, in their order.
+        let rust = include_str!("abi.rs").replace("\r\n", "\n");
+        let code = rust.split_once("#[cfg(test)]").unwrap().0;
+        let declared = code.lines().filter_map(|line| line.strip_prefix("pub const "));
+        let declared: Vec<&str> =
+            declared.filter_map(|rest| Some(rest.split_once(':')?.0)).collect();
+        let names: Vec<&str> = known.iter().map(|(name, ..)| *name).collect();
+        assert_eq!(declared, names);
+
+        // And the header has them as the same numbers, but for those that Windows has.
+        let header = include_str!("../../../include/srs_plugin.h").replace("\r\n", "\n");
+        let number = |text: &str| match text.trim_end_matches('u') {
+            "UINT32_MAX" => Some(i64::from(u32::MAX)),
+            hex if hex.starts_with("0x") => i64::from_str_radix(&hex[2..], 16).ok(),
+            decimal => decimal.parse().ok(),
+        };
+        let defined = |name: &str| {
+            let start = format!("#define SRS_{name} ");
+            let line = header.lines().find_map(|line| line.strip_prefix(start.as_str()))?;
+            number(line.split_whitespace().next()?)
+        };
+        for (name, _, was) in known.iter().filter(|(name, ..)| !name.starts_with(['S', 'E'])) {
+            assert_eq!(defined(name), Some(*was), "SRS_{name} of the header");
+        }
+    }
+
     /// If this fails, the layout has changed: update the numbers. Which plugins built before
     /// still fit is for `crate::interface` to say.
     #[test]

@@ -474,7 +474,7 @@ fn opt_bytes_ptr(opt: Option<&[u8]>) -> (*const u8, usize) {
 
 /// The transform that a plugin gives in a line, see `Api::add_ref`. Without any, values are as
 /// they are.
-fn read_transform(line: &str) -> Option<RefTransform> {
+pub(crate) fn read_transform(line: &str) -> Option<RefTransform> {
     use srs_plugin::RefTransform as Said;
     if line.trim().is_empty() {
         return Some(RefTransform::Identity);
@@ -491,7 +491,7 @@ fn read_transform(line: &str) -> Option<RefTransform> {
 }
 
 /// A transform as a plugin gives it.
-fn write_transform(transform: &RefTransform) -> String {
+pub(crate) fn write_transform(transform: &RefTransform) -> String {
     use srs_plugin::{BitMap, RefTransform as Said};
     match transform {
         RefTransform::Identity => Said::Identity,
@@ -507,8 +507,26 @@ fn write_transform(transform: &RefTransform) -> String {
     .text()
 }
 
+/// How the game reaches a device, as a plugin says it, see `Api::add_device`. `Err` is what it
+/// says in place of a way that there is.
+pub(crate) fn read_device(spec: &str) -> Result<Transport, String> {
+    let spec = TomlDoc::parse(spec);
+    let number = |key: &str| spec.get_u32(key, 0);
+    Ok(match spec.get_str("kind", "").as_str() {
+        "virtual" => Transport::Virtual,
+        "serial" => Transport::Serial { port: number("port"), baud_rate: number("baud") },
+        "hid" => Transport::Hid {
+            path: spec.get_str("path", ""),
+            report_len: number("report_len"),
+            period_us: number("period_us"),
+        },
+        "ioctl" => Transport::Ioctl { path: spec.get_str("path", "") },
+        other => return Err(other.to_string()),
+    })
+}
+
 /// What answers the game for a device, as a plugin says it, see `Api::hook_mirror`.
-fn read_mirror(spec: &str) -> Result<MirrorSpec, String> {
+pub(crate) fn read_mirror(spec: &str) -> Result<MirrorSpec, String> {
     let doc = TomlDoc::parse(spec);
     if let Some(why) = doc.unread().into_iter().next() {
         return Err(why);
@@ -1075,18 +1093,9 @@ unsafe extern "C" fn add_device(
     if id.is_empty() {
         return std::ptr::null_mut();
     }
-    let spec = TomlDoc::parse(text(spec));
-    let number = |key: &str| spec.get_u32(key, 0);
-    let transport = match spec.get_str("kind", "").as_str() {
-        "virtual" => Transport::Virtual,
-        "serial" => Transport::Serial { port: number("port"), baud_rate: number("baud") },
-        "hid" => Transport::Hid {
-            path: spec.get_str("path", ""),
-            report_len: number("report_len"),
-            period_us: number("period_us"),
-        },
-        "ioctl" => Transport::Ioctl { path: spec.get_str("path", "") },
-        other => {
+    let transport = match read_device(text(spec)) {
+        Ok(transport) => transport,
+        Err(other) => {
             let plugin = &export.plugin.name;
             dprintf!("Plugins: {plugin}: device '{id}': a game reaches no device by '{other}'\n");
             return std::ptr::null_mut();

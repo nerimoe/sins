@@ -421,6 +421,42 @@ mod tests {
         assert_eq!(changed(&version), names);
     }
 
+    /// What srs reads from the file of a DLL is where it is for every srs and every plugin: this
+    /// is what all else starts from, and it stays. What a later one says more comes after it.
+    #[test]
+    fn what_a_dll_says_of_itself_is_where_it_always_was() {
+        use std::mem::offset_of;
+        assert_eq!((EXPORT, FUNCTIONS_EXPORT), ("srs_plugin_interface", "srs_plugin_functions"));
+        assert_eq!(&MAGIC, b"srs-plug");
+        let said = [
+            offset_of!(CInterface, magic),
+            offset_of!(CInterface, struct_size),
+            offset_of!(CInterface, functions),
+            offset_of!(CInterface, name),
+            offset_of!(CInterface, version),
+            offset_of!(CInterface, update_url),
+            size_of::<CInterface>(),
+        ];
+        assert_eq!(said, [0, 8, 12, 48, 112, 144, 400]);
+        let listed = [offset_of!(CFunction, name), offset_of!(CFunction, signature)];
+        assert_eq!((listed, size_of::<CFunction>()), ([0, 40], 48));
+
+        // And what a function is as a number is made the same way.
+        let source = "pub const ABI_VERSION: u32 = 1;
+            pub type Str = *const c_char;
+            pub struct Handle { _opaque: [u8; 0] }
+            type H = *mut Handle;
+            pub struct Api {
+                /// Said of it.
+                pub log: unsafe extern \"C\" fn(handle: H, message: Str),
+                pub plugin_id: unsafe extern \"C\" fn(ctx: H) -> u32,
+            }";
+        let numbers: Vec<(String, u64)> = functions_of(source);
+        let want = [("log", 0xddba_bd53_eebe_d10a_u64), ("plugin_id", 0x9e48_4d59_76d6_d0f0)];
+        let want: Vec<(String, u64)> = want.iter().map(|(n, s)| (n.to_string(), *s)).collect();
+        assert_eq!(numbers, want, "{numbers:#x?}");
+    }
+
     #[test]
     fn a_dll_says_what_it_is_and_what_it_uses_in_what_it_exports() {
         let said = CInterface::of("hinata", "1.2.8", "https://example.com/update.json");

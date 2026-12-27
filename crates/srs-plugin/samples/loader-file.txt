@@ -1,0 +1,3 @@
+C:\game\srs_plugins\old io.dll
+aime_io_init
+aime_io_nfc_poll

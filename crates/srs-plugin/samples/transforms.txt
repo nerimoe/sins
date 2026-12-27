@@ -1,0 +1,4 @@
+identity
+bits 2 4 0:2 9:31
+int -32768 invert
+int 5

@@ -574,7 +574,7 @@ pub struct Patch {
 }
 
 impl Patch {
-    fn line(&self) -> String {
+    pub(crate) fn line(&self) -> String {
         let hex = |bytes: &Vec<u8>| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
         let module = self.module.replace('%', "%25").replace(' ', "%20");
         let before: Vec<String> = self.before.iter().map(hex).collect();

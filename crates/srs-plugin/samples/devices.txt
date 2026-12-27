@@ -1,0 +1,14 @@
+== virtual
+kind = "virtual"
+== serial
+kind = "serial"
+port = 4
+baud = 115200
+== hid
+kind = "hid"
+path = "\\\\?\\hid#vid_0ca3&pid_0021#1"
+report_len = 64
+period_us = 1000
+== ioctl
+kind = "ioctl"
+path = "\\\\.\\columba"

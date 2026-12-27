@@ -15,7 +15,7 @@ pub enum Raw {
 }
 
 impl Raw {
-    fn decode(data: &[u8]) -> Option<Self> {
+    pub(crate) fn decode(data: &[u8]) -> Option<Self> {
         let (&tag, mut rest) = data.split_first()?;
         Some(match tag {
             abi::VALUE_BOOL => Self::Bool(*rest.first()? != 0),

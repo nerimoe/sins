@@ -86,76 +86,93 @@ fn hex(text: &str) -> Vec<u8> {
     (0..text.len() / 2).filter_map(|n| digits(n * 2)).collect()
 }
 
+/// The lines of what srs writes (`abi::Api::graph`), each as its fields. A field that a line does
+/// not have is empty, and one that a later srs has more is left out.
+fn lines(text: &str) -> impl Iterator<Item = [String; 9]> + '_ {
+    let fields = |line: &str| -> Vec<String> {
+        let blank = std::iter::repeat_n(String::new(), 9);
+        line.split('\t').map(field).chain(blank).take(9).collect()
+    };
+    text.lines().filter_map(move |line| fields(line).try_into().ok())
+}
+
+pub(crate) fn read_services(text: &str) -> Vec<ServiceInfo> {
+    let service = |[name, id, provider_name, ..]: [String; 9]| {
+        Some(ServiceInfo { name, provider_id: id.parse().ok()?, provider_name })
+    };
+    lines(text).filter_map(service).collect()
+}
+
+pub(crate) fn read_members(text: &str) -> Vec<MemberInfo> {
+    let member = |line: [String; 9]| {
+        let [service, name, kind, merge, ref_service, ref_member, transform, descriptor, ..] = line;
+        let kind = if kind == "hook" { MemberKind::Hook } else { MemberKind::State };
+        let mode = MergeMode::from_u32(merge.parse().unwrap_or_default());
+        let is_ref = !ref_service.is_empty();
+        MemberInfo {
+            service,
+            name,
+            kind,
+            merge_mode: (kind == MemberKind::State).then_some(mode),
+            transform: is_ref.then(|| RefTransform::parse(&transform).unwrap_or_default()),
+            ref_target: is_ref.then_some((ref_service, ref_member)),
+            descriptor: hex(&descriptor),
+        }
+    };
+    lines(text).map(member).collect()
+}
+
+pub(crate) fn read_connections(text: &str) -> Vec<ConnectionInfo> {
+    let connection = |line: [String; 9]| {
+        let [id, plugin_id, plugin_name, via_service, via_member, label, ..] = line;
+        Some(ConnectionInfo {
+            id: id.parse().ok()?,
+            plugin_id: plugin_id.parse().ok()?,
+            plugin_name,
+            via_service,
+            via_member,
+            label,
+        })
+    };
+    lines(text).filter_map(connection).collect()
+}
+
+pub(crate) fn read_listeners(text: &str) -> Vec<ListenerInfo> {
+    let listener = |[plugin_id, plugin_name, service, member, ..]: [String; 9]| {
+        Some(ListenerInfo { plugin_id: plugin_id.parse().ok()?, plugin_name, service, member })
+    };
+    lines(text).filter_map(listener).collect()
+}
+
 impl Graph {
-    /// The lines that srs has for `what`, each as its fields. A field that a line does not have
-    /// is empty.
-    fn lines(&self, what: &str) -> Vec<Vec<String>> {
+    /// What srs has for `what`, as it writes it.
+    fn text(&self, what: &str) -> String {
         let (what, mut out) = (c_str(what), Vec::new());
         let sink = &mut out as *mut Vec<u8> as *mut c_void;
         unsafe { (self.0.api().graph)(self.0 .0, what.as_ptr(), write_to_vec, sink) };
-        let text = String::from_utf8_lossy(&out);
-        let blank = || std::iter::repeat_n(String::new(), 9);
-        text.lines().map(|l| l.split('\t').map(field).chain(blank()).take(9).collect()).collect()
+        String::from_utf8_lossy(&out).into_owned()
     }
 
     pub fn services(&self) -> Vec<ServiceInfo> {
-        let service = |line: Vec<String>| {
-            let [name, id, provider_name, ..] = <[String; 9]>::try_from(line).ok()?;
-            Some(ServiceInfo { name, provider_id: id.parse().ok()?, provider_name })
-        };
-        self.lines("services").into_iter().filter_map(service).collect()
+        read_services(&self.text("services"))
     }
 
     pub fn members(&self, service: Option<&str>) -> Vec<MemberInfo> {
-        let member = |line: Vec<String>| {
-            let [service, name, kind, merge, ref_service, ref_member, transform, descriptor, ..] =
-                <[String; 9]>::try_from(line).ok()?;
-            let kind = if kind == "hook" { MemberKind::Hook } else { MemberKind::State };
-            let mode = MergeMode::from_u32(merge.parse().unwrap_or_default());
-            let is_ref = !ref_service.is_empty();
-            Some(MemberInfo {
-                service,
-                name,
-                kind,
-                merge_mode: (kind == MemberKind::State).then_some(mode),
-                transform: is_ref.then(|| RefTransform::parse(&transform).unwrap_or_default()),
-                ref_target: is_ref.then_some((ref_service, ref_member)),
-                descriptor: hex(&descriptor),
-            })
-        };
-        let what = match service {
-            Some(service) => format!("members {service}"),
-            None => "members".into(),
-        };
-        self.lines(&what).into_iter().filter_map(member).collect()
+        read_members(&match service {
+            Some(service) => self.text(&format!("members {service}")),
+            None => self.text("members"),
+        })
     }
 
     pub fn connections(&self) -> Vec<ConnectionInfo> {
-        let connection = |line: Vec<String>| {
-            let [id, plugin_id, plugin_name, via_service, via_member, label, ..] =
-                <[String; 9]>::try_from(line).ok()?;
-            Some(ConnectionInfo {
-                id: id.parse().ok()?,
-                plugin_id: plugin_id.parse().ok()?,
-                plugin_name,
-                via_service,
-                via_member,
-                label,
-            })
-        };
-        self.lines("connections").into_iter().filter_map(connection).collect()
+        read_connections(&self.text("connections"))
     }
 
     /// Who hears what: the subscribers of states and the handlers of hooks. With
     /// [`Self::connections`], those that set states, that is all a plugin can have to do with a
     /// member.
     pub fn listeners(&self) -> Vec<ListenerInfo> {
-        let listener = |line: Vec<String>| {
-            let [plugin_id, plugin_name, service, member, ..] =
-                <[String; 9]>::try_from(line).ok()?;
-            Some(ListenerInfo { plugin_id: plugin_id.parse().ok()?, plugin_name, service, member })
-        };
-        self.lines("listeners").into_iter().filter_map(listener).collect()
+        read_listeners(&self.text("listeners"))
     }
 
     /// Finds a member by full ID `<service>.<member>`, matching existing service names longest

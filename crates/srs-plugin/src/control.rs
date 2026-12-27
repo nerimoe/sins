@@ -1,14 +1,15 @@
 //! Control descriptors attached to service members.
 //!
-//! The bus treats member descriptors as opaque bytes. Standard controls use a compact versioned
-//! binary format (`"SRSC\x01"` / `"SRSC\x02"`) so UI panels, input mappers, and CLI inspectors can
-//! discover controls, payload formats, grouping, ordering, visibility levels, and i18n labels
-//! without hard-coding game tables:
+//! The bus treats member descriptors as opaque bytes. Standard controls use a compact binary
+//! format (`"SRSC\x01"`) so UI panels, input mappers, and CLI inspectors can discover controls,
+//! payload formats, grouping, ordering, visibility levels, and i18n labels without hard-coding
+//! game tables. What a later version says more comes after what is here, and whoever does not
+//! know it leaves it; what is here stays as it is:
 //!
 //! ```text
 //! offset  size   field
 //! 0       4      magic = b"SRSC"
-//! 4       1      version = 1 or 2
+//! 4       1      version = 1
 //! 5       1      kind: 0=Button(u8 0/1), 1=Pressure(u8 0..=255), 2=Axis(i16 LE),
 //!                      3=Analog(u16 LE)
 //! 6       1      level: 0=Normal, 1=Advanced, 2=Hidden
@@ -18,14 +19,13 @@
 //!                  lang_len: u8, lang UTF-8
 //!                  name_len: u16 LE, name UTF-8
 //!                  doc_len: u16 LE, doc UTF-8
-//! [v2]    1      group_text_count: u8, followed by group_text_count entries (same layout)
+//! ..      1      group_text_count: u8, followed by group_text_count entries (same layout)
 //! ```
 
 pub use crate::settings::{Level, Text};
 
 const MAGIC: &[u8; 4] = b"SRSC";
-const VERSION_V1: u8 = 1;
-const VERSION_V2: u8 = 2;
+const VERSION: u8 = 1;
 
 /// Payload format and interaction model of a control.
 #[repr(u8)]
@@ -149,8 +149,7 @@ impl Control {
     pub fn encode(&self) -> Vec<u8> {
         let mut out = Vec::with_capacity(64);
         out.extend_from_slice(MAGIC);
-        let ver = if self.group_texts.is_empty() { VERSION_V1 } else { VERSION_V2 };
-        out.push(ver);
+        out.push(VERSION);
         out.push(self.kind as u8);
         out.push(match self.level {
             Level::Normal => 0,
@@ -165,9 +164,7 @@ impl Control {
         out.extend_from_slice(&group_bytes[..group_len]);
 
         encode_texts(&mut out, &self.texts);
-        if ver == VERSION_V2 {
-            encode_texts(&mut out, &self.group_texts);
-        }
+        encode_texts(&mut out, &self.group_texts);
         out
     }
 
@@ -177,7 +174,7 @@ impl Control {
             return None;
         }
         let (&ver, rest) = rest.split_first()?;
-        if ver != VERSION_V1 && ver != VERSION_V2 {
+        if ver != VERSION {
             return None;
         }
         let (&kind_b, rest) = rest.split_first()?;
@@ -197,12 +194,7 @@ impl Control {
         let group = std::str::from_utf8(group_b).ok()?.to_string();
 
         let (texts, rest) = decode_texts(rest)?;
-        let group_texts = if ver == VERSION_V2 {
-            let (gt, _) = decode_texts(rest)?;
-            gt
-        } else {
-            Vec::new()
-        };
+        let (group_texts, _) = decode_texts(rest)?;
         Some(Self { kind, level, group, order, texts, group_texts })
     }
 }
@@ -279,8 +271,11 @@ mod tests {
             .group_text("en", "AIR Sensors")
             .group_text("zh", "红外感应")
             .text("en", "AIR 1", "");
-        let v2 = with_group_texts.encode();
-        assert_eq!(&v2[..5], b"SRSC\x02");
-        assert_eq!(Control::decode(&v2), Some(with_group_texts));
+        let mut bytes = with_group_texts.encode();
+        assert_eq!(&bytes[..5], b"SRSC\x01");
+        assert_eq!(Control::decode(&bytes), Some(with_group_texts.clone()));
+        // What a later one says more is after it.
+        bytes.extend([7, 7, 7]);
+        assert_eq!(Control::decode(&bytes), Some(with_group_texts));
     }
 }

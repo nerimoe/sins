@@ -65,6 +65,8 @@ pub mod interface;
 pub mod manifest;
 mod mux;
 pub mod plugin;
+#[cfg(test)]
+mod samples;
 pub mod settings;
 pub mod srs;
 pub mod text;
