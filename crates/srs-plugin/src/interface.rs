@@ -342,9 +342,9 @@ mod tests {
 # A function that is new, or that is another now, gets a line here, which the test
 # `interface::tests::the_list_is_among_what_plugins_were_built_with` adds with SRS_WRITE=1.
 # No line goes by itself: a test of srs (`plugins::functions`) fails for one that srs has no
-# longer. So a function that plugins were built with stays, also when another plugin offers
-# it as it was, or its line is taken out of this file by hand, which says that the plugins
-# built with it are left out from then on.
+# longer. So a function that plugins were built with stays, or its line is taken out of this
+# file by hand, which says that srs loads the plugins built with it no longer: they are left
+# out from then on, or a loader that knows the function as it was runs them.
 ";
 
     /// Every function of this SDK is in the list of those that plugins were built with, which
