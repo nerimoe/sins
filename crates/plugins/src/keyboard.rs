@@ -1539,14 +1539,21 @@ mod tests {
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        // Let any single no-op topology wakeup from our own writer open + unmatched settle finish.
-        std::thread::sleep(Duration::from_millis(350));
-        let settled_count = rebuilds.load(Ordering::SeqCst);
-        assert!(settled_count <= 4, "unexpected startup rebuild count: {settled_count}");
-
-        // Idle for longer than the old 250ms/500ms polling intervals: zero additional rebuilds.
-        std::thread::sleep(Duration::from_millis(700));
-        assert_eq!(rebuilds.load(Ordering::SeqCst), settled_count);
+        // What its start sets off (its own writer opening, which tells of the topology once
+        // more) is over at some point, however long the PC takes to get there, and from then on
+        // nothing rebuilds: with a rebuild every 250 or 500 ms, as it once did, no 700 ms would
+        // pass without one.
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let (mut count, mut quiet_since) = (rebuilds.load(Ordering::SeqCst), Instant::now());
+        while quiet_since.elapsed() < Duration::from_millis(700) {
+            assert!(Instant::now() < deadline, "it keeps rebuilding: {count}");
+            std::thread::sleep(Duration::from_millis(10));
+            let now = rebuilds.load(Ordering::SeqCst);
+            if now != count {
+                (count, quiet_since) = (now, Instant::now());
+            }
+        }
+        assert!(count <= 4, "unexpected startup rebuild count: {count}");
 
         context.instances.stop_all(context);
         unsafe { drop(Box::from_raw(user_data)) };

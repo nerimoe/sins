@@ -299,6 +299,14 @@ impl Plan<'_> {
 }
 
 impl Unit {
+    /// It is in `state` from now on. Not one that did not stop: that stays so, whatever is asked
+    /// of it later, as it is still in there and must not be started beside itself.
+    fn turn(&mut self, state: State) {
+        if self.state != State::Stuck {
+            self.state = state;
+        }
+    }
+
     fn gets_something_back(&self, context: &Context) -> bool {
         let gone = |(what, by): &(String, Arc<Plugin>)| !context.bus.still_has(by, what);
         matches!(self.state, State::Displaced(_)) && self.displaced_by.iter().any(gone)
@@ -583,7 +591,7 @@ impl Instances {
             }
             for unit in self.units.lock().unwrap().iter_mut() {
                 if unit.gets_something_back(context) {
-                    unit.state = State::Waiting;
+                    unit.turn(State::Waiting);
                 }
             }
             if self.displace(context) {
@@ -634,7 +642,7 @@ impl Instances {
                 let why = format!("it takes {what}, but needs '{}', which then stops", plugin.name);
                 dprintf!("Plugins: WARNING: {name} is not used: {why}\n");
                 self.stop_tree(context, by);
-                self.with(by, |u| u.state = State::Failed);
+                self.with(by, |u| u.turn(State::Failed));
                 return true;
             }
             let why: Vec<_> =
@@ -642,7 +650,7 @@ impl Instances {
             self.stop_tree(context, id);
             self.with(id, |u| {
                 if u.state == State::Waiting {
-                    u.state = State::Displaced(why.join(", "));
+                    u.turn(State::Displaced(why.join(", ")));
                     u.displaced_by = lost;
                 }
             });
@@ -675,7 +683,7 @@ impl Instances {
         };
         if !scope {
             if let Some(why) = loader::objection(context, &spec) {
-                return self.with(id, |u| u.state = State::Off(why));
+                return self.with(id, |u| u.turn(State::Off(why)));
             }
         }
         let file = &spec.file;
@@ -686,7 +694,7 @@ impl Instances {
             }
             _ => match context.bus.add_plugin_ordered(&spec.name, file, spec.order) {
                 Some(plugin) => plugin,
-                None => return self.with(id, |u| u.state = State::Failed),
+                None => return self.with(id, |u| u.turn(State::Failed)),
             },
         };
         // A part of a plugin may open what the plugin has declared, however deep it is in it.
@@ -719,13 +727,13 @@ impl Instances {
         };
         if !ok {
             context.bus.remove_plugin(&plugin);
-            return self.with(id, |u| u.state = State::Failed);
+            return self.with(id, |u| u.turn(State::Failed));
         }
         if !scope && spec.order.external {
             dprintf!("Plugins: {file} runs as '{}' {}\n", spec.name, spec.version);
         }
         self.with(id, |u| {
-            u.state = State::Running;
+            u.turn(State::Running);
             u.run = Some(plugin);
             u.live = Some(live);
             u.told = None;
@@ -734,7 +742,7 @@ impl Instances {
         for unit in self.units.lock().unwrap().iter_mut() {
             let provides = |s: &String| spec.provides.iter().any(|declared| offers(declared, s));
             if unit.state == State::Failed && unit.spec.uses.iter().any(provides) {
-                unit.state = State::Waiting;
+                unit.turn(State::Waiting);
             }
         }
         self.ask_loaders(context);
@@ -799,7 +807,7 @@ impl Instances {
     /// Stops a unit, and before that everything that depends on it.
     fn stop_tree(&self, context: &'static Context, id: usize) {
         let plugin = self.with(id, |u| {
-            u.state = State::Waiting;
+            u.turn(State::Waiting);
             u.live = None;
             u.run.take()
         });
@@ -833,7 +841,7 @@ impl Instances {
             .any(|u| u.parent == Some(Parent::Scope(id)) && u.state == State::Stuck);
         if !context.bus.remove_plugin(&plugin) || scope_stuck {
             dprintf!("Plugins: WARNING: {} did not stop cleanly\n", plugin.file);
-            self.with(id, |u| u.state = State::Stuck);
+            self.with(id, |u| u.turn(State::Stuck));
         }
         self.units.lock().unwrap().retain(|u| u.parent != Some(Parent::Scope(id)));
     }
@@ -862,7 +870,7 @@ impl Instances {
         self.stop_tree(context, id);
         self.with(id, |u| {
             if u.state == State::Waiting {
-                u.state = State::Failed;
+                u.turn(State::Failed);
             }
         });
         self.settle_locked(context);
@@ -879,7 +887,7 @@ impl Instances {
         };
         for (id, spec) in waiting {
             if let Some(why) = loader::objection(context, &spec) {
-                self.with(id, |u| u.state = State::Off(why));
+                self.with(id, |u| u.turn(State::Off(why)));
             }
         }
         let mut units = self.units.lock().unwrap();
@@ -931,10 +939,10 @@ impl Instances {
                         self.stop_tree(context, id);
                         dprintf!("Plugins: {} has stopped\n", spec.name);
                     }
-                    self.with(id, |u| u.state = State::Off(why));
+                    self.with(id, |u| u.turn(State::Off(why)));
                 }
                 (None, State::Off(_) | State::Failed, _) => {
-                    self.with(id, |u| u.state = State::Waiting);
+                    self.with(id, |u| u.turn(State::Waiting));
                 }
                 (None, State::Running, Some(live)) => {
                     let values = self.values(context, &spec);
@@ -1301,7 +1309,7 @@ impl Instances {
                 u.spec = Arc::new(spec);
                 u.parent = loader.map(Parent::Loader);
                 if u.state == State::Failed {
-                    u.state = State::Waiting;
+                    u.turn(State::Waiting);
                 }
             });
         }
@@ -1315,6 +1323,9 @@ impl Instances {
         top.filter(|u| u.state != State::Running).map(|u| u.spec.name.clone()).collect()
     }
 }
+
+/// How often the config is looked at again while it cannot be read, a moment apart.
+const UNREADABLE: usize = 10;
 
 /// How often [`Instances::quiesce`] goes round at most, and how long it waits for one plugin.
 const QUIESCE_ROUNDS: usize = 64;
@@ -1362,8 +1373,9 @@ pub fn watch(context: &'static Context, path: PathBuf, folder: PathBuf, files: V
     let path = std::path::absolute(&path).unwrap_or(path);
     let mut last = loader::stamp(&path);
     if let Some(dir) = path.parent().map(Path::to_path_buf) {
-        // The stamp of the config as it was a moment ago, while it may still be written.
-        let mut written = None;
+        // The stamp of the config as it was a moment ago, while it may still be written, and how
+        // often it could not be read as it is now.
+        let (mut written, mut failed) = (None, 0);
         follow(dir, move || {
             let now = loader::stamp(&path);
             if now == last {
@@ -1372,12 +1384,21 @@ pub fn watch(context: &'static Context, path: PathBuf, folder: PathBuf, files: V
             }
             // Editors may write in several steps.
             if written != Some(now) {
-                written = Some(now);
+                (written, failed) = (Some(now), 0);
+                return true;
+            }
+            // Taken once it has been read: whoever still has the file to itself, as an editor
+            // or a backup does for a moment, is done soon. Not for good, if it is never.
+            let read = config::reload(context, &path);
+            if read.is_none() && failed < UNREADABLE {
+                failed += 1;
                 return true;
             }
             (last, written) = (now, None);
-            if config::reload(context, &path) {
-                context.instances.configure(context);
+            match read {
+                Some(true) => context.instances.configure(context),
+                Some(false) => {}
+                None => dprintf!("Config: {} cannot be read\n", path.display()),
             }
             false
         });
@@ -1511,7 +1532,7 @@ mod tests {
                 self.stop_tree(context, id);
             }
             let state = if on { State::Waiting } else { State::Off(loader::DISABLED.into()) };
-            self.with(id, |u| u.state = state);
+            self.with(id, |u| u.turn(state));
             self.settle_locked(context);
         }
 
@@ -2759,6 +2780,11 @@ mod tests {
         spec2.file = "bad.dll".into();
         spec2.source = Some(loader::Source { path: path.clone(), stamp: None });
         c.instances.replace(c, &path, spec2, None);
+        assert!(!c.instances.running().contains(&"bad".to_string()));
+        assert_eq!(layers::ask(c, &[]), "emulate.x");
+        // Nor does turning it off and on again start it beside itself.
+        c.instances.switch(c, "bad", false);
+        c.instances.switch(c, "bad", true);
         assert!(!c.instances.running().contains(&"bad".to_string()));
         assert_eq!(layers::ask(c, &[]), "emulate.x");
 

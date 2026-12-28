@@ -332,6 +332,9 @@ struct Said {
     settings: State,
     /// What was said in the log of the files last, which is said once.
     noted: Arc<Mutex<Vec<String>>>,
+    /// Held by whoever tells `settings`: they are told from several threads, and of two the
+    /// one that looks later also tells later.
+    telling: Arc<Mutex<()>>,
 }
 
 impl Said {
@@ -377,6 +380,7 @@ impl Said {
     /// it reads. What it comes to before that is of no file, and nothing to go by for those who
     /// read in it how the cabinet is made, though it is what amdaemon would be started with.
     fn tell(&self) {
+        let _telling = self.telling.lock().unwrap();
         let srs = *self.srs.lock().unwrap();
         let known = srs.filter(|_| !self.files().is_empty());
         match known.and_then(|srs| self.settings(&srs)) {
@@ -429,6 +433,7 @@ impl Plugin for Amdaemon {
             srs: Arc::default(),
             settings: svc.state("settings", MergeMode::Latest)?,
             noted: Arc::default(),
+            telling: Arc::default(),
         };
         *follows.lock().unwrap() = Some(said.clone());
         let (kept, gone) = (said.clone(), follows);

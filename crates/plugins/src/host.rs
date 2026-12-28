@@ -2110,9 +2110,11 @@ mod tests {
         assert!(begin.elapsed() < Duration::from_millis(1900), "{:?}", begin.elapsed());
 
         // Replacement worker answers right away via `fallback`, and `stuck`'s hold was cleared.
+        // Not after the 1.5 s that a handler is given, which is what "right away" is against:
+        // how long a thread takes to get to it is up to the PC.
         let fast = std::time::Instant::now();
         assert_eq!(ask(LOOK, &[]), Some(vec![9]));
-        assert!(fast.elapsed() < Duration::from_millis(100), "{:?}", fast.elapsed());
+        assert!(fast.elapsed() < Duration::from_millis(1000), "{:?}", fast.elapsed());
 
         // Mux stops cleanly even while `stuck` is still blocked in its abandoned worker thread.
         assert!(t.bus.remove_plugin(&mux_plugin));
@@ -2168,9 +2170,10 @@ mod tests {
         assert_eq!(ask(&[1]), None);
         in_hook.recv().unwrap();
 
+        // At once, and not after the 1.5 s that a handler is given.
         let fast = std::time::Instant::now();
         assert_eq!(ask(&[]), Some(vec![1]));
-        assert!(fast.elapsed() < Duration::from_millis(100), "{:?}", fast.elapsed());
+        assert!(fast.elapsed() < Duration::from_millis(1000), "{:?}", fast.elapsed());
 
         assert!(t.bus.remove_plugin(&mux_plugin));
         drop(release);

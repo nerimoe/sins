@@ -246,12 +246,11 @@ pub fn load(path: &Path) -> Option<TomlDoc> {
     }
 }
 
-/// Reads the settings again while plugins run. False if nothing has changed.
-pub fn reload(context: &Context, path: &Path) -> bool {
+/// Reads the settings again while plugins run. False if nothing has changed, and `None` if the
+/// file could not be read just now, as while somebody else has it to itself.
+pub fn reload(context: &Context, path: &Path) -> Option<bool> {
     let old = context.doc();
-    let Some(new) = load(path) else {
-        return false;
-    };
+    let new = load(path)?;
     let keys: BTreeSet<&str> =
         old.keys_with_prefix("").into_iter().chain(new.keys_with_prefix("")).collect();
     // Whether that matters is up to the plugins: `[srs.*]` are those of `srs`.
@@ -259,7 +258,7 @@ pub fn reload(context: &Context, path: &Path) -> bool {
     if any {
         context.set_doc(Arc::new(new));
     }
-    any
+    Some(any)
 }
 
 #[cfg(test)]

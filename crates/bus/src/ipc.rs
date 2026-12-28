@@ -1053,8 +1053,9 @@ impl Handler<'_> {
                 self.gone = false;
                 let last = self.last.as_ref().and_then(Weak::upgrade);
                 if !last.is_some_and(|last| Arc::ptr_eq(&last, call.handler())) {
-                    // It has not seen the game open the device.
-                    if self.last.is_some() && self.open {
+                    // It has not seen the game open the device, whether it takes over from
+                    // another one or is the first that there is.
+                    if self.open {
                         ask(Some(&call), &[MSG_RAW_OPEN], 4, &mut Vec::new());
                     }
                     self.last = Some(Arc::downgrade(call.handler()));
@@ -2251,6 +2252,40 @@ mod tests {
             }
             let _ = self.seen.lock().unwrap().send(event.slot_name.to_string());
         }
+    }
+
+    #[test]
+    fn whoever_takes_a_device_that_the_game_has_open_is_told_that_it_is() {
+        struct Opened(AtomicUsize);
+        impl RawDevice for Opened {
+            fn on_open(&self) -> HRESULT {
+                self.0.fetch_add(1, Ordering::Relaxed);
+                S_OK
+            }
+        }
+        let bus = Bus::default();
+        let device = bus.test_device("x");
+        let opens = |raw: &Arc<Opened>| raw.0.load(Ordering::Relaxed);
+        // The game opened it while nobody answered for it, and was told that it is open.
+        let mut handler = Handler { bus: &bus, id: "x", last: None, open: true, gone: true };
+        assert!(handler.get(false).is_none());
+        let [first, second] = ["first", "second"].map(|name| {
+            (bus.add_plugin(name, name).unwrap(), Arc::new(Opened(AtomicUsize::new(0))))
+        });
+        // The first one that there is at all, and then one that takes over from it: each once.
+        device.claim(&first.0, first.1.clone());
+        assert!(handler.get(false).is_some() && handler.get(false).is_some());
+        assert_eq!(opens(&first.1), 1);
+        device.release(&first.0);
+        device.claim(&second.0, second.1.clone());
+        assert!(handler.get(false).is_some() && handler.get(false).is_some());
+        assert_eq!((opens(&first.1), opens(&second.1)), (1, 1));
+        // Not one that comes to a device that is closed.
+        device.release(&second.0);
+        handler.open = false;
+        device.claim(&first.0, first.1.clone());
+        assert!(handler.get(false).is_some());
+        assert_eq!(opens(&first.1), 1);
     }
 
     #[test]

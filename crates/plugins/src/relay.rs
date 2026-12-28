@@ -451,8 +451,8 @@ impl Engine {
         let (status, back) = if wanted {
             let mut answer = Vec::new();
             upstream.read_to_end(&mut answer)?;
-            let (answer, led) = self.look(place, &request, answer);
-            if led {
+            let (answer, led) = self.look(place, server, &request, answer);
+            if led == Some(true) {
                 let mut table = self.table.lock().unwrap();
                 table.asked.retain(|asked| asked.at != place);
                 table.asked.push(Asked { at: place, port, request: request.clone() });
@@ -496,29 +496,42 @@ impl Engine {
         Ok((spare, at))
     }
 
-    /// What plugins make of the answer to `request` at `place`, and whether it leads to one more
-    /// server, which the relay stands in for from then on.
-    fn look(&self, place: usize, request: &[u8], response: Vec<u8>) -> (Vec<u8>, bool) {
+    /// What plugins make of the answer of `asked` to `request` at `place`, and whether it leads
+    /// to one more server, which the relay stands in for from then on. `None` if `place` leads
+    /// to another server than `asked` by now: what that one answers is what counts, whichever
+    /// of the two answers first.
+    fn look(
+        &self,
+        place: usize,
+        asked: &Server,
+        request: &[u8],
+        response: Vec<u8>,
+    ) -> (Vec<u8>, Option<bool>) {
         let (spare, at) = match self.spare(place) {
             Ok(spare) => spare,
             Err(why) => {
                 self.error(format!("cannot listen for one more server: {why}"));
-                return (response, false);
+                return (response, Some(false));
             }
         };
         let exchange =
             Exchange { at, lead: None, request: request.to_vec(), response: response.clone() };
         let exchange = self.plugins.look(exchange);
-        let Some(lead) = exchange.lead else { return (exchange.response, false) };
+        let Some(lead) = exchange.lead else { return (exchange.response, Some(false)) };
         match server_of(&lead) {
             Some(server) => {
-                self.table.lock().unwrap().places[spare].server = server;
+                let mut table = self.table.lock().unwrap();
+                if !table.places[place].server.host.eq_ignore_ascii_case(&asked.host) {
+                    return (exchange.response, None);
+                }
+                table.places[spare].server = server;
+                drop(table);
                 self.log(format!("{lead} is at {at} for the game"));
-                (exchange.response, true)
+                (exchange.response, Some(true))
             }
             None => {
                 self.error(format!("the relay cannot stand in for {lead}"));
-                (response, false)
+                (response, Some(false))
             }
         }
     }
@@ -544,9 +557,10 @@ impl Engine {
             upstream.read_to_end(&mut answer)?;
             Ok(answer)
         };
-        match answer().map(|answer| self.look(place, &request, answer).1) {
-            Ok(true) => {}
-            Ok(false) => self.error(format!(
+        match answer().map(|answer| self.look(place, &server, &request, answer).1) {
+            // The game goes elsewhere by now, and that server is asked as well.
+            Ok(Some(true) | None) => {}
+            Ok(Some(false)) => self.error(format!(
                 "{to} does not take this game, which stays at the server that it had"
             )),
             Err(why) => self
