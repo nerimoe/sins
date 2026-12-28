@@ -117,15 +117,18 @@ const MAP: &[(&str, &str, &str, As)] = &[
     ("aime", "scan", "keyboard.nfc.scan", As::Key),
     ("vfd", "enable", "devices.vfd", As::Flag),
     ("io4", "enable", "devices.io4", As::Flag),
-    // Mapped under `keyboard.<service>.*` for the detected game service.
+    // Mapped under `keyboard.<name>.*`, with the name that the controls of the game have.
     ("io4", "test", "keyboard.{service}.test", As::Key),
     ("io4", "service", "keyboard.{service}.service", As::Key),
     ("io4", "coin", "keyboard.{service}.coin", As::Key),
 ];
 
-/// Reads `path`. `service` is the game's service name, such as `chusan` or `mai2`. Where devices
-/// are, srs knows from the game.
-pub fn import(path: &Path, service: &str) -> Option<Import> {
+/// Reads `path`, for the game `game`, such as `chusan` or `mai2`. Where devices are, srs knows
+/// from the game.
+pub fn import(path: &Path, game: &str) -> Option<Import> {
+    // What its controls are known under: both CHUNITHMs have the cabinet of the first, as their
+    // segatools has one `chuniio` for both.
+    let service = if game == "chusan" { "chuni" } else { game };
     let text = std::fs::read(path).ok()?;
     let mut import = Import { file: path.to_path_buf(), ..Import::default() };
     let all = parse(&String::from_utf8_lossy(&text));

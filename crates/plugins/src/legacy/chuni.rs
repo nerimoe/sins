@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use dllhost::Arg;
 use srs_plugin::{Ctx, Result};
-use srs_sega::games::{Buttons, Chuni, Chusan};
-use srs_sega::{Button, Io4, Led15093, Slider, SLIDER_CELLS};
+use srs_sega::games::Chuni;
+use srs_sega::{Button, Led15093, Slider, SLIDER_CELLS};
 
 use super::Io;
 
@@ -39,15 +39,9 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
         ctx.log(format!("using v1.0 IR beam order (api 0x{api_version:04x})"));
     }
 
-    // Both CHUNITHMs have the same cabinet, but each game its own service.
+    // Both CHUNITHMs have the same cabinet, whose controls have the same names in both.
     let poll = io.clone();
-    ctx.when(move |ctx, (io4, chusan): (Io4, Chusan)| {
-        watch(ctx, poll.clone(), io4, chusan.irs("chuniio")?, api_version)
-    })?;
-    let poll = io.clone();
-    ctx.when(move |ctx, (io4, chuni): (Io4, Chuni)| {
-        watch(ctx, poll.clone(), io4, chuni.irs("chuniio")?, api_version)
-    })?;
+    ctx.when(move |ctx, chuni: Chuni| watch(ctx, poll.clone(), chuni, api_version))?;
 
     if io.has("slider_start") && io.init("slider_init").is_ok() {
         let io = io.clone();
@@ -89,11 +83,12 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
 }
 
 /// Polls TEST, SERVICE, the air sensors and coins, and hands them to the game.
-fn watch(ctx: Ctx, io: Io, io4: Io4, mut irs: Buttons, api_version: u16) -> Result<()> {
+fn watch(ctx: Ctx, io: Io, chuni: Chuni, api_version: u16) -> Result<()> {
+    let mut irs = chuni.irs("chuniio")?;
+    let on = |name| chuni.interface.state_as(name, "chuniio");
     // The DLL counts the coins itself.
-    let coin = io4.state_as("coin.add", "chuniio")?;
-    let op =
-        [Button(io4.state_as("test", "chuniio")?), Button(io4.state_as("service", "chuniio")?)];
+    let coin = on("coin.add")?;
+    let op = [Button(on("test")?), Button(on("service")?)];
     ctx.spawn("poll", move |stop| {
         let (mut last, mut coins) = (None, None);
         io.poll_loop(stop, || {

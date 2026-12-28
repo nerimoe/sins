@@ -4,12 +4,14 @@
 //! - Whether the cabinet is of its game, and then which ID and version the game has and what its
 //!   program is called (to `srs` and `launch`), see `srs_plugin::game`. The rest is what it does
 //!   while the game is its own, and none of it before.
-//! - What its controls are called. Each has a service of them for every device that they are on
-//!   (`mai2/io4`, `chusan/io4`, `chusan/slider`), there while the device is, whose members are
-//!   self-describing references onto that device under the caller's own identity and priority.
-//!   They are known under the name of the game whichever device they are on (`mai2.test`,
-//!   `chusan.ir1`, `chusan.slider.1.up`), see `bus::known_as`. Every game has the cabinet's
-//!   `test`, `service` and `coin` among those on `io4`.
+//! - What its controls are called. Each has them in services of the cabinet, one for each part of
+//!   it that is there on its own: those on its IO board (`mai2/io`, `chuni/io`) and those on its
+//!   slider (`chuni/slider`). Their members are self-describing references onto the device that
+//!   the plugin has them on, under the caller's own identity and priority, and are known under
+//!   the name of the cabinet whichever device that is (`mai2.test`, `chuni.ir1`,
+//!   `chuni.slider.1.up`), see `bus::known_as`. Both CHUNITHMs have one cabinet, so their
+//!   controls have one name, that of the first. Every game has the cabinet's `test`, `service`
+//!   and `coin` on its IO board.
 //! - Which devices it has beyond those of every cabinet, and where (to `devices`), its DIP
 //!   switches (to `srs`), what amdaemon needs changed for it to run outside a shop (to
 //!   `amdaemon`), and whether the game talks to devices itself (to `launch`).
@@ -33,8 +35,9 @@ pub const ALL: [fn(&mut Registrar<'_>); 4] =
 
 /// The controls of a cabinet. Becomes a plugin through [`game!`].
 trait Game {
-    /// The service of the game, which those of its controls are named after.
-    const SERVICE: &'static str;
+    /// What the controls of its cabinet are known under: `<this>/io` is the service of those on
+    /// its IO board. The name of the game, unless the game has the cabinet of another.
+    const CONTROLS: &'static str;
     const BUTTONS: &'static [ButtonSpec];
     /// Whether there is a lever, like that of O.N.G.E.K.I.
     const LEVER: bool = false;
@@ -143,14 +146,14 @@ fn lights(id: &str, kind: &str, port: u32) -> Declared {
 
 macro_rules! game {
     (
-        $game:ident, $name:literal, $service:literal, $buttons:expr,
+        $game:ident, $name:literal, $controls:literal, $buttons:expr,
         $cabinet_order:expr, $config:ty, $files:expr, $panel:path, $cabinet:expr
         $(, $flag:ident)?
     ) => {
         struct $game(#[allow(dead_code)] Controls);
 
         impl Game for $game {
-            const SERVICE: &'static str = $service;
+            const CONTROLS: &'static str = $controls;
             const BUTTONS: &'static [ButtonSpec] = $buttons;
             const CABINET_ORDER: u16 = $cabinet_order;
             $(const $flag: bool = true;)?
@@ -168,7 +171,7 @@ macro_rules! game {
             const NAME: &'static str = $name;
             const CATEGORY: srs_plugin::Category = srs_sega::category::GAME;
             // Those of its controls. That of the game itself comes with `GAME`.
-            const PROVIDES: &'static [&'static str] = &[concat!($service, "/*")];
+            const PROVIDES: &'static [&'static str] = &[concat!($controls, "/*")];
             const GAME: Option<game::Game> = Some($files);
             type Config = $config;
             // The controls need the devices that they are on: saying what the cabinet has
@@ -265,7 +268,8 @@ game!(
 game!(
     ChusanGame,
     "game.chusan",
-    "chusan",
+    // It has the cabinet of the first CHUNITHM.
+    "chuni",
     CHUNI_IR_BUTTONS,
     22,
     ChusanSettings,
@@ -561,9 +565,11 @@ fn start<G: Game>(ctx: Ctx, cabinet: Cabinet) -> Result<Controls> {
     Ok(Controls { io4, slider })
 }
 
-/// The controls of the game that are on `io4`, as a service of the game.
+/// The controls of the cabinet that are on its IO board, which is `io4` here.
 fn on_io4<G: Game>(ctx: Ctx, io4: Io4) -> Result<Handles> {
-    let svc = ctx.provide(&format!("{}/io4", G::SERVICE))?;
+    let svc = ctx.provide(&format!("{}/io", G::CONTROLS))?;
+    // For who counts the coins itself, and has no switch to close.
+    svc.reference("coin.add", io4.target("coin.add"), RefTransform::Identity)?;
     let active_low = io4.set_active_low(active_low_mask(G::BUTTONS))?;
 
     for spec in G::BUTTONS {
@@ -645,9 +651,9 @@ fn on_io4<G: Game>(ctx: Ctx, io4: Io4) -> Result<Handles> {
     Ok(Handles { active_low, lever_default })
 }
 
-/// The controls of the game that are on the slider, as a service of the game.
+/// The controls of the cabinet that are on its slider.
 fn on_slider<G: Game>(ctx: Ctx, slider: Slider) -> Result<()> {
-    let svc = ctx.provide(&format!("{}/slider", G::SERVICE))?;
+    let svc = ctx.provide(&format!("{}/slider", G::CONTROLS))?;
     svc.reference("touch", slider.target("touch"), RefTransform::Identity)?;
     // The upper and the lower cell of each column, from the left.
     let parts = [(".up", ", upper", " 上", " 上"), (".down", ", lower", " 下", " 下")];
@@ -683,7 +689,7 @@ fn adc_to_lever(adc: u16) -> i16 {
 mod tests {
     use srs_plugin::control::{ControlKind, Level};
     use srs_plugin::srs::Display;
-    use srs_sega::games::{Chuni, Chusan, ChusanSlider, Mai2, Mu3};
+    use srs_sega::games::{Chuni, ChuniSlider, Mai2, Mu3};
     use srs_sega::Io4;
 
     use super::*;
@@ -804,7 +810,7 @@ mod tests {
             let deadline = Instant::now() + Duration::from_secs(20);
             loop {
                 context.instances.quiesce(context);
-                let now = ["chusan", "chusan/io4", "chusan/slider"]
+                let now = ["chusan", "chuni/io", "chuni/slider"]
                     .map(|service| bus.service(service).is_some());
                 if now == wanted {
                     return;
@@ -814,6 +820,9 @@ mod tests {
             }
         };
         until(&base, [true, true, true]);
+        // The controls of its cabinet have the name of the first CHUNITHM, and the game has not:
+        // that it is there says which game this is.
+        assert!(bus.service("chuni").is_none());
         until(&format!("{base}[emulate.io4]\nenable = false\n"), [true, false, true]);
         until(&base, [true, true, true]);
 
@@ -872,7 +881,7 @@ mod tests {
             }
             // All of the game's own, once.
             for spec in G::BUTTONS {
-                let name = format!("{}.{}", G::SERVICE, spec.name);
+                let name = format!("{}.{}", G::CONTROLS, spec.name);
                 assert_eq!(controls.iter().filter(|c| **c == name).count(), 1, "{name}");
             }
         }
@@ -887,32 +896,25 @@ mod tests {
         let (t, _board, _g) = setup::<ChusanGame>();
         let (_, viewer) = t.plugin("viewer");
         let graph = viewer.graph();
-        assert_eq!(graph.find("chusan.ir1").unwrap().control().unwrap().level, Level::Normal);
+        assert_eq!(graph.find("chuni.ir1").unwrap().control().unwrap().level, Level::Normal);
         assert_eq!(
-            graph
-                .find("chusan.ir1")
-                .unwrap()
-                .control()
-                .unwrap()
-                .pick_group_text("zh")
-                .unwrap()
-                .name,
+            graph.find("chuni.ir1").unwrap().control().unwrap().pick_group_text("zh").unwrap().name,
             "红外感应"
         );
         assert_eq!(
-            graph.find("chusan.slider.1.up").unwrap().control().unwrap().kind,
+            graph.find("chuni.slider.1.up").unwrap().control().unwrap().kind,
             ControlKind::Pressure
         );
-        assert_eq!(graph.find("chusan.coin").unwrap().kind, srs_plugin::graph::MemberKind::State);
-        assert_eq!(graph.find("chusan.coin").unwrap().control().unwrap().kind, ControlKind::Button);
-        assert!(graph.find("chusan.buttons").is_none());
-        assert!(graph.find("chusan.touch").unwrap().control().is_none());
+        assert_eq!(graph.find("chuni.coin").unwrap().kind, srs_plugin::graph::MemberKind::State);
+        assert_eq!(graph.find("chuni.coin").unwrap().control().unwrap().kind, ControlKind::Button);
+        assert!(graph.find("chuni.buttons").is_none());
+        assert!(graph.find("chuni.touch").unwrap().control().is_none());
     }
 
     #[test]
     fn mai2_controls_map_active_low_ring_buttons() {
         let (t, board, _g) = setup::<Mai2Game>();
-        let (_, user) = t.plugin_with("pad", &[], &["mai2/io4"]);
+        let (_, user) = t.plugin_with("pad", &[], &["mai2/io"]);
         let mai2 = user.service_as::<Mai2>().unwrap();
         assert_eq!(words(&board.poll().unwrap(), 29), [0xF80D, 0xF80D]);
 
@@ -933,7 +935,7 @@ mod tests {
         assert_eq!(words(&board.poll().unwrap(), 1)[0], 0x7FFF);
 
         let (_, raw_plug) = t.plugin_with("raw_plug", &[], &["io4"]);
-        let (_, xbox_plug) = t.plugin_with("xbox_plug", &[], &["mu3/io4"]);
+        let (_, xbox_plug) = t.plugin_with("xbox_plug", &[], &["mu3/io"]);
         let raw_adc0 = raw_plug.service_as::<Io4>().unwrap().adc(0).unwrap();
         let lever = xbox_plug.service_as::<Mu3>().unwrap().lever().unwrap();
 
@@ -957,8 +959,8 @@ mod tests {
     #[test]
     fn chusan_and_chuni_ir_beams_are_active_low() {
         let (t, board, _g) = setup::<ChusanGame>();
-        let (_, user) = t.plugin_with("slider", &[], &["chusan/io4"]);
-        let chuni = user.service_as::<Chusan>().unwrap();
+        let (_, user) = t.plugin_with("slider", &[], &["chuni/io"]);
+        let chuni = user.service_as::<Chuni>().unwrap();
         assert_eq!(words(&board.poll().unwrap(), 29), [0x3800, 0x3800]);
         let _ir1 = chuni.ir(1).unwrap();
         let _ir2 = chuni.ir(2).unwrap();
@@ -967,7 +969,7 @@ mod tests {
         assert_eq!(words(&board.poll().unwrap(), 29), [0x1800, 0x1800]);
 
         let (t2, board2, _g2) = setup::<ChuniGame>();
-        let (_, user2) = t2.plugin_with("slider", &[], &["chuni/io4"]);
+        let (_, user2) = t2.plugin_with("slider", &[], &["chuni/io"]);
         let chuni_old = user2.service_as::<Chuni>().unwrap();
         let _ir1_old = chuni_old.ir(1).unwrap();
         _ir1_old.set(true);
@@ -982,11 +984,11 @@ mod tests {
         let t = TestBus::new("");
         crate::emulate::test::init_io4_for_test(&t);
         let slider = Frame::new(crate::emulate::test::init_slider_for_test(&t));
-        let (_, ctx) = t.plugin_with("game.chusan", &["chusan/*"], &["slider"]);
+        let (_, ctx) = t.plugin_with("game.chusan", &["chuni/*"], &["slider"]);
         on_slider::<ChusanGame>(ctx, ctx.service_as().unwrap()).unwrap();
 
-        let (_, user) = t.plugin_with("user", &[], &["chusan/slider"]);
-        let chusan = user.service_as::<ChusanSlider>().unwrap();
+        let (_, user) = t.plugin_with("user", &[], &["chuni/slider"]);
+        let chusan = user.service_as::<ChuniSlider>().unwrap();
         let mut cells = [0u8; srs_sega::SLIDER_CELLS];
         cells[5] = 200;
         let _touch = chusan.touch().unwrap();
@@ -1009,7 +1011,7 @@ mod tests {
         assert_eq!(names(MU3_BUTTONS), srs_sega::Mu3::BUTTONS);
 
         let (t, board, _g) = setup::<Mai2Game>();
-        let (_, user) = t.plugin_with("pad", &[], &["mai2/io4"]);
+        let (_, user) = t.plugin_with("pad", &[], &["mai2/io"]);
         let mai2 = user.service_as::<Mai2>().unwrap();
         let mut buttons = mai2.buttons("dll").unwrap();
         buttons.set((1 << 0) | (1 << 7) | (1 << 17));
@@ -1024,8 +1026,8 @@ mod tests {
         assert_eq!(words(&board.poll().unwrap(), 29), [0xF80D, 0xF80D]);
 
         let (t2, board2, _g2) = setup::<ChusanGame>();
-        let (_, user2) = t2.plugin_with("slider", &[], &["chusan/io4"]);
-        let chusan = user2.service_as::<Chusan>().unwrap();
+        let (_, user2) = t2.plugin_with("slider", &[], &["chuni/io"]);
+        let chusan = user2.service_as::<Chuni>().unwrap();
         let mut irs = chusan.irs("").unwrap();
         irs.set(0x0011); // ir1 + ir5
         assert_eq!(words(&board2.poll().unwrap(), 29), [0x3800 ^ 0x2800, 0x3800]);

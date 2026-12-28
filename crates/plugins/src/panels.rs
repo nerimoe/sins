@@ -127,7 +127,7 @@ pub fn chusan() -> String {
             }));
         }
     }
-    shapes.extend(beams("chusan", 60, 680, 278));
+    shapes.extend(beams("chuni", 60, 680, 278));
 
     let (left, width) = (24, 47);
     // B, R and G of 31 LEDs from the right: a column, what is between it and the next, and so on.
@@ -139,7 +139,7 @@ pub fn chusan() -> String {
             let mut shape = json!({
                 "rect": [left + (column - 1) * width, y, width - 5, 60],
                 "round": 3,
-                "control": format!("chusan.slider.{column}.{part}"),
+                "control": format!("chuni.slider.{column}.{part}"),
                 // Those who set all cells at once press it too, and they count from the right.
                 "shows": [{ "id": "slider.touch", "at": from_right * 2 + cell }],
                 "light": slider(from_right * 2),
@@ -192,7 +192,7 @@ mod tests {
         assert_eq!((lights.len(), count), (53 + 63 + 31, 53 + 63 + 31));
         // The leftmost column has the last of the LEDs of the slider and the last of its cells.
         let first = shapes(&chusan());
-        let first = first.iter().find(|s| s["control"] == "chusan.slider.1.down").unwrap();
+        let first = first.iter().find(|s| s["control"] == "chuni.slider.1.down").unwrap();
         assert_eq!((&first["light"]["at"], &first["shows"][0]["at"]), (&json!(90), &json!(31)));
     }
 }

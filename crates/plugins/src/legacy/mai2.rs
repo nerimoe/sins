@@ -12,10 +12,11 @@ const OPBTN_COIN: u8 = 0x04;
 pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
     io.start("poll", "init")?;
     let poll_io = io.clone();
-    ctx.when(move |ctx, (io4, mai2): (Io4, Mai2)| {
-        let op =
-            [Button(io4.state_as("test", "mai2io")?), Button(io4.state_as("service", "mai2io")?)];
-        let coin = Button(mai2.interface.state_as("coin", "mai2io")?);
+    // By the names of the cabinet, whatever board its controls are on.
+    ctx.when(move |ctx, mai2: Mai2| {
+        let on = |name| mai2.interface.state_as(name, "mai2io").map(Button);
+        let op = [on("test")?, on("service")?];
+        let coin = on("coin")?;
         let mut buttons = mai2.buttons("mai2io")?;
         let io = poll_io.clone();
         ctx.spawn("poll", move |stop| {

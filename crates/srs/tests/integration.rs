@@ -1881,7 +1881,7 @@ fn describe_prints_refs_controls_and_connections() {
         "status={:?}\nstdout:\n{stdout}\nstderr:\n{stderr}",
         out.status.code()
     );
-    assert!(stdout.contains("[mai2/io4]"), "stdout:\n{stdout}");
+    assert!(stdout.contains("[mai2/io]"), "stdout:\n{stdout}");
     assert!(stdout.contains("  p1_button1 -> io4.switch.0.2"), "stdout:\n{stdout}");
     assert!(stdout.contains("  coin -> io4.coin"), "stdout:\n{stdout}");
     assert!(stdout.contains("  conn coin <- keyboard [F3]"), "stdout:\n{stdout}");

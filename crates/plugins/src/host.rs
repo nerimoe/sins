@@ -2509,7 +2509,7 @@ mod tests {
             game.provide("game/pad").unwrap(),
             game.provide("game/wheel").unwrap(),
         );
-        pad.state("test", MergeMode::Or).unwrap();
+        let _test = pad.state("test", MergeMode::Or).unwrap();
         assert!(wheel.state("test", MergeMode::Or).is_err());
         assert!(of_game.exclusive_hook("test").is_err());
         let io = game.service("io").unwrap();

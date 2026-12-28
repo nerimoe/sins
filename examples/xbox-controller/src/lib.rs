@@ -1,5 +1,5 @@
 //! Plays with an Xbox controller. Shows how to feed buttons, coins, and levers through the
-//! services of the controls of the games (`mai2/io4`, `mu3/io4`) with labelled state connections.
+//! services of the controls of the games (`mai2/io`, `mu3/io`) with labelled state connections.
 //!
 //! Every button can be changed in srs.toml:
 //!

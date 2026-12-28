@@ -3,7 +3,7 @@
 use dllhost::Arg;
 use srs_plugin::{Ctx, Result};
 use srs_sega::games::{Lever, Mu3};
-use srs_sega::{Button, Io4};
+use srs_sega::Button;
 
 use super::Io;
 
@@ -16,10 +16,11 @@ const OPBTN_COIN: u8 = 0x04;
 pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
     io.start("poll", "init")?;
     let has_lever = io.has("get_lever");
-    ctx.when(move |ctx, (io4, mu3): (Io4, Mu3)| {
-        let op =
-            [Button(io4.state_as("test", "mu3io")?), Button(io4.state_as("service", "mu3io")?)];
-        let coin_switch = Button(mu3.interface.state_as("coin", "mu3io")?);
+    // By the names of the cabinet, whatever board its controls are on.
+    ctx.when(move |ctx, mu3: Mu3| {
+        let on = |name| mu3.interface.state_as(name, "mu3io").map(Button);
+        let op = [on("test")?, on("service")?];
+        let coin_switch = on("coin")?;
         let mut buttons = mu3.buttons("mu3io")?;
         let lever = Lever(mu3.interface.state_as("lever", "mu3io")?);
         let io = io.clone();

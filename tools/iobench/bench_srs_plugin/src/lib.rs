@@ -5,7 +5,7 @@ use shared::{
     measure_sleep_1ms_us, precise_sleep_us, qpc_now, NamedEvent, ShmHandle, FIXED_AIME_ID,
     FIXED_MIFARE_UID, LED_MAGIC_BYTE, LED_SLOTS,
 };
-use srs_sega::games::{Chusan, Mai2};
+use srs_sega::games::{Chuni, Mai2};
 use srs_sega::{Card, Nfc, Slider, SLIDER_CELLS};
 use srs_plugin::{export, Ctx, Error, Plugin, Result};
 
@@ -122,7 +122,7 @@ impl Plugin for BenchPlugin {
 
         // CHUNITHM IR1 / IR5 (SDHD)
         let st = state.clone();
-        ctx.when(move |ctx, chusan: Chusan| {
+        ctx.when(move |ctx, chusan: Chuni| {
             let mut irs = chusan.irs("")?;
             let st = st.clone();
             ctx.spawn("io4_chusan", move |stop| {

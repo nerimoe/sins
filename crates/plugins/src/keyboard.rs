@@ -4,7 +4,7 @@
 //! Configuration lives in `[keyboard]`:
 //! - `enable = true`
 //! - `<service>.<member> = "<key>"` (or `"Mouse"` for `Axis`, `""` to disable), e.g.
-//!   `mai2.p1_button1 = "W"`, `io4.switch.0.2 = "Space"`, `chusan.slider.1.up = "S"`,
+//!   `mai2.p1_button1 = "W"`, `io4.switch.0.2 = "Space"`, `chuni.slider.1.up = "S"`,
 //!   `nfc.scan = "Enter"` (TOML `[keyboard.mai2]\np1_button1 = "W"` flattens identically).
 //!
 //! Default presets cover all built-in game services (`mai2`, `mu3`, `chusan`, `chuni`) and
@@ -94,49 +94,6 @@ const PRESETS: &[(&str, &str)] = &[
     ("mu3.right_menu", "O"),
     ("mu3.lever", "Mouse"),
     // CHUNITHM NEW+ (`chusan`)
-    ("chusan.test", "F1"),
-    ("chusan.service", "F2"),
-    ("chusan.coin", "F3"),
-    ("chusan.ir1", "4"),
-    ("chusan.ir2", "5"),
-    ("chusan.ir3", "6"),
-    ("chusan.ir4", "7"),
-    ("chusan.ir5", "8"),
-    ("chusan.ir6", "9"),
-    // As segatools has them: a key for two columns of the slider, both cells of each.
-    ("chusan.slider.1.up", "S"),
-    ("chusan.slider.1.down", "S"),
-    ("chusan.slider.2.up", "S"),
-    ("chusan.slider.2.down", "S"),
-    ("chusan.slider.3.up", "D"),
-    ("chusan.slider.3.down", "D"),
-    ("chusan.slider.4.up", "D"),
-    ("chusan.slider.4.down", "D"),
-    ("chusan.slider.5.up", "F"),
-    ("chusan.slider.5.down", "F"),
-    ("chusan.slider.6.up", "F"),
-    ("chusan.slider.6.down", "F"),
-    ("chusan.slider.7.up", "G"),
-    ("chusan.slider.7.down", "G"),
-    ("chusan.slider.8.up", "G"),
-    ("chusan.slider.8.down", "G"),
-    ("chusan.slider.9.up", "H"),
-    ("chusan.slider.9.down", "H"),
-    ("chusan.slider.10.up", "H"),
-    ("chusan.slider.10.down", "H"),
-    ("chusan.slider.11.up", "J"),
-    ("chusan.slider.11.down", "J"),
-    ("chusan.slider.12.up", "J"),
-    ("chusan.slider.12.down", "J"),
-    ("chusan.slider.13.up", "K"),
-    ("chusan.slider.13.down", "K"),
-    ("chusan.slider.14.up", "K"),
-    ("chusan.slider.14.down", "K"),
-    ("chusan.slider.15.up", "L"),
-    ("chusan.slider.15.down", "L"),
-    ("chusan.slider.16.up", "L"),
-    ("chusan.slider.16.down", "L"),
-    // Legacy CHUNITHM (`chuni`)
     ("chuni.test", "F1"),
     ("chuni.service", "F2"),
     ("chuni.coin", "F3"),
@@ -146,6 +103,40 @@ const PRESETS: &[(&str, &str)] = &[
     ("chuni.ir4", "7"),
     ("chuni.ir5", "8"),
     ("chuni.ir6", "9"),
+    // As segatools has them: a key for two columns of the slider, both cells of each.
+    ("chuni.slider.1.up", "S"),
+    ("chuni.slider.1.down", "S"),
+    ("chuni.slider.2.up", "S"),
+    ("chuni.slider.2.down", "S"),
+    ("chuni.slider.3.up", "D"),
+    ("chuni.slider.3.down", "D"),
+    ("chuni.slider.4.up", "D"),
+    ("chuni.slider.4.down", "D"),
+    ("chuni.slider.5.up", "F"),
+    ("chuni.slider.5.down", "F"),
+    ("chuni.slider.6.up", "F"),
+    ("chuni.slider.6.down", "F"),
+    ("chuni.slider.7.up", "G"),
+    ("chuni.slider.7.down", "G"),
+    ("chuni.slider.8.up", "G"),
+    ("chuni.slider.8.down", "G"),
+    ("chuni.slider.9.up", "H"),
+    ("chuni.slider.9.down", "H"),
+    ("chuni.slider.10.up", "H"),
+    ("chuni.slider.10.down", "H"),
+    ("chuni.slider.11.up", "J"),
+    ("chuni.slider.11.down", "J"),
+    ("chuni.slider.12.up", "J"),
+    ("chuni.slider.12.down", "J"),
+    ("chuni.slider.13.up", "K"),
+    ("chuni.slider.13.down", "K"),
+    ("chuni.slider.14.up", "K"),
+    ("chuni.slider.14.down", "K"),
+    ("chuni.slider.15.up", "L"),
+    ("chuni.slider.15.down", "L"),
+    ("chuni.slider.16.up", "L"),
+    ("chuni.slider.16.down", "L"),
+    // Legacy CHUNITHM (`chuni`)
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1138,7 +1129,8 @@ mod tests {
         let folder =
             std::env::temp_dir().join(format!("srs_keyboard_games_{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        for exe in ["Sinmai.exe", "mu3.exe", "ChusanApp.exe", "chuniApp.exe"] {
+        // One CHUNITHM: both have the controls of one cabinet, and only one can have them.
+        for exe in ["Sinmai.exe", "mu3.exe", "ChusanApp.exe"] {
             std::fs::write(folder.join(exe), b"").unwrap();
         }
         let places = folder.to_string_lossy().into_owned();
@@ -1207,6 +1199,7 @@ mod tests {
                     keep.push(exp.state("active_low", MergeMode::Highest)?);
                     keep.push(exp.state("adc.0", MergeMode::Latest)?);
                     keep.push(exp.state("coin", MergeMode::Latest)?);
+                    keep.push(exp.state("coin.add", MergeMode::Latest)?);
                     exp.describe(
                         "coin",
                         &srs_plugin::control::Control::button().advanced().text("en", "Coin", ""),
@@ -1376,9 +1369,9 @@ mod tests {
             });
         });
         let game_spec = builtin_spec(|reg| {
-            reg.name("mock.game").provides("chusan").uses("io4").on_init(|ctx| {
+            reg.name("mock.game").provides("chuni").uses("io4").on_init(|ctx| {
                 let io4 = ctx.service("io4")?;
-                let exp = ctx.provide("chusan")?;
+                let exp = ctx.provide("chuni")?;
                 exp.control(
                     "test",
                     io4.target("test"),
@@ -1412,9 +1405,9 @@ mod tests {
             .connections()
             .iter()
             .any(|c| c.via_service == "io4" && c.via_member == "switch.0.2" && c.label == "Space"));
-        assert!(!bus.connections().iter().any(|c| c.via_service == "chusan"));
+        assert!(!bus.connections().iter().any(|c| c.via_service == "chuni"));
 
-        // Dynamically add game service; settle and verify keyboard binds chusan.test + chusan.coin!
+        // Dynamically add game service; settle and verify keyboard binds chuni.test + chuni.coin!
         context.instances.add([game_spec]);
         context.instances.configure_quietly(context);
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
@@ -1423,10 +1416,10 @@ mod tests {
             let conns = bus.connections();
             if conns
                 .iter()
-                .any(|c| c.via_service == "chusan" && c.via_member == "test" && c.label == "F1")
+                .any(|c| c.via_service == "chuni" && c.via_member == "test" && c.label == "F1")
                 && conns
                     .iter()
-                    .any(|c| c.via_service == "chusan" && c.via_member == "coin" && c.label == "F3")
+                    .any(|c| c.via_service == "chuni" && c.via_member == "coin" && c.label == "F3")
             {
                 break;
             }
@@ -1435,10 +1428,10 @@ mod tests {
         let conns = bus.connections();
         assert!(conns
             .iter()
-            .any(|c| c.via_service == "chusan" && c.via_member == "test" && c.label == "F1"));
+            .any(|c| c.via_service == "chuni" && c.via_member == "test" && c.label == "F1"));
         assert!(conns
             .iter()
-            .any(|c| c.via_service == "chusan" && c.via_member == "coin" && c.label == "F3"));
+            .any(|c| c.via_service == "chuni" && c.via_member == "coin" && c.label == "F3"));
 
         // Disable mock.game; verify chusan connections disappear cleanly while io4.switch.0.2 stays!
         context.set_doc(Arc::new(TomlDoc::parse(
@@ -1448,13 +1441,13 @@ mod tests {
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         while std::time::Instant::now() < deadline {
             context.instances.settle(context);
-            if !bus.connections().iter().any(|c| c.via_service == "chusan") {
+            if !bus.connections().iter().any(|c| c.via_service == "chuni") {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
         let conns = bus.connections();
-        assert!(!conns.iter().any(|c| c.via_service == "chusan"));
+        assert!(!conns.iter().any(|c| c.via_service == "chuni"));
         assert!(conns
             .iter()
             .any(|c| c.via_service == "io4" && c.via_member == "switch.0.2" && c.label == "Space"));
@@ -1564,9 +1557,9 @@ mod tests {
             });
         });
         let game_spec = builtin_spec(|reg| {
-            reg.name("mock.game").provides("chusan").uses("io4").on_init(|ctx| {
+            reg.name("mock.game").provides("chuni").uses("io4").on_init(|ctx| {
                 let io4 = ctx.service("io4")?;
-                let exp = ctx.provide("chusan")?;
+                let exp = ctx.provide("chuni")?;
                 exp.control(
                     "coin",
                     io4.target("coin"),
@@ -1609,7 +1602,7 @@ mod tests {
             if bus
                 .connections()
                 .iter()
-                .any(|c| c.via_service == "chusan" && c.via_member == "coin" && c.label == "F3")
+                .any(|c| c.via_service == "chuni" && c.via_member == "coin" && c.label == "F3")
             {
                 break;
             }
@@ -1621,7 +1614,7 @@ mod tests {
         let conn = bus
             .connections()
             .into_iter()
-            .find(|c| c.via_service == "chusan" && c.via_member == "coin" && c.label == "F3")
+            .find(|c| c.via_service == "chuni" && c.via_member == "coin" && c.label == "F3")
             .expect("F3 coin publisher connection");
         assert_eq!(conn.plugin_id, kbd_plugin.id as u32);
 

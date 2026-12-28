@@ -1,10 +1,12 @@
 //! Typed wrappers for the controls of the built-in game plugins.
 //!
 //! The plugin of a game has a service of the game itself (`mai2`, `mu3`, `chusan`, `chuni`), which
-//! is there while the game is, and one of its controls for each device that they are on, there
-//! while that device is (`mai2/io4`, `chusan/io4`, `chusan/slider`). The states of the latter are
-//! mapped directly onto the channels of the device under the calling plugin's own priority, and
-//! are known under the name of the game: `mai2.test`, `chusan.slider.1.up`.
+//! is there while the game is, and the controls of its cabinet in services of their own: those on
+//! its IO board (`mai2/io`, `mu3/io`, `chuni/io`) and those on its slider (`chuni/slider`), each
+//! there while the plugin has the device for it. Their states are mapped directly onto the
+//! channels of that device under the calling plugin's own priority, and are known under the name
+//! of the cabinet whichever device it is: `mai2.test`, `chuni.slider.1.up`. Both CHUNITHMs have
+//! one cabinet, and so one name for its controls.
 
 use srs_plugin::{Import, Interface, Result, State};
 
@@ -47,14 +49,14 @@ impl Buttons {
     }
 }
 
-/// maimai DX (`SDEZ`, `SDGA`, `SDGB`) cabinet controls (`Service("mai2/io4")`).
+/// maimai DX (`SDEZ`, `SDGA`, `SDGB`) cabinet controls (`Service("mai2/io")`).
 #[derive(Clone, Copy)]
 pub struct Mai2 {
     pub interface: Interface,
 }
 
 impl Import for Mai2 {
-    const INTERFACE: &'static str = "mai2/io4";
+    const INTERFACE: &'static str = "mai2/io";
     fn new(interface: Interface) -> Result<Self> {
         Ok(Self { interface })
     }
@@ -127,14 +129,14 @@ impl Lever {
     }
 }
 
-/// O.N.G.E.K.I. (`SDDT`) cabinet controls (`Service("mu3/io4")`).
+/// O.N.G.E.K.I. (`SDDT`) cabinet controls (`Service("mu3/io")`).
 #[derive(Clone, Copy)]
 pub struct Mu3 {
     pub interface: Interface,
 }
 
 impl Import for Mu3 {
-    const INTERFACE: &'static str = "mu3/io4";
+    const INTERFACE: &'static str = "mu3/io";
     fn new(interface: Interface) -> Result<Self> {
         Ok(Self { interface })
     }
@@ -172,45 +174,20 @@ impl Mu3 {
 /// The AIR sensors of both CHUNITHMs.
 const IRS: [&str; 6] = ["ir1", "ir2", "ir3", "ir4", "ir5", "ir6"];
 
-/// CHUNITHM NEW+ (`SDHD`, `SDGS`) cabinet controls on the IO4 (`Service("chusan/io4")`).
+/// The slider of the CHUNITHM cabinet as its control (`Service("chuni/slider")`).
 #[derive(Clone, Copy)]
-pub struct Chusan {
+pub struct ChuniSlider {
     pub interface: Interface,
 }
 
-impl Import for Chusan {
-    const INTERFACE: &'static str = "chusan/io4";
+impl Import for ChuniSlider {
+    const INTERFACE: &'static str = "chuni/slider";
     fn new(interface: Interface) -> Result<Self> {
         Ok(Self { interface })
     }
 }
 
-impl Chusan {
-    /// AIR IR beam sensor `1..=6` (`ir1`..`ir6`).
-    pub fn ir(&self, index: u8) -> Result<Button> {
-        self.interface.state(&format!("ir{index}")).map(Button)
-    }
-
-    /// All six IR sensors, `ir1` first, under `label` (see `Interface::state_as`).
-    pub fn irs(&self, label: &str) -> Result<Buttons> {
-        Buttons::open(&self.interface, &IRS, label)
-    }
-}
-
-/// The slider of CHUNITHM NEW+ as a control of the game (`Service("chusan/slider")`).
-#[derive(Clone, Copy)]
-pub struct ChusanSlider {
-    pub interface: Interface,
-}
-
-impl Import for ChusanSlider {
-    const INTERFACE: &'static str = "chusan/slider";
-    fn new(interface: Interface) -> Result<Self> {
-        Ok(Self { interface })
-    }
-}
-
-impl ChusanSlider {
+impl ChuniSlider {
     /// All of its cells, as [`crate::Slider::touch`].
     pub fn touch(&self) -> Result<State> {
         self.interface.state("touch")
@@ -228,14 +205,15 @@ impl ChusanSlider {
     }
 }
 
-/// Legacy CHUNITHM (`SDBT`) cabinet controls (`Service("chuni/io4")`).
+/// The controls on the IO board of the CHUNITHM cabinet (`Service("chuni/io")`), which is that of
+/// CHUNITHM (`SDBT`) and of CHUNITHM NEW (`SDHD`, `SDGS`) alike.
 #[derive(Clone, Copy)]
 pub struct Chuni {
     pub interface: Interface,
 }
 
 impl Import for Chuni {
-    const INTERFACE: &'static str = "chuni/io4";
+    const INTERFACE: &'static str = "chuni/io";
     fn new(interface: Interface) -> Result<Self> {
         Ok(Self { interface })
     }
