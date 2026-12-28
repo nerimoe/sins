@@ -473,12 +473,18 @@ impl Instances {
                 continue;
             };
             let _busy = Busy(busy, bus::Following::begin());
+            // Looked at before whether anything is to settle: what a plugin has to say of that
+            // it has said by the time its messages count as handled, not the other way round.
+            let quiet = context.bus.at_rest(&resting);
             if self.needs_to_settle(context) {
                 self.settle_locked(context);
                 continue;
             }
+            if !told {
+                dprintf!("Plugins: they are slow to hear what has changed: not waited for\n");
+            }
             // More than this there is not to wait for.
-            if context.bus.at_rest(&resting) || !slow.is_empty() || !told {
+            if quiet || !slow.is_empty() || !told {
                 return;
             }
         }
