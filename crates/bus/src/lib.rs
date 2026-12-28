@@ -30,7 +30,7 @@ pub use mirror::{
     ChecksumKind, CopyPatch, EscapeMode, FramingMode, MalformedFrame, MirrorEvent, MirrorKind,
     MirrorQuery, MirrorSpec, ShmMirrorSpec, WireFraming, MAX_MIRROR_SLOTS, MIRROR_MAX_LEN,
 };
-pub use plugin::{Entered, HandleToken, Plugin, PluginOrder};
+pub use plugin::{after_call, Entered, Following, HandleToken, Plugin, PluginOrder, Resting};
 
 /// The name that the members of the service `service` are known under, to players and plugins:
 /// its own, up to a `/` in it. What follows the `/` tells apart services that have their members
@@ -52,6 +52,11 @@ pub struct Bus {
     /// Those that are told when the topology has changed, see [`Self::on_topology`].
     topology_heard: Arc<Mutex<Vec<TopologyHeard>>>,
     topology_told: AtomicBool,
+    /// Up to which sequence of the topology those have been told, and what wakes whoever waits
+    /// for that.
+    topology_sent: Arc<(Mutex<u64>, Condvar)>,
+    /// See [`Self::resting`].
+    rest: Arc<plugin::Rest>,
     /// Changes whenever [`Self::displaced`] may say something else: a device is claimed or given
     /// back, or a hook that only one plugin can have gets or loses one.
     claims: Arc<ChangeWatch>,
@@ -210,14 +215,14 @@ impl Bus {
         }
         let id = self.next_plugin.fetch_add(1, Ordering::Relaxed);
         let order = order.unwrap_or_else(|| PluginOrder::external(0, id));
-        let plugin = Arc::new(Plugin::new(id, order, name, file));
+        let plugin = Arc::new(Plugin::new(id, order, name, file, &self.rest));
         plugins.push(plugin.clone());
         Some(plugin)
     }
 
     /// A part of `plugin` that can be stopped on its own. To others it is the same plugin.
     pub fn add_scope(&self, plugin: &Plugin) -> Arc<Plugin> {
-        Arc::new(Plugin::new(plugin.id, plugin.order, &plugin.name, &plugin.file))
+        Arc::new(Plugin::new(plugin.id, plugin.order, &plugin.name, &plugin.file, plugin.rest()))
     }
 
     /// Stops the plugin, see [`Plugin::stop`].
@@ -458,24 +463,67 @@ impl Bus {
         let (watch, heard) = (self.topology.clone(), Arc::downgrade(&self.topology_heard));
         // As it is now: a change until the thread runs is told as well.
         let mut seen = watch.seq();
+        let sent = self.topology_sent.clone();
+        *sent.0.lock().unwrap() = seen;
         let teller = std::thread::Builder::new().name("srs-topology".into());
-        let _ = teller.spawn(move || loop {
-            let now = watch.wait_changed(seen, Duration::from_secs(3600));
-            let Some(heard) = heard.upgrade() else { return };
-            if std::mem::replace(&mut seen, now) == now {
-                continue;
-            }
-            let mut heard = heard.lock().unwrap();
-            heard.retain(|(plugin, _)| plugin.alive());
-            for (plugin, f) in heard.iter() {
-                let (entered, f) = (plugin.clone(), f.clone());
-                plugin.post(move || {
-                    if let Some(_inside) = entered.enter() {
-                        f(now);
-                    }
-                });
+        let _ = teller.spawn(move || {
+            // What it tells follows from what has changed.
+            let _follows = Following::begin();
+            loop {
+                let now = watch.wait_changed(seen, Duration::from_secs(3600));
+                let Some(heard) = heard.upgrade() else { return };
+                if std::mem::replace(&mut seen, now) == now {
+                    continue;
+                }
+                let mut heard = heard.lock().unwrap();
+                heard.retain(|(plugin, _)| plugin.alive());
+                for (plugin, f) in heard.iter() {
+                    let (entered, f) = (plugin.clone(), f.clone());
+                    plugin.post(move || {
+                        if let Some(_inside) = entered.enter() {
+                            f(now);
+                        }
+                    });
+                }
+                drop(heard);
+                *sent.0.lock().unwrap() = now;
+                sent.1.notify_all();
             }
         });
+    }
+
+    /// Waits until those that hear of the topology have been sent all its changes so far, for
+    /// no longer than `limit`. False if that was not enough.
+    pub fn topology_sent(&self, limit: Duration) -> bool {
+        if !self.topology_told.load(Ordering::Acquire) {
+            return true;
+        }
+        let until = Instant::now() + limit;
+        let mut sent = self.topology_sent.0.lock().unwrap();
+        while *sent != self.topology.seq() {
+            let left = until.saturating_duration_since(Instant::now());
+            if left.is_zero() {
+                return false;
+            }
+            sent = self.topology_sent.1.wait_timeout(sent, left).unwrap().0;
+        }
+        true
+    }
+
+    /// Somebody begins to wait for the plugins to come to rest: until what this returns is
+    /// dropped, only what follows from what has happened so far counts as still to be done,
+    /// see [`Self::at_rest`].
+    pub fn resting(&self) -> Resting {
+        Resting::begin(&self.rest)
+    }
+
+    /// Whether all that follows from what had happened when `resting` began has been handled
+    /// by the plugins: none of them has a message of that left, and nothing of the topology is
+    /// still to be told. What plugins do on threads of their own is not known here.
+    pub fn at_rest(&self, resting: &Resting) -> bool {
+        // A message that changes the topology has done so by the time it counts as handled, and
+        // what is told of that is posted before it counts as sent.
+        resting.is_quiet() && self.topology_sent(Duration::ZERO) && resting.is_quiet()
     }
 
     /// Lists all live services on the bus.

@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -343,8 +343,14 @@ pub struct Instances {
     busy: Mutex<()>,
     /// Told when there is something to settle, once [`watch`] runs.
     wake: OnceLock<Arc<bus::ChangeWatch>>,
-    /// A plugin has opened or taken back a service while it runs, see [`offers`].
-    offered: AtomicBool,
+    /// Counts up whenever a plugin has opened or taken back a service while it runs, see
+    /// [`offers`], and up to where that has been settled: something is to settle while they
+    /// differ, which they do until it is done, not only until somebody has begun.
+    offered: AtomicU64,
+    settled: AtomicU64,
+    /// The services that plugins have taken back while they run. One that is there again by
+    /// the time anybody looks is another one, so whoever used it stops, see `settle_locked`.
+    taken: Mutex<Vec<String>>,
 }
 
 impl Instances {
@@ -366,7 +372,7 @@ impl Instances {
         self.add(plugins);
         self.add_unknown(unknown);
         {
-            let _busy = self.busy.lock().unwrap();
+            let _busy = self.busy();
             self.ask_loaders(context);
         }
         self.configure(context);
@@ -407,10 +413,16 @@ impl Instances {
 
     /// A plugin has opened or taken back a service while it runs: those that use it start or stop.
     pub(crate) fn offers_changed(&self) {
-        self.offered.store(true, Ordering::Release);
+        self.offered.fetch_add(1, Ordering::AcqRel);
         if let Some(wake) = self.wake.get() {
             wake.notify();
         }
+    }
+
+    /// A plugin has taken back `service` while it runs.
+    pub(crate) fn taken_back(&self, service: &str) {
+        self.taken.lock().unwrap().push(service.to_string());
+        self.offers_changed();
     }
 
     /// Takes note that `plugin` has taken back `service`. False if it had not opened it while it
@@ -422,36 +434,62 @@ impl Instances {
         unit.and_then(|u| u.live.as_ref()).is_some_and(|live| live.withdraw(service))
     }
 
-    /// Waits until plugins have heard all that was said so far and those that had to start or
-    /// stop for it have done so, as far as that takes no longer than a moment: a game that asks
-    /// for its devices gets them as the plugins have them, and not as they were on the way.
+    /// Waits until the plugins have come to rest: until they have heard all that was said so
+    /// far, those that had to start or stop for it have done so, and so on with what that set
+    /// off, to the end of it. A game that asks for its devices gets them as the plugins have
+    /// them, and not as they were on the way. What happens anew meanwhile, such as what a game
+    /// that runs already does, is not waited for.
+    ///
+    /// A plugin that does not get to its messages within a moment is not waited for, and
+    /// plugins that keep each other busy without end are not either: the log says so.
     pub fn quiesce(&self, context: &'static Context) {
-        for _ in 0..8 {
+        let resting = context.bus.resting();
+        // Those that did not get to their messages in time: not asked again.
+        let mut slow: Vec<Arc<Plugin>> = Vec::new();
+        for _ in 0..QUIESCE_ROUNDS {
             let running: Vec<Arc<Plugin>> =
                 self.units.lock().unwrap().iter().filter_map(|u| u.run.clone()).collect();
             for plugin in running {
-                plugin.flush_within(Duration::from_secs(1));
+                let is = |other: &Arc<Plugin>| Arc::ptr_eq(other, &plugin);
+                if !slow.iter().any(is) && !plugin.flush_within(QUIESCE_WAIT) && plugin.alive() {
+                    dprintf!("Plugins: '{}' is busy: not waited for\n", plugin.name);
+                    slow.push(plugin);
+                }
             }
+            let told = context.bus.topology_sent(QUIESCE_WAIT);
             // Somebody else may be at it, and then nothing needs to settle that they have taken
             // up: it is over once they are done, and what plugins have said as they started and
             // stopped is heard like the rest.
-            let Ok(_busy) = self.busy.try_lock() else {
+            let Ok(busy) = self.busy.try_lock() else {
                 drop(self.busy.lock().unwrap());
                 continue;
             };
-            if !self.needs_to_settle(context) {
+            let _busy = Busy(busy, bus::Following::begin());
+            if self.needs_to_settle(context) {
+                self.settle_locked(context);
+                continue;
+            }
+            // More than this there is not to wait for.
+            if context.bus.at_rest(&resting) || !slow.is_empty() || !told {
                 return;
             }
-            self.settle_locked(context);
         }
+        dprintf!("Plugins: they keep each other busy: not waited for\n");
+    }
+
+    fn busy(&self) -> Busy<'_> {
+        Busy(self.busy.lock().unwrap(), bus::Following::begin())
     }
 
     /// Plugins may call `when` or claim something at any time.
     fn needs_to_settle(&self, context: &Context) -> bool {
+        // In one look: the unit may go between two.
         let displaced = |d: &bus::Displaced| {
-            self.running_as(&d.plugin).is_some_and(|id| !self.with(id, |u| u.spec.resident))
+            let units = self.units.lock().unwrap();
+            let runs = |u: &&Unit| u.run.as_ref().is_some_and(|run| Arc::ptr_eq(run, &d.plugin));
+            units.iter().find(runs).is_some_and(|u| !u.spec.resident)
         };
-        self.offered.load(Ordering::Acquire)
+        self.offered.load(Ordering::Acquire) != self.settled.load(Ordering::Acquire)
             || !self.scopes.lock().unwrap().is_empty()
             || context.bus.displaced().iter().any(displaced)
             || self.units.lock().unwrap().iter().any(|u| u.gets_something_back(context))
@@ -497,16 +535,37 @@ impl Instances {
     /// Starts and stops plugins until everything is as it should be. Must not be called from
     /// within a plugin.
     pub fn settle(&self, context: &'static Context) {
-        let _busy = self.busy.lock().unwrap();
+        let _busy = self.busy();
         self.settle_locked(context);
     }
 
     fn settle_locked(&self, context: &'static Context) {
         // Commands of the game can wait for this.
         let changing = context.bus.changing();
-        self.offered.store(false, Ordering::Release);
         loop {
+            // What plugins have opened and taken back up to here is what this round goes by.
+            let seen = self.offered.load(Ordering::Acquire);
             self.take_scopes();
+            // A service that was taken back is gone for whoever used it, also if it is there
+            // again by now: that is another one, and what they hold is of the old one.
+            let taken = std::mem::take(&mut *self.taken.lock().unwrap());
+            let mut stopped = false;
+            for service in taken {
+                loop {
+                    let user = {
+                        let units = self.units.lock().unwrap();
+                        let uses =
+                            |u: &&Unit| u.state == State::Running && u.spec.uses.contains(&service);
+                        units.iter().rev().find(uses).map(|u| u.id)
+                    };
+                    let Some(user) = user else { break };
+                    self.stop_tree(context, user);
+                    stopped = true;
+                }
+            }
+            if stopped {
+                continue;
+            }
             // A service that a plugin had while it ran may be gone: whoever uses it stops, as
             // when the plugin had stopped.
             let left_alone = {
@@ -538,7 +597,11 @@ impl Instances {
                     dprintf!("Plugins: '{}' makes room for '{}'\n", name(id), name(for_id));
                     self.stop_tree(context, id);
                 }
-                None => break,
+                None => {
+                    // Settled as far as it was looked at: what came since is still to do.
+                    self.settled.store(seen, Ordering::Release);
+                    break;
+                }
             }
         }
         // Before the others are told: what a plugin describes from here on, it tells itself, see
@@ -669,9 +732,8 @@ impl Instances {
         });
         // Something that failed may have done so because of what was there before.
         for unit in self.units.lock().unwrap().iter_mut() {
-            if unit.state == State::Failed
-                && unit.spec.uses.iter().any(|s| spec.provides.contains(s))
-            {
+            let provides = |s: &String| spec.provides.iter().any(|declared| offers(declared, s));
+            if unit.state == State::Failed && unit.spec.uses.iter().any(provides) {
                 unit.state = State::Waiting;
             }
         }
@@ -780,7 +842,7 @@ impl Instances {
     /// blocking callers; a later config change or DLL replacement may start it again unless it
     /// failed to stop (`State::Stuck`).
     pub fn quarantine(&self, context: &'static Context, plugin: &Arc<Plugin>) {
-        let _busy = self.busy.lock().unwrap();
+        let _busy = self.busy();
         let _changing = context.bus.changing();
         let Some(mut id) = self.running_as(plugin) else {
             return;
@@ -849,7 +911,7 @@ impl Instances {
 
     /// [`Self::configure`] for a config that may still change, so mistakes in it don't matter yet.
     pub fn configure_quietly(&self, context: &'static Context) {
-        let _busy = self.busy.lock().unwrap();
+        let _busy = self.busy();
         let _changing = context.bus.changing();
         self.configure_copies(context);
         let ids: Vec<usize> = {
@@ -1121,7 +1183,7 @@ impl Instances {
     /// Lets everything clean up before srs ends. What plugins have said of their settings goes
     /// with them, which says nothing about the config: nobody is told (`describe_settings`).
     pub fn stop_all(&self, context: &'static Context) {
-        let _busy = self.busy.lock().unwrap();
+        let _busy = self.busy();
         let _changing = context.bus.changing();
         loop {
             let last = {
@@ -1194,7 +1256,7 @@ impl Instances {
     /// stops, and the new one takes its place, with as many instances. `loader` is the unit that
     /// the loader runs as which has made it, if it is not srs itself.
     fn replace(&self, context: &'static Context, path: &Path, new: Spec, loader: Option<usize>) {
-        let _busy = self.busy.lock().unwrap();
+        let _busy = self.busy();
         let _changing = context.bus.changing();
         let ids: Vec<usize> = {
             let units = self.units.lock().unwrap();
@@ -1253,6 +1315,18 @@ impl Instances {
         top.filter(|u| u.state != State::Running).map(|u| u.spec.name.clone()).collect()
     }
 }
+
+/// How often [`Instances::quiesce`] goes round at most, and how long it waits for one plugin.
+const QUIESCE_ROUNDS: usize = 64;
+const QUIESCE_WAIT: Duration = Duration::from_secs(1);
+
+/// Held while something starts or stops, as that happens one at a time. What is done meanwhile
+/// follows from what had happened: whoever waits for the plugins to come to rest waits for what
+/// it sets off.
+struct Busy<'a>(
+    #[allow(dead_code)] std::sync::MutexGuard<'a, ()>,
+    #[allow(dead_code)] bus::Following,
+);
 
 /// How long a file has to stay as it is before it is taken: whoever writes it may do so in several
 /// steps.
@@ -1431,7 +1505,7 @@ mod tests {
     impl Instances {
         /// What `enable` in the config does.
         pub fn switch(&self, context: &'static Context, name: &str, on: bool) {
-            let _busy = self.busy.lock().unwrap();
+            let _busy = self.busy();
             let id = self.units.lock().unwrap().iter().find(|u| u.spec.name == name).unwrap().id;
             if !on {
                 self.stop_tree(context, id);
@@ -1696,6 +1770,136 @@ mod tests {
         assert_eq!(c.instances.running(), [] as [&str; 0]);
         c.instances.switch(c, "base", true);
         assert_eq!(c.instances.running(), ["base", "middle", "other", "top"]);
+        c.instances.stop_all(c);
+    }
+
+    #[test]
+    fn a_service_opened_while_its_plugin_runs_is_there_once_it_is_whole() {
+        let c = context();
+        let (opened, is_open) = std::sync::mpsc::channel();
+        let (go_on, waits) = std::sync::mpsc::channel::<()>();
+        let waits = Arc::new(Mutex::new(waits));
+        let trigger: Arc<Mutex<Option<srs_plugin::State>>> = Arc::default();
+        let kept = trigger.clone();
+        add(c, None, |reg| {
+            reg.name("base").provides("trigger").provides("svc");
+            reg.on_init(move |ctx| {
+                let go = ctx.provide("trigger")?.state("go", srs_plugin::MergeMode::Event)?;
+                let (opened, waits) = (opened.clone(), waits.clone());
+                // As a plugin does that opens a service for what it has heard: in one call.
+                go.subscribe(move |_| {
+                    let svc = ctx.provide("svc").unwrap();
+                    let _ = opened.send(());
+                    let _ = waits.lock().unwrap().recv();
+                    let _ = svc.state("member", srs_plugin::MergeMode::Highest).unwrap();
+                })?;
+                *kept.lock().unwrap() = Some(go);
+                Ok(())
+            });
+        });
+        add(c, None, |reg| {
+            reg.name("user")
+                .uses("svc")
+                .on_init(|ctx| ctx.service("svc")?.state("member").map(drop));
+        });
+        c.instances.settle(c);
+        assert_eq!(c.instances.running(), ["base"]);
+        trigger.lock().unwrap().as_ref().unwrap().set(&[1]);
+        is_open.recv().unwrap();
+        // Whoever uses it does not start with half of it.
+        c.instances.settle(c);
+        assert_eq!(c.instances.running(), ["base"]);
+        go_on.send(()).unwrap();
+        c.instances.quiesce(c);
+        assert_eq!(c.instances.running(), ["base", "user"]);
+        c.instances.stop_all(c);
+    }
+
+    #[test]
+    fn a_service_that_is_taken_back_and_opened_again_is_another_one_to_whoever_uses_it() {
+        let c = context();
+        let trigger: Arc<Mutex<Option<srs_plugin::State>>> = Arc::default();
+        let kept = trigger.clone();
+        add(c, None, |reg| {
+            reg.name("base").provides("trigger").provides("svc");
+            reg.on_init(move |ctx| {
+                let open = move || {
+                    let svc = ctx.provide("svc")?;
+                    let _member = svc.state("member", srs_plugin::MergeMode::Highest)?;
+                    Ok::<_, srs_plugin::Error>(svc)
+                };
+                let svc = Mutex::new(Some(open()?));
+                let go = ctx.provide("trigger")?.state("go", srs_plugin::MergeMode::Event)?;
+                // As a cabinet does that is wired anew: in one call.
+                go.subscribe(move |_| {
+                    let mut svc = svc.lock().unwrap();
+                    if let Some(old) = svc.take() {
+                        let _ = old.withdraw();
+                    }
+                    *svc = open().ok();
+                })?;
+                *kept.lock().unwrap() = Some(go);
+                Ok(())
+            });
+        });
+        let starts = Arc::new(AtomicUsize::new(0));
+        let count = starts.clone();
+        add(c, None, |reg| {
+            reg.name("user").uses("svc").on_init(move |ctx| {
+                count.fetch_add(1, Ordering::Relaxed);
+                ctx.service("svc")?.state("member").map(drop)
+            });
+        });
+        c.instances.settle(c);
+        assert_eq!(
+            (c.instances.running(), starts.load(Ordering::Relaxed)),
+            (vec!["base".to_string(), "user".into()], 1)
+        );
+        trigger.lock().unwrap().as_ref().unwrap().set(&[1]);
+        c.instances.quiesce(c);
+        // What it held was of the service that is gone.
+        assert_eq!(
+            (c.instances.running(), starts.load(Ordering::Relaxed)),
+            (vec!["base".to_string(), "user".into()], 2)
+        );
+        c.instances.stop_all(c);
+    }
+
+    #[test]
+    fn plugins_are_at_rest_once_all_that_one_thing_sets_off_is_over() {
+        let c = context();
+        // It hears of the other one, which comes after it here, and opens a service for that.
+        add(c, None, |reg| {
+            reg.name("early").provides("svc").uses("relay").on_init(|ctx| {
+                let word = ctx.service("relay")?.state("word")?;
+                word.subscribe(move |u| {
+                    if u.value.is_some() {
+                        let _ = ctx.provide("svc");
+                    }
+                })?;
+                Ok(())
+            });
+        });
+        let trigger: Arc<Mutex<Option<srs_plugin::State>>> = Arc::default();
+        let kept = trigger.clone();
+        add(c, None, |reg| {
+            reg.name("late").provides("relay").on_init(move |ctx| {
+                let relay = ctx.provide("relay")?;
+                let word = relay.state("word", srs_plugin::MergeMode::Highest)?;
+                let go = relay.state("go", srs_plugin::MergeMode::Event)?;
+                go.subscribe(move |_| _ = word.set(&[1]))?;
+                *kept.lock().unwrap() = Some(go);
+                Ok(())
+            });
+        });
+        add_simple(c, "user", None, "", "svc");
+        c.instances.settle(c);
+        c.instances.quiesce(c);
+        assert_eq!(c.instances.running(), ["early", "late"]);
+        // One thing, which goes from the later one back to the earlier one and on from there.
+        trigger.lock().unwrap().as_ref().unwrap().set(&[1]);
+        c.instances.quiesce(c);
+        assert_eq!(c.instances.running(), ["early", "late", "user"]);
         c.instances.stop_all(c);
     }
 

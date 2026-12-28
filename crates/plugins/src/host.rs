@@ -96,27 +96,35 @@ pub struct Live {
     /// The settings that it has no use for, see `unused_settings`: those to turn off, and those
     /// to remove.
     refused: Mutex<Arc<(Vec<String>, Vec<String>)>>,
-    /// The services that it has open now.
-    offered: Mutex<std::collections::BTreeSet<String>>,
+    /// The services that it has open now, each with whether it is there for others: one that
+    /// it has opened in a call that has not returned yet is not, as it may still be filling it.
+    offered: Mutex<std::collections::BTreeMap<String, bool>>,
 }
 
 impl Live {
-    pub(crate) fn offer(&self, service: &str) {
-        self.offered.lock().unwrap().insert(service.to_string());
+    /// It has opened `service`, which is not there for others before [`Self::offer`].
+    pub(crate) fn open(&self, service: &str) {
+        self.offered.lock().unwrap().insert(service.to_string(), false);
+    }
+
+    /// `service` is there for others from now on. False if it was already, or is open no longer.
+    pub(crate) fn offer(&self, service: &str) -> bool {
+        let mut offered = self.offered.lock().unwrap();
+        offered.get_mut(service).is_some_and(|there| !std::mem::replace(there, true))
     }
 
     /// False if it has not opened that service while it runs.
     pub(crate) fn withdraw(&self, service: &str) -> bool {
-        self.offered.lock().unwrap().remove(service)
+        self.offered.lock().unwrap().remove(service).is_some()
     }
 
     pub(crate) fn offers(&self, service: &str) -> bool {
-        self.offered.lock().unwrap().contains(service)
+        self.offered.lock().unwrap().get(service) == Some(&true)
     }
 
     /// Whether it has any service open now.
     pub(crate) fn offers_any(&self) -> bool {
-        !self.offered.lock().unwrap().is_empty()
+        self.offered.lock().unwrap().values().any(|there| *there)
     }
 
     pub fn new(values: Values) -> Self {
@@ -662,14 +670,21 @@ unsafe extern "C" fn open_service(ctx: *mut Handle, name: *const c_char) -> *mut
     // A service is there while it is open, whenever the plugin opens it: as it starts, in a
     // part of it that only runs while other services are there, or while it runs. It is gone
     // with whoever has opened it.
-    ctx.inner.live.offer(name);
+    ctx.inner.live.open(name);
     let (live, context, gone) = (ctx.inner.live.clone(), ctx.inner.context, name.to_string());
     ctx.plugin.own(move || {
         if live.withdraw(&gone) {
             context.instances.offers_changed();
         }
     });
-    context.instances.offers_changed();
+    // For others it is there once the call that opens it has returned: by then the plugin has
+    // filled it, and nobody who uses it starts with half of it.
+    let (live, opened) = (ctx.inner.live.clone(), name.to_string());
+    bus::after_call(move || {
+        if live.offer(&opened) {
+            context.instances.offers_changed();
+        }
+    });
     make_once(ctx.plugin, Arc::as_ptr(&interface).cast(), || InterfaceState {
         interface,
         context: ctx.inner.context,
@@ -683,7 +698,7 @@ unsafe extern "C" fn close_service(export: *mut Handle) -> HRESULT {
         return E_INVALIDARG;
     }
     context.bus.withdraw_service(export.plugin, name);
-    context.instances.offers_changed();
+    context.instances.taken_back(name);
     S_OK
 }
 

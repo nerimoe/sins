@@ -657,9 +657,15 @@ impl Host {
 
     /// Lets plugins tell a process with the hook what it needs to know, before it asks.
     pub fn handshake(&self) {
-        // The game learns its devices now, and for good: what plugins are about to say counts.
+        // The game learns its devices now, and for good. Plugins hear of it with everything
+        // in place that was on its way, and what they do for it is in place too by the time the
+        // game is told what it has.
         self.context.instances.quiesce(self.context);
-        self.bridge.handshake();
+        {
+            let _follows = bus::Following::begin();
+            self.bridge.handshake();
+        }
+        self.context.instances.quiesce(self.context);
     }
 
     /// Tells plugins that a process with the hook has read its settings.

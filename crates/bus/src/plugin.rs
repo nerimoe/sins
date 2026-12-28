@@ -1,3 +1,4 @@
+use std::cell::RefCell;
 use std::collections::{BTreeMap, VecDeque};
 use std::ffi::CString;
 use std::os::windows::io::AsRawHandle;
@@ -53,8 +54,84 @@ const STOP_TIMEOUT: Duration = Duration::from_millis(if cfg!(test) { 100 } else 
 type Job = Box<dyn FnOnce() + Send>;
 type StopFn = Box<dyn FnOnce() -> bool + Send>;
 
+/// What tells when the plugins of a bus have come to rest: when all that follows from what had
+/// happened has happened too. A message for a plugin follows from it if it was posted before
+/// anybody began to wait, or while a message that follows from it was handled, or by whoever
+/// starts and stops plugins or tells of the topology. What comes from elsewhere meanwhile, such
+/// as what a running game does, is new and not waited for: there is always more of that.
+#[derive(Default)]
+pub(crate) struct Rest {
+    /// How many are waiting for the plugins to come to rest.
+    waiting: AtomicUsize,
+    /// How many messages that follow from what had happened are still to be handled.
+    following: AtomicUsize,
+}
+
+thread_local! {
+    /// What this thread posts follows from what had happened, see [`Rest`].
+    static FOLLOWS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// What this thread does while this is there follows from what had happened, see [`Rest`].
+pub struct Following(bool);
+
+impl Following {
+    pub fn begin() -> Self {
+        Self(FOLLOWS.with(|f| f.replace(true)))
+    }
+}
+
+impl Drop for Following {
+    fn drop(&mut self) {
+        FOLLOWS.with(|f| f.set(self.0));
+    }
+}
+
+/// Somebody waits for the plugins of a bus to come to rest, see [`Rest`].
+pub struct Resting(Arc<Rest>);
+
+impl Resting {
+    pub(crate) fn begin(rest: &Arc<Rest>) -> Self {
+        rest.waiting.fetch_add(1, Ordering::AcqRel);
+        Self(rest.clone())
+    }
+
+    /// Whether no message that follows from what had happened is still to be handled.
+    pub(crate) fn is_quiet(&self) -> bool {
+        self.0.following.load(Ordering::Acquire) == 0
+    }
+}
+
+impl Drop for Resting {
+    fn drop(&mut self) {
+        self.0.waiting.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
+/// A message that follows from what had happened, until it has been handled or dropped.
+struct Follows(Arc<Rest>);
+
+impl Follows {
+    /// For a message that is posted now by this thread, if it is one.
+    fn of(rest: &Arc<Rest>) -> Option<Self> {
+        let follows = FOLLOWS.with(|f| f.get()) || rest.waiting.load(Ordering::Acquire) == 0;
+        follows.then(|| {
+            rest.following.fetch_add(1, Ordering::AcqRel);
+            Self(rest.clone())
+        })
+    }
+}
+
+impl Drop for Follows {
+    fn drop(&mut self) {
+        self.0.following.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 struct Queued {
     job: Job,
+    /// It follows from what had happened before somebody began to wait, see [`Rest`].
+    follows: Option<Follows>,
     /// It keeps a mirrored answer pending, see `State::is_pending`.
     marked: bool,
     /// The thread that posted it ran raised, see [`Lane`].
@@ -142,12 +219,41 @@ impl Default for Owned {
     }
 }
 
-/// A call into a plugin. The plugin does not finish stopping while one of these exists.
-pub struct Entered(Arc<Plugin>);
+/// A call into a plugin. The plugin does not finish stopping while one of these exists. It
+/// ends on the thread that it began on.
+pub struct Entered(Arc<Plugin>, std::marker::PhantomData<*const ()>);
+
+/// What is to be done when a call into a plugin returns.
+type AfterCall = Vec<Box<dyn FnOnce()>>;
+
+thread_local! {
+    /// What is to be done when the calls into plugins that this thread is in return, one list
+    /// for each of them, the innermost last. See [`after_call`].
+    static CALLS: RefCell<Vec<AfterCall>> = const { RefCell::new(Vec::new()) };
+}
 
 impl Drop for Entered {
     fn drop(&mut self) {
+        // While it still counts as in the plugin, which so does not finish stopping before.
+        let after = CALLS.with(|calls| calls.borrow_mut().pop()).unwrap_or_default();
+        after.into_iter().for_each(|f| f());
         self.0.leave();
+    }
+}
+
+/// Does `f` when the call into a plugin that this thread is in has returned, and at once if it
+/// is in none. What a plugin does in one call is one step to the others: whatever of it they
+/// are to act on, such as a service that it opens and then fills, is told with this.
+pub fn after_call(f: impl FnOnce() + 'static) {
+    let now = CALLS.with(|calls| match calls.borrow_mut().last_mut() {
+        Some(call) => {
+            call.push(Box::new(f));
+            None
+        }
+        None => Some(f),
+    });
+    if let Some(f) = now {
+        f();
     }
 }
 
@@ -193,11 +299,19 @@ pub struct Plugin {
     owned: Mutex<Owned>,
     queue: Mutex<Queue>,
     ready: Condvar,
+    rest: Arc<Rest>,
 }
 
 impl Plugin {
-    pub(crate) fn new(id: usize, order: PluginOrder, name: &str, file: &str) -> Self {
+    pub(crate) fn new(
+        id: usize,
+        order: PluginOrder,
+        name: &str,
+        file: &str,
+        rest: &Arc<Rest>,
+    ) -> Self {
         Self {
+            rest: rest.clone(),
             id,
             order,
             name: name.to_string(),
@@ -235,7 +349,8 @@ impl Plugin {
             self.leave();
             return None;
         }
-        Some(Entered(self.clone()))
+        CALLS.with(|calls| calls.borrow_mut().push(Vec::new()));
+        Some(Entered(self.clone(), std::marker::PhantomData))
     }
 
     fn leave(&self) {
@@ -357,6 +472,11 @@ impl Plugin {
         self.post_marked(job, false)
     }
 
+    /// The plugin of a bus that this one is a part of, or it itself.
+    pub(crate) fn rest(&self) -> &Arc<Rest> {
+        &self.rest
+    }
+
     /// [`Self::post`], for a job that keeps a mirrored answer pending until it has run. The thread
     /// that runs such jobs rebuilds answers that the game waits for, so it runs at a raised
     /// priority from then on.
@@ -368,6 +488,7 @@ impl Plugin {
         marked: bool,
     ) -> bool {
         let raised = marked || runs_raised();
+        let follows = Follows::of(&self.rest);
         let mut queue = self.queue.lock().unwrap();
         if queue.closed {
             return false;
@@ -379,7 +500,7 @@ impl Plugin {
                 dprintf!("Plugins: {} does not keep up, dropping messages for it\n", self.file);
             }
         }
-        queue.jobs.push_back(Queued { job: Box::new(job), marked, raised });
+        queue.jobs.push_back(Queued { job: Box::new(job), follows, marked, raised });
         self.start_delivery_locked(&mut queue);
         if raised {
             queue.carry();
@@ -411,7 +532,7 @@ impl Plugin {
 
     fn work(self: Arc<Self>) {
         loop {
-            let Queued { job, marked, .. } = {
+            let Queued { job, follows, marked, .. } = {
                 let mut queue = self.queue.lock().unwrap();
                 loop {
                     if queue.closed {
@@ -437,9 +558,14 @@ impl Plugin {
             if marked {
                 raise_for_game();
             }
+            // What it posts follows from what it follows from, and is posted before it counts
+            // as handled.
+            FOLLOWS.with(|f| f.set(follows.is_some()));
             if let Some(_entered) = self.enter() {
                 job();
             }
+            FOLLOWS.with(|f| f.set(false));
+            drop(follows);
         }
     }
 
