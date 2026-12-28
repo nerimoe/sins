@@ -1015,26 +1015,20 @@ fn handle_connection(engine: Arc<Engine>, mut stream: TcpStream) {
         return;
     }
 
-    if let Some(rest) = req.path.strip_prefix("/api/states/") {
+    // A state by its full ID, as everything else names it.
+    if let Some(id) = req.path.strip_prefix("/api/states/") {
         if req.method == "GET" {
-            if let Some((service, member)) = split_two(rest) {
-                engine.sync_topology();
-                let found = engine
-                    .ctx
-                    .graph()
-                    .members(Some(&service))
-                    .into_iter()
-                    .find(|m| m.name == member && m.kind == MemberKind::State);
-                match found {
-                    Some(info) => write_json(&mut stream, 200, &engine.read_state_json(&info)),
-                    None => write_json(
-                        &mut stream,
-                        404,
-                        &json!({ "error": format!("state '{service}.{member}' not found") }),
-                    ),
+            engine.sync_topology();
+            let members = engine.ctx.graph().members(None);
+            let found = graph::resolve(id, &members).filter(|m| m.kind == MemberKind::State);
+            match found {
+                Some(info) => write_json(&mut stream, 200, &engine.read_state_json(info)),
+                None => {
+                    let error = format!("state '{id}' not found");
+                    write_json(&mut stream, 404, &json!({ "error": error }))
                 }
-                return;
             }
+            return;
         }
     }
 
@@ -1673,14 +1667,6 @@ fn status_reason(code: u16) -> &'static str {
         503 => "Service Unavailable",
         _ => "OK",
     }
-}
-
-fn split_two(rest: &str) -> Option<(String, String)> {
-    let (svc, mem) = rest.split_once('/')?;
-    if svc.is_empty() || mem.is_empty() || mem.contains('/') {
-        return None;
-    }
-    Some((svc.to_string(), mem.to_string()))
 }
 
 fn query_param(query: &str, key: &str) -> Option<String> {
@@ -2454,7 +2440,7 @@ mod tests {
         let pad = graph["connections"].as_array().unwrap().iter().find(|c| c["label"] == "my-pad");
         assert_eq!(ev["source"]["conn"], pad.unwrap()["id"], "the connection, as in the graph");
 
-        let (code, sw_state) = http_request(addr, "GET", "/api/states/io4/switches", None);
+        let (code, sw_state) = http_request(addr, "GET", "/api/states/io4.switches", None);
         assert_eq!(code, 200);
         assert_eq!(sw_state["value"]["bytes"], json!([4, 0]));
 
@@ -2471,7 +2457,7 @@ mod tests {
         ws.send_json(&json!({ "op": "release", "id": "game.btn", "label": "my-pad", "req": 7 }));
         let rel_res = ws.read_until(|v| v["type"] == "result" && v["req"] == 7);
         assert_eq!(rel_res["released"], 1);
-        let (_, btn_after) = http_request(addr, "GET", "/api/states/game/btn", None);
+        let (_, btn_after) = http_request(addr, "GET", "/api/states/game.btn", None);
         assert!(btn_after["value"].is_null());
 
         // A control is set to something: a `set` that says nothing is refused.
@@ -2482,13 +2468,13 @@ mod tests {
         ws.close();
         let deadline = Instant::now() + Duration::from_secs(2);
         while Instant::now() < deadline {
-            let (_, lever_after) = http_request(addr, "GET", "/api/states/game/lever", None);
+            let (_, lever_after) = http_request(addr, "GET", "/api/states/game.lever", None);
             if lever_after["value"].is_null() {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        let (_, lever_after) = http_request(addr, "GET", "/api/states/game/lever", None);
+        let (_, lever_after) = http_request(addr, "GET", "/api/states/game.lever", None);
         assert!(lever_after["value"].is_null(), "lever leaked after close");
 
         context.instances.stop_all(context);
@@ -2762,7 +2748,7 @@ mod tests {
         // 1. With no client connected, snapshot is active and `mux.io4.commands` has 0 subscribers.
         let snap = wait_snapshot(&sink, |s| s.is_some()).unwrap();
         assert_eq!((snap.len(), snap[0]), (64, 1));
-        let (_, snap_state) = http_request(addr, "GET", "/api/states/frame.io4/answer.poll", None);
+        let (_, snap_state) = http_request(addr, "GET", "/api/states/frame.io4.answer.poll", None);
         assert_eq!(snap_state["value"]["bytes"].as_array().unwrap().len(), 64);
 
         // 2. Connect WS client viewing Game View (subscribing to game controls + ref roots, plus a
@@ -2778,7 +2764,7 @@ mod tests {
         }));
         assert_eq!(ws.read_until(|v| v["type"] == "result" && v["req"] == 1)["ok"], true);
 
-        let (_, snap_state) = http_request(addr, "GET", "/api/states/frame.io4/snapshot", None);
+        let (_, snap_state) = http_request(addr, "GET", "/api/states/frame.io4.snapshot", None);
         assert_eq!(snap_state["value"]["bytes"], json!([1]), "snapshot must remain enabled");
         let commands = match bus.service("mux.io4").unwrap().member("commands").unwrap() {
             bus::Member::State(s) => s,
@@ -2798,7 +2784,7 @@ mod tests {
         // 3. Subscribing to `mux.io4.commands` keeps snapshots enabled (served asynchronously via ring).
         ws.send_json(&json!({ "op": "subscribe", "ids": ["mux.io4.commands"], "req": 3 }));
         let _ = ws.read_until(|v| v["type"] == "result" && v["req"] == 3);
-        let (_, snap_state) = http_request(addr, "GET", "/api/states/frame.io4/snapshot", None);
+        let (_, snap_state) = http_request(addr, "GET", "/api/states/frame.io4.snapshot", None);
         assert_eq!(snap_state["value"]["bytes"], json!([1]), "snapshot must remain enabled");
 
         ws.send_json(&json!({ "op": "set", "id": "mai2.p1_button1", "value": 0, "req": 4 }));
@@ -2808,7 +2794,7 @@ mod tests {
                 .unwrap();
         assert_eq!(u16::from_le_bytes([snap[29], snap[30]]), 0);
         ws.close();
-        let (_, snap_state) = http_request(addr, "GET", "/api/states/frame.io4/answer.poll", None);
+        let (_, snap_state) = http_request(addr, "GET", "/api/states/frame.io4.answer.poll", None);
         assert_eq!(snap_state["value"]["bytes"].as_array().unwrap().len(), 64);
 
         context.instances.stop_all(context);
@@ -2883,7 +2869,7 @@ mod tests {
                 && c["label"] == "KeyW"
         }));
 
-        let (code, st) = http_request(addr, "GET", "/api/states/io4/switches", None);
+        let (code, st) = http_request(addr, "GET", "/api/states/io4.switches", None);
         assert_eq!(code, 200);
         assert!(st["sources"].as_array().unwrap().is_empty());
 
