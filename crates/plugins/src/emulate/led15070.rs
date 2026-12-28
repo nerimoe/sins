@@ -17,26 +17,42 @@ struct Board {
     bootloader: bool,
 }
 
+/// What a board shows, each as a state of its own: `<board>.fet`, the three outputs for the body;
+/// `<board>.dc`, how bright each of its lights is, R, G and B of each; `<board>.gs`, the colors
+/// of its lights, R, G, B and the speed at which each fades to them, 0 for at once.
+struct Shows {
+    fet: State,
+    dc: State,
+    gs: State,
+}
+
 struct Boards {
     /// By unit.
     boards: BTreeMap<u32, Board>,
+    /// By unit: those of the boards that the cabinet has from the start, those of any other
+    /// from when the game first talks to it.
+    shows: BTreeMap<u32, Shows>,
+    svc: Export,
     board_number: [u8; 8],
     fw_ver: u8,
     fw_sum: u16,
-    fet_updated: State,
-    dc_updated: State,
-    gs_updated: State,
 }
 
 impl Boards {
     fn board(&mut self, cmd: &Request) -> &mut Board {
         self.boards.entry(cmd.unit).or_default()
     }
-}
 
-/// State payloads start with the board index.
-fn set_board(state: &State, cmd: &Request, data: &[u8]) {
-    state.set(&[&[cmd.unit as u8], data].concat());
+    /// The states of board `unit`. `None` if they cannot be made.
+    fn shows(&mut self, unit: u32) -> Option<&Shows> {
+        if !self.shows.contains_key(&unit) {
+            let state = |what: &str| self.svc.state(&format!("{unit}.{what}"), MergeMode::Latest);
+            let shows =
+                Shows { fet: state("fet").ok()?, dc: state("dc").ok()?, gs: state("gs").ok()? };
+            self.shows.insert(unit, shows);
+        }
+        self.shows.get(&unit)
+    }
 }
 
 /// LEDs addressed by the multi flash/fade commands.
@@ -94,26 +110,33 @@ impl Boards {
                     self.board(cmd).gs_fade[i] = Some([r, g, b, speed]);
                 }
             }
-            0x39 => match cmd.data.get(..3) {
-                Some(fet) => set_board(&self.fet_updated, cmd, fet),
-                None => cmd.set_reply(false),
+            0x39 => match (cmd.data.get(..3), self.shows(cmd.unit)) {
+                (Some(fet), Some(shows)) => _ = shows.fet.set(fet),
+                (Some(_), None) => {}
+                (None, _) => cmd.set_reply(false),
             },
             0x3B => {
                 let dc = self.board(cmd).dc;
-                set_board(&self.dc_updated, cmd, dc.as_flattened());
+                if let Some(shows) = self.shows(cmd.unit) {
+                    shows.dc.set(dc.as_flattened());
+                }
             }
             0x3C => {
-                let state = self.gs_updated.clone();
+                let state = self.shows(cmd.unit).map(|shows| shows.gs.clone());
                 let board = self.board(cmd);
                 if board.gs_fade.iter().any(Option::is_some) {
                     // First jump to the colors the fade starts from, then fade.
                     let start = board.gs.map(|[r, g, b, _]| [r, g, b, 0]);
-                    set_board(&state, cmd, start.as_flattened());
+                    if let Some(state) = &state {
+                        state.set(start.as_flattened());
+                    }
                     for (led, fade) in board.gs.iter_mut().zip(&mut board.gs_fade) {
                         *led = fade.take().unwrap_or(*led);
                     }
                 }
-                set_board(&state, cmd, board.gs.as_flattened());
+                if let Some(state) = &state {
+                    state.set(board.gs.as_flattened());
+                }
             }
             0x3F => {
                 let &[start, end, skip, r, g, b, ..] = cmd.data else {
@@ -199,22 +222,23 @@ impl Emulator for Led15070 {
     const PLUGIN: &'static str = "emulate.led15070";
     type Device = builtin::Led15070;
     type Config = Settings;
+    // Which boards the cabinet has.
+    const ALSO: &'static [&'static str] = &["devices"];
 
-    fn init(_ctx: Ctx, commands: Handlers, iface: Export, config: Settings) -> Result<()> {
+    fn init(ctx: Ctx, commands: Handlers, iface: Export, config: Settings) -> Result<()> {
         let snapshots = commands.snapshot_publisher();
-        handle_state(
-            commands,
-            Boards {
-                boards: BTreeMap::new(),
-                board_number: board_number(&config.board_number),
-                fw_ver: config.fw_ver,
-                fw_sum: config.fw_sum,
-                fet_updated: iface.state("led15070.fet.updated", MergeMode::Latest)?,
-                dc_updated: iface.state("led15070.dc.updated", MergeMode::Latest)?,
-                gs_updated: iface.state("led15070.gs.updated", MergeMode::Latest)?,
-            },
-            Boards::handle,
-        )?;
+        let mut boards = Boards {
+            boards: BTreeMap::new(),
+            shows: BTreeMap::new(),
+            svc: iface,
+            board_number: board_number(&config.board_number),
+            fw_ver: config.fw_ver,
+            fw_sum: config.fw_sum,
+        };
+        for unit in super::declared(ctx, Self::NAME)? {
+            boards.shows(unit);
+        }
+        handle_state(commands, boards, Boards::handle)?;
         snapshots.publish();
         Ok(())
     }
@@ -238,17 +262,26 @@ mod tests {
     }
 
     #[test]
-    fn updates_name_the_board_and_start_fades_from_the_old_color() {
+    fn each_board_has_what_it_shows_and_a_fade_starts_from_the_old_color() {
         let rig = Rig::new("led15070", "", |ch| [0, 1].map(|i| Board::new(ch.clone(), i)));
-        let log = rig.record("led15070", &["led15070.fet.updated", "led15070.gs.updated"]);
+        let log = rig.record("led15070", &["1.fet", "0.gs", "1.gs"]);
         rig.device[1].process(&mut request(0x39, &[10, 20, 30]));
         rig.device[1].process(&mut request(0x31, &[0, 1, 2, 3]));
         rig.device[1].process(&mut request(0x33, &[0, 1, 0, 7, 8, 9, 5]));
         rig.device[0].process(&mut request(0x3C, &[]));
         rig.device[1].process(&mut request(0x3C, &[]));
         let events = rig.recorded(&log);
-        assert_eq!(events[0].1, [1, 10, 20, 30]);
-        let starts: Vec<_> = events[1..].iter().map(|(_, data)| &data[..5]).collect();
-        assert_eq!(starts, [[0, 0, 0, 0, 0], [1, 1, 2, 3, 0], [1, 7, 8, 9, 5]]);
+        assert_eq!(events[0], ("1.fet".to_string(), vec![10, 20, 30]));
+        let starts: Vec<_> =
+            events[1..].iter().map(|(name, data)| (&name[..], &data[..4])).collect();
+        let (off, old, new): (&[u8], &[u8], &[u8]) = (&[0; 4], &[1, 2, 3, 0], &[7, 8, 9, 5]);
+        assert_eq!(starts, [("0.gs", off), ("1.gs", old), ("1.gs", new)]);
+        // What one board shows stays there while the other shows something else.
+        let shows = |name: &str| {
+            rig.service("led15070").state(name).unwrap().value(|v| v.map(|v| v[..4].to_vec()))
+        };
+        assert_eq!((shows("0.gs"), shows("1.gs")), (Some(off.to_vec()), Some(new.to_vec())));
+        // A board that the cabinet is not said to have gets its states when the game talks to it.
+        assert!(!rig.service("led15070").has("2.fet"));
     }
 }

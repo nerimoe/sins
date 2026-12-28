@@ -47,23 +47,22 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
     })?;
 
     // The lights of the cabinet, by its names: those on its light boards, and its lamps.
-    let leds = [
-        ("led.fet.updated", "led_set_fet_output"),
-        ("led.dc.updated", "led_dc_update"),
-        ("led.gs.updated", "led_gs_update"),
-    ];
+    let leds = [("fet", "led_set_fet_output"), ("dc", "led_dc_update"), ("gs", "led_gs_update")];
     let leds: Vec<_> = leds.into_iter().filter(|(_, f)| io.has(f)).collect();
     if !leds.is_empty() && io.init("led_init").is_ok() {
         let io = io.clone();
         ctx.when(move |_, boards: Mai2Led| {
-            for &(state_name, function) in &leds {
-                let io = io.clone();
-                boards.interface.state(state_name)?.subscribe(false, move |u| {
-                    let Some(data) = u.data else { return };
-                    if let Some((&board, colors)) = data.split_first() {
-                        io.call(function, &mut [Arg::Int(board.into()), Arg::In(colors)]);
-                    }
-                })?;
+            // Each board says what it shows by itself: the DLL takes the number of the board.
+            for (board, of) in Mai2Led::BOARDS.into_iter().enumerate() {
+                for &(what, function) in &leds {
+                    let io = io.clone();
+                    let state = boards.interface.state(&format!("led.{of}.{what}"))?;
+                    state.subscribe(true, move |u| {
+                        if let Some(colors) = u.data {
+                            io.call(function, &mut [Arg::Int(board as _), Arg::In(colors)]);
+                        }
+                    })?;
+                }
             }
             Ok(())
         })?;

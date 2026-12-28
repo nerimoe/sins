@@ -44,9 +44,8 @@ pub fn mai2() -> String {
                 "label": (button + 1).to_string(),
                 "control": format!("mai2.p{}_button{}", player + 1, button + 1),
                 "light": {
-                    "state": "mai2.led.gs.updated",
-                    "when": [0, player],
-                    "at": 1 + button * 4,
+                    "state": format!("mai2.led.{}p.gs", player + 1),
+                    "at": button * 4,
                 },
             }));
         }
@@ -105,7 +104,10 @@ fn beams(service: &str, x: u32, width: u32, bottom: u32) -> impl Iterator<Item =
 /// and lights between the columns.
 pub fn chusan() -> String {
     let mut shapes = Vec::new();
-    let board = |unit: u32, led: u32| json!({ "state": "chusan.led.updated", "when": [0, unit], "at": 1 + led * 3 });
+    let board = |unit: u32, led: u32| {
+        let side = ["left", "right"][unit as usize];
+        json!({ "state": format!("chusan.led.{side}"), "at": led * 3 })
+    };
     // Each half has columns of ten LEDs, one after the other, down and up again in turn.
     for (unit, columns, x) in [(0, 5, 190), (1, 6, 380)] {
         for column in 0..columns {

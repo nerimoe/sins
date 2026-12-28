@@ -62,11 +62,11 @@ trait Game {
     const COIN_BLOCK: Output = ("coin_block", 0);
     /// Whether there is a slider, like that of CHUNITHM.
     const SLIDER: bool = false;
-    /// The light boards whose lights plugins may want to show too, with the states of theirs that
-    /// say what the game shows: the billboard and the air towers of CHUNITHM NEW, the buttons and
-    /// the body of maimai. They are in a service of the name of the game, `<game>/led`, as what
-    /// they light is of that game alone.
-    const LEDS: Option<(&'static str, &'static [&'static str])> = None;
+    /// The light boards whose lights plugins may want to show too: the billboard and the air
+    /// towers of CHUNITHM NEW, the buttons and the body of maimai. They are in a service of the
+    /// name of the game, `<game>/led`, as what they light is of that game alone, each board by
+    /// what it is on this cabinet.
+    const LEDS: Option<Leds> = None;
     /// What tells the lights that the cabinet has on its IO board from the outputs of that board
     /// which the game sets, as states of `<cabinet>/io`: see [`mai2_lamps`] and [`mu3_lamps`].
     const LAMPS: Option<Lamps> = None;
@@ -186,7 +186,7 @@ fn lights(id: &str, kind: &str, port: u32) -> Declared {
 
 macro_rules! game {
     (@flag LEDS = $boards:expr) => {
-        const LEDS: Option<(&'static str, &'static [&'static str])> = Some($boards);
+        const LEDS: Option<Leds> = Some($boards);
     };
     (@flag LAMPS = $lamps:expr) => {
         const LAMPS: Option<Lamps> = Some($lamps);
@@ -291,7 +291,7 @@ game!(
             shows: Shows::Unity(2160, 1920),
         }
     },
-    LEDS = LED15070,
+    LEDS = MAI2_LEDS,
     LAMPS = mai2_lamps
 );
 game!(
@@ -329,7 +329,7 @@ game!(
         }
     },
     LEVER = "analog_00",
-    LEDS = LED15093,
+    LEDS = MU3_LEDS,
     LAMPS = mu3_lamps,
     // It has no names for them either: the first switch of the board itself, and one among
     // those of the player.
@@ -356,7 +356,7 @@ game!(
     panels::chusan,
     ChusanSettings::cabinet,
     SLIDER,
-    LEDS = LED15093
+    LEDS = CHUSAN_LEDS
 );
 game!(
     ChuniGame,
@@ -1069,13 +1069,10 @@ fn start<G: Game>(ctx: Ctx, cabinet: Cabinet) -> Result<Controls> {
     };
     let leds = match G::LEDS {
         Some((boards, states)) => Some(ctx.when_service(boards, move |ctx, boards| {
-            // What the game shows on them, as the boards say it: the number of a board among
-            // those that the cabinet has, then its lights. `led15093.updated` is `led.updated`.
+            // What the game shows on each of them, as the board says it.
             let svc = ctx.provide(&format!("{}/led", G::FAMILY))?;
-            for state in states {
-                let name = state.split_once('.').map_or(*state, |(_, name)| name);
-                let (name, target) = (format!("led.{name}"), boards.target(state));
-                svc.reference(&name, target, RefTransform::Identity)?;
+            for (name, state) in states {
+                svc.reference(name, boards.target(state), RefTransform::Identity)?;
             }
             Ok(())
         })?),
@@ -1084,11 +1081,28 @@ fn start<G: Game>(ctx: Ctx, cabinet: Cabinet) -> Result<Controls> {
     Ok(Controls { io4, slider, leds })
 }
 
-/// The boards of model 15093, of the lights of CHUNITHM NEW and of O.N.G.E.K.I.
-const LED15093: (&str, &[&str]) = ("led15093", &["led15093.updated"]);
-/// The boards of model 15070, of the lights of maimai.
-const LED15070: (&str, &[&str]) =
-    ("led15070", &["led15070.fet.updated", "led15070.dc.updated", "led15070.gs.updated"]);
+/// The light boards of a cabinet: the service of their model, and what each of their states is
+/// in `<game>/led`, with the state that it is of the board. The boards of a model are counted
+/// from 0, in the order in which the cabinet has them (see [`lights`]).
+type Leds = (&'static str, &'static [(&'static str, &'static str)]);
+
+/// The two boards of CHUNITHM NEW, of model 15093: the left half of the billboard with the left
+/// air tower, and the right one.
+const CHUSAN_LEDS: Leds = ("led15093", &[("led.left", "0.lights"), ("led.right", "1.lights")]);
+/// The one board of O.N.G.E.K.I., of model 15093.
+const MU3_LEDS: Leds = ("led15093", &[("led.lights", "0.lights")]);
+/// The two boards of maimai, of model 15070: that of 1P and that of 2P.
+const MAI2_LEDS: Leds = (
+    "led15070",
+    &[
+        ("led.1p.fet", "0.fet"),
+        ("led.1p.dc", "0.dc"),
+        ("led.1p.gs", "0.gs"),
+        ("led.2p.fet", "1.fet"),
+        ("led.2p.dc", "1.dc"),
+        ("led.2p.gs", "1.gs"),
+    ],
+);
 
 /// Tells lights from the outputs of `io4`, as states of the service given, on a board that is
 /// wired as said.
@@ -1659,9 +1673,8 @@ mod tests {
         // that it is there says which game this is. What is of this game alone has its name.
         assert!(bus.service("chuni").is_none());
         let leds = bus.service("chusan/led").expect("the lights of CHUNITHM NEW");
-        let (_, updated) =
-            leds.states().into_iter().find(|(name, _)| name == "led.updated").unwrap();
-        assert_eq!(updated.ref_target(), Some(("led15093".into(), "led15093.updated".into())));
+        let (_, right) = leds.states().into_iter().find(|(name, _)| name == "led.right").unwrap();
+        assert_eq!(right.ref_target(), Some(("led15093".into(), "1.lights".into())));
         until(&format!("{base}[emulate.io4]\nenable = false\n"), [true, false, true]);
         until(&base, [true, true, true]);
 

@@ -8,7 +8,7 @@
 //! - The plugin looks for each board by a clock of its own, whatever the game does, so a board
 //!   may come and go while srs runs.
 //! - A board that comes is told how to behave by the plugin, and brought to what the emulated
-//!   board shows then, which the states of that say ([`Boards::STATES`]). A game sets some of it
+//!   board shows then, which the states of that board say ([`Boards::STATES`]). A game sets some of it
 //!   once as it starts, such as how bright the lights of maimai are, so what the game has sent
 //!   since is not what a board needs that comes later.
 //! - While a board is there, it gets the commands of the game that set what it shows, as the
@@ -22,10 +22,10 @@
 //! Before anything else goes to a port, what is there has to say that it is such a board: on a
 //! port of a PC that is no cabinet there may be anything.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::marker::PhantomData;
 use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use srs_plugin::command::{HasCommands, Mux};
@@ -82,8 +82,8 @@ trait Boards: 'static {
     /// How its number begins in what it says it is.
     const MODEL: &'static [u8];
     type Device: HasCommands + Import + std::ops::Deref<Target = Interface>;
-    /// The states of the emulated boards that say what a board shows, each the number of the
-    /// board and then what it shows, in the order in which a board is brought to them.
+    /// The states of an emulated board that say what it shows, `<board>.<this>`, in the order in
+    /// which a board is brought to them.
     const STATES: &'static [&'static str];
     /// What the plugin is called and what it does, in each language.
     fn about() -> [(&'static str, &'static str, &'static str); 3];
@@ -107,8 +107,7 @@ impl Boards for Boards15070 {
     type Device = Led15070;
     // How bright each light is, the three outputs for the body, then the colors: the game sets
     // the outputs before it has the board show the colors.
-    const STATES: &'static [&'static str] =
-        &["led15070.dc.updated", "led15070.fet.updated", "led15070.gs.updated"];
+    const STATES: &'static [&'static str] = &["dc", "fet", "gs"];
     fn about() -> [(&'static str, &'static str, &'static str); 3] {
         [
             (
@@ -166,7 +165,7 @@ impl Boards for Boards15093 {
     const ID: &'static str = "led15093";
     const MODEL: &'static [u8] = b"15093";
     type Device = Led15093;
-    const STATES: &'static [&'static str] = &["led15093.updated"];
+    const STATES: &'static [&'static str] = &["lights"];
     fn about() -> [(&'static str, &'static str, &'static str); 3] {
         [
             (
@@ -326,12 +325,10 @@ impl<B: Boards> Wires<B> {
         self.boards.insert(unit, Found::Away(now + AGAIN));
     }
 
-    /// The emulated board says what it shows: `data` is its number, then what state `which` of
-    /// [`Boards::STATES`] has of it. The game's command has set it on a real board that is
-    /// there, so nothing is written, unless the board came while the game was setting it.
-    fn shown(&mut self, which: usize, data: &[u8], now: Instant) {
-        let Some((&unit, shown)) = data.split_first() else { return };
-        let unit = u32::from(unit);
+    /// The emulated board `unit` says what it shows, with state `which` of [`Boards::STATES`].
+    /// The game's command has set it on a real board that is there, so nothing is written,
+    /// unless the board came while the game was setting it.
+    fn shown(&mut self, unit: u32, which: usize, shown: &[u8], now: Instant) {
         self.shown.insert((unit, which), shown.to_vec());
         let Some(at) = self.fresh.iter().position(|fresh| *fresh == (unit, which)) else { return };
         self.fresh.swap_remove(at);
@@ -449,8 +446,9 @@ impl<B: Boards> Wires<B> {
 /// What the worker is woken with.
 enum Wake {
     Command(u32, u8, Vec<u8>),
-    /// An emulated board shows something else: which of [`Boards::STATES`], and what it says.
-    Shown(usize, Vec<u8>),
+    /// An emulated board shows something else: its number, which of [`Boards::STATES`], and
+    /// what that says.
+    Shown(u32, usize, Vec<u8>),
     /// Which boards there are, or where, may be something else now.
     Again,
     Stop,
@@ -470,22 +468,40 @@ impl<B: Boards> Plugin for RealLed<B> {
         // The boards that the user has, by their numbers: nothing is done for the others.
         let there = Arc::new(AtomicU32::new(0));
         let (known, changed) = (there.clone(), wake.clone());
+        // Those whose emulated boards this plugin is told of.
+        let told: Mutex<BTreeSet<u32>> = Mutex::default();
+        let emulated: Interface = *emulated;
         let learn = move || {
-            let units = real.attached(B::ID).into_iter().filter(|(unit, _)| *unit < 32);
-            known.store(units.fold(0, |all, (unit, _)| all | 1 << unit), Ordering::Release);
+            let units = real.attached(B::ID).into_iter().map(|(unit, _)| unit);
+            let units: Vec<u32> = units.filter(|unit| *unit < 32).collect();
+            // What the emulated board of each shows, from what it shows now on: a state is set
+            // before the command that set it is done, so a board that comes is never behind
+            // what it gets next.
+            let mut told = told.lock().unwrap();
+            for &unit in &units {
+                if told.contains(&unit) {
+                    continue;
+                }
+                let hears = B::STATES.iter().enumerate().all(|(which, state)| {
+                    let shown = changed.clone();
+                    let state = emulated.state(&format!("{unit}.{state}"));
+                    let heard = state.and_then(|state| {
+                        state.subscribe(true, move |u| {
+                            if let Some(data) = u.data {
+                                let _ = shown.send(Wake::Shown(unit, which, data.to_vec()));
+                            }
+                        })
+                    });
+                    heard.is_ok()
+                });
+                if hears {
+                    told.insert(unit);
+                }
+            }
+            known.store(units.iter().fold(0, |all, unit| all | 1 << unit), Ordering::Release);
             let _ = changed.send(Wake::Again);
         };
         real.on_attached(learn)?;
-        // What the emulated boards show, from what they show now on: a state is set before the
-        // command that set it is done, so a board that comes is never behind what it gets next.
-        for (which, state) in B::STATES.iter().enumerate() {
-            let shown = wake.clone();
-            emulated.state(state)?.subscribe(true, move |u| {
-                if let Some(data) = u.data {
-                    let _ = shown.send(Wake::Shown(which, data.to_vec()));
-                }
-            })?;
-        }
         let (heard, has) = (wake.clone(), there.clone());
         commands.on_done(move |done| {
             if done.unit >= 32 || has.load(Ordering::Acquire) & 1 << done.unit == 0 {
@@ -531,7 +547,7 @@ impl<B: Boards> Plugin for RealLed<B> {
                     Ok(Wake::Command(unit, opcode, payload)) => {
                         real.command(unit, opcode, &payload, now)
                     }
-                    Ok(Wake::Shown(which, data)) => real.shown(which, &data, now),
+                    Ok(Wake::Shown(unit, which, data)) => real.shown(unit, which, &data, now),
                     Ok(Wake::Again) => real.again(),
                     Err(mpsc::RecvTimeoutError::Timeout) => {}
                     Ok(Wake::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -613,11 +629,11 @@ mod tests {
 
     /// What the emulated board `unit` shows on its 32 lights, all of them `rgb`, and how bright
     /// each is, as its states say it.
-    fn shows(real: &mut Wires<Boards15070>, unit: u8, rgb: [u8; 3], now: Instant) {
+    fn shows(real: &mut Wires<Boards15070>, unit: u32, rgb: [u8; 3], now: Instant) {
         let dc = [[0x3F; 3]; 32];
         let gs = [[rgb[0], rgb[1], rgb[2], 0]; 32];
-        real.shown(0, &[&[unit], dc.as_flattened()].concat(), now);
-        real.shown(2, &[&[unit], gs.as_flattened()].concat(), now);
+        real.shown(unit, 0, dc.as_flattened(), now);
+        real.shown(unit, 2, gs.as_flattened(), now);
     }
 
     /// What brings a board of model 15070 to that.
@@ -748,13 +764,13 @@ mod tests {
         let before = wire.got.lock().unwrap().len();
         // Said after the board came: of commands that it was not there for.
         let gs = [[4, 5, 6, 0]; 32];
-        real.shown(2, &[&[0], gs.as_flattened()].concat(), now);
+        real.shown(0, 2, gs.as_flattened(), now);
         let frame = Boards15070::request;
         let again = (0..32).map(|i| frame(0x31, &[i, 4, 5, 6])).chain([frame(0x3C, &[])]);
         assert_eq!(wire.got.lock().unwrap()[before..], again.flatten().collect::<Vec<u8>>());
         // From then on its lights come with the commands of the game alone.
         let after = wire.got.lock().unwrap().len();
-        real.shown(2, &[&[0], gs.as_flattened()].concat(), now);
+        real.shown(0, 2, gs.as_flattened(), now);
         assert_eq!(wire.got.lock().unwrap().len(), after);
     }
 
@@ -774,7 +790,7 @@ mod tests {
         let wire = Wire { says: b"15093-06".to_vec(), ..Wire::default() };
         let (mut real, _) = real::<Boards15093>(Some(wire.clone()));
         let now = Instant::now();
-        real.shown(0, &[1, 10, 20, 30, 40, 50, 60], now);
+        real.shown(1, 0, &[10, 20, 30, 40, 50, 60], now);
         real.look(now);
         real.look(now);
         let frame = Boards15093::request;

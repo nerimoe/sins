@@ -85,7 +85,7 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
         let of_board = io.clone();
         ctx.when(move |_, boards: Mu3Led| {
             let io = of_board.clone();
-            boards.on_updated(move |_, leds| show(&io, 0, leds.as_flattened()))?;
+            boards.on_lights(move |leds| show(&io, 0, leds.as_flattened()))?;
             Ok(())
         })?;
         let of_buttons = io.clone();

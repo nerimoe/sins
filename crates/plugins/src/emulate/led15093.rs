@@ -29,7 +29,11 @@ struct Boards {
     boards: BTreeMap<u32, Board>,
     /// What the plugin of the game says its board is, see [`Identity`].
     said: State,
-    updated: State,
+    /// What each board shows, as a state of its own, `<board>.lights`: R, G and B of each of its
+    /// LEDs, in the order that the board drives them. By unit: those of the boards that the
+    /// cabinet has from the start, those of any other from when the game first talks to it.
+    lights: BTreeMap<u32, State>,
+    svc: Export,
 }
 
 /// What a board says it is. Games do not take every board: ONGEKI calls the firmware of the
@@ -89,10 +93,21 @@ impl Boards {
         }
     }
 
+    /// The state of board `unit`. `None` if it cannot be made.
+    fn lights(&mut self, unit: u32) -> Option<&State> {
+        if !self.lights.contains_key(&unit) {
+            let state = self.svc.state(&format!("{unit}.lights"), MergeMode::Latest).ok()?;
+            self.lights.insert(unit, state);
+        }
+        self.lights.get(&unit)
+    }
+
     fn show(&mut self, cmd: &Request, count: usize) {
         let leds = self.board(cmd).leds;
         let count = count.min(NLEDS);
-        self.updated.set(&[&[cmd.unit as u8], leds[..count].as_flattened()].concat());
+        if let Some(lights) = self.lights(cmd.unit) {
+            lights.set(leds[..count].as_flattened());
+        }
     }
 
     fn handle(&mut self, cmd: &mut Request) -> Flow {
@@ -181,18 +196,21 @@ impl Emulator for Led15093 {
     const PLUGIN: &'static str = "emulate.led15093";
     type Device = builtin::Led15093;
     type Config = Settings;
+    // Which boards the cabinet has.
+    const ALSO: &'static [&'static str] = &["devices"];
 
-    fn init(_ctx: Ctx, commands: Handlers, iface: Export, _: Settings) -> Result<()> {
+    fn init(ctx: Ctx, commands: Handlers, iface: Export, _: Settings) -> Result<()> {
         let snapshots = commands.snapshot_publisher();
-        handle_state(
-            commands,
-            Boards {
-                boards: BTreeMap::new(),
-                said: iface.state("board", MergeMode::Highest)?,
-                updated: iface.state("led15093.updated", MergeMode::Latest)?,
-            },
-            Boards::handle,
-        )?;
+        let mut boards = Boards {
+            boards: BTreeMap::new(),
+            said: iface.state("board", MergeMode::Highest)?,
+            lights: BTreeMap::new(),
+            svc: iface,
+        };
+        for unit in super::declared(ctx, Self::NAME)? {
+            boards.lights(unit);
+        }
+        handle_state(commands, boards, Boards::handle)?;
         snapshots.publish();
         Ok(())
     }
@@ -233,15 +251,18 @@ mod tests {
     }
 
     #[test]
-    fn lights_reach_plugins_with_the_board() {
+    fn each_board_has_its_lights() {
         let rig = Rig::new("led15093", "", |ch| [0, 1].map(|i| Board::new(ch.clone(), i)));
-        let log = rig.record("led15093", &["led15093.updated"]);
+        let log = rig.record("led15093", &["0.lights", "1.lights"]);
         rig.device[1].process(&mut request(2, 0x82, &[1, 2, 3, 4, 5, 6]));
         rig.device[0].process(&mut request(2, 0x81, &[9, 9, 9]));
         rig.device[0].process(&mut request(2, 0x80, &[]));
         let events = rig.recorded(&log);
-        assert_eq!(events[0].1, [1, 1, 2, 3, 4, 5, 6]);
-        assert_eq!(events[1].1[..4], [0, 9, 9, 9]);
-        assert_eq!(events[1].1.len(), 1 + NLEDS * 3);
+        assert_eq!(events[0], ("1.lights".to_string(), vec![1, 2, 3, 4, 5, 6]));
+        assert_eq!((&events[1].0[..], &events[1].1[..3]), ("0.lights", &[9, 9, 9][..]));
+        assert_eq!(events[1].1.len(), NLEDS * 3);
+        // Those of one board stay there while the other shows something else.
+        let lights = rig.service("led15093").state("1.lights").unwrap();
+        assert_eq!(lights.value(|v| v.map(<[u8]>::to_vec)), Some(vec![1, 2, 3, 4, 5, 6]));
     }
 }

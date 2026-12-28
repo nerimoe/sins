@@ -145,15 +145,14 @@ impl Plugin for WledLights {
         let socket = UdpSocket::bind("0.0.0.0:0")?;
         socket.connect((config.address.as_str(), PORT))?;
 
+        let of_board = config.board;
         let strip = Arc::new(Mutex::new(Strip::new(config)));
         let lights = strip.clone();
-        board.on_gs_updated(move |board, leds| {
+        board.on_gs(of_board, move |leds| {
             let mut strip = lights.lock().unwrap();
-            if board == strip.config.board {
-                let now = Instant::now();
-                for (light, &[r, g, b, speed]) in strip.lights.iter_mut().zip(leds) {
-                    light.change([r, g, b], speed, now);
-                }
+            let now = Instant::now();
+            for (light, &[r, g, b, speed]) in strip.lights.iter_mut().zip(leds) {
+                light.change([r, g, b], speed, now);
             }
         })?;
 

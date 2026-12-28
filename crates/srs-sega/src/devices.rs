@@ -540,30 +540,38 @@ impl Vfd {
 }
 
 impl Led15070 {
-    /// The board shows new colors on its 32 LEDs: board, then R, G, B and the speed at which it
-    /// fades to them, 0 for at once.
-    pub fn on_gs_updated(
+    /// The colors that board `board` shows on its 32 LEDs (`<board>.gs`), now and whenever the
+    /// game shows new ones: R, G, B and the speed at which it fades to them, 0 for at once. The
+    /// boards are counted from 0, in the order in which the cabinet has them.
+    ///
+    /// Each board has states of its own for what it shows: besides this one `<board>.dc`, how
+    /// bright each LED is (R, G and B of each), and `<board>.fet`, its three outputs for the
+    /// body.
+    pub fn on_gs(
         &self,
-        f: impl Fn(u8, &[[u8; 4]]) + Send + Sync + 'static,
+        board: u8,
+        f: impl Fn(&[[u8; 4]]) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.state("led15070.gs.updated")?.subscribe(false, move |u| {
-            if let Some((&board, leds)) = u.data.and_then(<[u8]>::split_first) {
-                f(board, leds.as_chunks().0);
+        self.state(&format!("{board}.gs"))?.subscribe(true, move |u| {
+            if let Some(leds) = u.data {
+                f(leds.as_chunks().0);
             }
         })
     }
 }
 
 impl Led15093 {
-    /// The board shows new colors: board, then R, G and B of each LED, in the order the board
-    /// drives them.
-    pub fn on_updated(
+    /// The colors that board `board` shows (`<board>.lights`), now and whenever the game shows
+    /// new ones: R, G and B of each LED, in the order the board drives them. The boards are
+    /// counted from 0, in the order in which the cabinet has them.
+    pub fn on_lights(
         &self,
-        f: impl Fn(u8, &[[u8; 3]]) + Send + Sync + 'static,
+        board: u8,
+        f: impl Fn(&[[u8; 3]]) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.state("led15093.updated")?.subscribe(false, move |u| {
-            if let Some((&board, leds)) = u.data.and_then(<[u8]>::split_first) {
-                f(board, leds.as_chunks().0);
+        self.state(&format!("{board}.lights"))?.subscribe(true, move |u| {
+            if let Some(leds) = u.data {
+                f(leds.as_chunks().0);
             }
         })
     }

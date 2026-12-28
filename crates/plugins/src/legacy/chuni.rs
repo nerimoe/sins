@@ -72,11 +72,13 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
         let io = io.clone();
         // The billboard and the air towers, which CHUNITHM NEW has.
         ctx.when(move |_, boards: ChusanLed| {
-            let io = io.clone();
-            boards.on_updated(move |board, leds| {
-                let colors = padded(leds.as_flattened(), BOARD_BYTES);
-                io.call("led_set_colors", &mut [Arg::Int(board.into()), Arg::In(&colors)]);
-            })?;
+            for board in 0..ChusanLed::BOARDS.len() {
+                let io = io.clone();
+                boards.on_lights(board, move |leds| {
+                    let colors = padded(leds.as_flattened(), BOARD_BYTES);
+                    io.call("led_set_colors", &mut [Arg::Int(board as _), Arg::In(&colors)]);
+                })?;
+            }
             Ok(())
         })?;
     }

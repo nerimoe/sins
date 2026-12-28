@@ -335,18 +335,24 @@ impl ChuniSlider {
     }
 }
 
-/// What a game shows on one of its light boards, as `name` of `interface` has it: the number of
-/// the board among those of the cabinet, then `N` bytes for each of its lights.
+/// What a game shows on one of its light boards, as `name` of `interface` has it, now and
+/// whenever it shows something else: `N` bytes for each of the lights of the board.
 fn on_board<const N: usize>(
     interface: &Interface,
     name: &str,
-    f: impl Fn(u8, &[[u8; N]]) + Send + Sync + 'static,
+    f: impl Fn(&[[u8; N]]) + Send + Sync + 'static,
 ) -> Result<Subscription> {
-    interface.state(name)?.subscribe(false, move |u| {
-        if let Some((&board, leds)) = u.data.and_then(<[u8]>::split_first) {
-            f(board, leds.as_chunks().0);
+    interface.state(name)?.subscribe(true, move |u| {
+        if let Some(leds) = u.data {
+            f(leds.as_chunks().0);
         }
     })
+}
+
+/// The name of board `board` among `names`, which are those of the boards of a cabinet.
+fn board_of<'a>(names: &[&'a str], board: usize) -> Result<&'a str> {
+    let none = || srs_plugin::Error(format!("the cabinet has no light board {board}"));
+    names.get(board).copied().ok_or_else(none)
 }
 
 /// The lights of CHUNITHM NEW that are on its light boards (`Service("chusan/led")`): the
@@ -365,14 +371,18 @@ impl Import for ChusanLed {
 }
 
 impl ChusanLed {
-    /// The game shows new colors on a board (`led.updated`): the board, 0 for the left one (the
-    /// left half of the billboard, then the left air tower) and 1 for the right one, then R, G
-    /// and B of each of its lights, in the order that the board drives them.
-    pub fn on_updated(
+    /// The states of the two boards: the left one, with the left half of the billboard and then
+    /// the left air tower, and the right one.
+    pub const BOARDS: [&'static str; 2] = ["led.left", "led.right"];
+
+    /// What board `board` of [`Self::BOARDS`] shows, now and whenever the game shows new colors:
+    /// R, G and B of each of its lights, in the order that the board drives them.
+    pub fn on_lights(
         &self,
-        f: impl Fn(u8, &[[u8; 3]]) + Send + Sync + 'static,
+        board: usize,
+        f: impl Fn(&[[u8; 3]]) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        on_board(&self.interface, "led.updated", f)
+        on_board(&self.interface, board_of(&Self::BOARDS, board)?, f)
     }
 }
 
@@ -390,19 +400,19 @@ impl Import for Mu3Led {
 }
 
 impl Mu3Led {
-    /// The game shows new colors on the board (`led.updated`): the board, which is 0, then R, G
-    /// and B of each of its lights, in the order that the board drives them.
-    pub fn on_updated(
+    /// What the board shows (`led.lights`), now and whenever the game shows new colors: R, G and
+    /// B of each of its lights, in the order that the board drives them.
+    pub fn on_lights(
         &self,
-        f: impl Fn(u8, &[[u8; 3]]) + Send + Sync + 'static,
+        f: impl Fn(&[[u8; 3]]) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        on_board(&self.interface, "led.updated", f)
+        on_board(&self.interface, "led.lights", f)
     }
 }
 
 /// The lights of maimai DX that are on its light boards (`Service("mai2/led")`): those of the
-/// buttons and of the body, of each player. Besides `led.gs.updated` there are `led.fet.updated`
-/// and `led.dc.updated`, as the boards say them (see `led15070`).
+/// buttons and of the body, of each player, a board each. Besides `led.1p.gs` and `led.2p.gs`
+/// there are `led.<player>.fet` and `led.<player>.dc`, as the boards say them (see `led15070`).
 #[derive(Clone, Copy)]
 pub struct Mai2Led {
     pub interface: Interface,
@@ -416,14 +426,19 @@ impl Import for Mai2Led {
 }
 
 impl Mai2Led {
-    /// The game shows new colors on the 32 lights of a board (`led.gs.updated`): the board, 0
-    /// for that of 1P and 1 for that of 2P, then R, G, B and the speed at which each fades to
+    /// The boards, that of 1P and that of 2P: `led.<this>.gs` and so on are their states.
+    pub const BOARDS: [&'static str; 2] = ["1p", "2p"];
+
+    /// What the board of player `player`, 0 for 1P, shows on its 32 lights (`led.1p.gs`), now
+    /// and whenever the game shows new colors: R, G, B and the speed at which each fades to
     /// them, 0 for at once.
-    pub fn on_gs_updated(
+    pub fn on_gs(
         &self,
-        f: impl Fn(u8, &[[u8; 4]]) + Send + Sync + 'static,
+        player: usize,
+        f: impl Fn(&[[u8; 4]]) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        on_board(&self.interface, "led.gs.updated", f)
+        let board = board_of(&Self::BOARDS, player)?;
+        on_board(&self.interface, &format!("led.{board}.gs"), f)
     }
 }
 

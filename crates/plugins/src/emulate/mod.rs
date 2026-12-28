@@ -18,6 +18,7 @@ use std::marker::PhantomData;
 use std::sync::Mutex;
 
 use srs_plugin::command::{Handlers, HasCommands, Mux, Request};
+use srs_plugin::device::Devices;
 use srs_plugin::plugin::register;
 use srs_plugin::settings::Config;
 use srs_plugin::{Ctx, Export, Flow, Plugin, Registrar, Result};
@@ -32,6 +33,8 @@ pub trait Emulator: 'static {
     const CATEGORY: srs_plugin::Category;
     type Device: HasCommands;
     type Config: Config;
+    /// The services that it uses besides the commands of its device.
+    const ALSO: &'static [&'static str] = &[];
 
     /// Handles the commands, and offers the rest of the service.
     fn init(ctx: Ctx, commands: Handlers, svc: Export, config: Self::Config) -> Result<()>;
@@ -44,12 +47,35 @@ impl<E: Emulator> Plugin for Emulate<E> {
     const CATEGORY: srs_plugin::Category = E::CATEGORY;
     const PROVIDES: &'static [&'static str] = &[E::NAME];
     type Config = E::Config;
-    type Uses = Mux<E::Device>;
+    type Uses = Needs<E>;
 
-    fn start(ctx: Ctx, config: E::Config, commands: Mux<E::Device>) -> Result<Self> {
+    fn start(ctx: Ctx, config: E::Config, Needs(commands): Needs<E>) -> Result<Self> {
         E::init(ctx, (*commands).clone(), ctx.provide(E::NAME)?, config)?;
         Ok(Self(PhantomData))
     }
+}
+
+/// What an emulator uses: the commands of its device, and what else it says it does.
+pub struct Needs<E: Emulator>(Mux<E::Device>);
+
+impl<E: Emulator> srs_plugin::Uses for Needs<E> {
+    fn names() -> Vec<&'static str> {
+        let commands = <Mux<E::Device> as srs_plugin::Import>::INTERFACE;
+        [commands].into_iter().chain(E::ALSO.iter().copied()).collect()
+    }
+
+    fn get(ctx: Ctx) -> Result<Self> {
+        ctx.service_as().map(Self)
+    }
+}
+
+/// The numbers of the devices of `kind` that the cabinet has, as they are declared: of a kind of
+/// which a cabinet may have several, each has states of its own, which are there from the start
+/// for those. For an emulator that uses `devices` ([`Emulator::ALSO`]).
+fn declared(ctx: Ctx, kind: &str) -> Result<Vec<u32>> {
+    let devices = ctx.service_as::<Devices>()?.declared();
+    let of_kind = devices.iter().map(|device| device.of()).filter(|(of, _)| *of == kind);
+    Ok(of_kind.map(|(_, unit)| unit).collect())
 }
 
 pub const ALL: [fn(&mut Registrar<'_>); 8] = [
@@ -86,7 +112,7 @@ pub mod test {
 
     const ALL_SERVICES: &[&str] = &[
         "hwmon", "io4", "led15070", "led15093", "nfc", "nusec", "slider", "vfd", "mux.io4",
-        "mux.nfc",
+        "mux.nfc", "devices",
     ];
 
     pub struct Rig<D> {
@@ -105,7 +131,16 @@ pub mod test {
         let device = Dispatcher::provide(t.plugin_with(frame, &[frame], &[]).1, frame, &[])?;
         let (_, ctx) = t.plugin_with(mux, &[mux], &[frame]);
         serve_mux(ctx, mux, Commands::new(ctx.service(frame)?)?)?;
-        let (plugin, ctx) = t.plugin_with(E::PLUGIN, &[E::NAME], &[mux]);
+        // A cabinet with two light boards of each model, unless a test has its own devices.
+        if t.bus.service("devices").is_none() {
+            let devices = t.plugin_with("devices", &["devices"], &[]).1.provide("devices")?;
+            let boards = ["led15070.0", "led15070.1", "led15093.0", "led15093.1"];
+            let lines: Vec<String> =
+                boards.iter().map(|kind| format!("{kind} {kind} off")).collect();
+            let declare = devices.state("declare", srs_plugin::MergeMode::Keyed)?;
+            declare.set(lines.join("\n").as_bytes());
+        }
+        let (plugin, ctx) = t.plugin_with(E::PLUGIN, &[E::NAME], &[mux, "devices"]);
         let commands = ctx.service_as::<Mux<E::Device>>()?;
         E::init(ctx, (*commands).clone(), ctx.provide(E::NAME)?, E::Config::read(&ctx.settings()))?;
         Ok((plugin, device))

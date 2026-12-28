@@ -137,8 +137,7 @@ function connections() {
 // The lights -------------------------------------------------------------------------------------
 
 function shine(part, bytes) {
-  const { at, order = "rgb", when } = part.light;
-  if (when && bytes[when[0]] !== when[1]) return;
+  const { at, order = "rgb" } = part.light;
   const c = { r: 0, g: 0, b: 0 };
   [...order].forEach((channel, i) => { c[channel] = bytes[at + i] ?? 0; });
   const color = `${c.r} ${c.g} ${c.b}`;
