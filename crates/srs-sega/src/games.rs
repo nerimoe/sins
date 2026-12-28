@@ -12,6 +12,44 @@ use srs_plugin::{Import, Interface, Result, State, Subscription};
 
 use crate::devices::Button;
 
+/// What every cabinet has, whatever its game (`Service("cabinet/io")`): the switches of the
+/// operator and the coins. The plugin of the game has them there, on the board that its cabinet
+/// has them on, so what is for any cabinet goes by these names and is written once.
+#[derive(Clone, Copy)]
+pub struct Cabinet {
+    pub interface: Interface,
+}
+
+impl Import for Cabinet {
+    const INTERFACE: &'static str = "cabinet/io";
+    fn new(interface: Interface) -> Result<Self> {
+        Ok(Self { interface })
+    }
+}
+
+impl Cabinet {
+    /// The TEST switch (`test`), under `label` (see `Interface::state_as`).
+    pub fn test(&self, label: &str) -> Result<Button> {
+        self.interface.state_as("test", label).map(Button)
+    }
+
+    /// The SERVICE switch (`service`), under `label`.
+    pub fn service(&self, label: &str) -> Result<Button> {
+        self.interface.state_as("service", label).map(Button)
+    }
+
+    /// The switch that a coin closes (`coin`), under `label`: a coin goes in when it closes.
+    pub fn coin(&self, label: &str) -> Result<Button> {
+        self.interface.state_as("coin", label).map(Button)
+    }
+
+    /// For who counts coins itself (`coin.add`), under `label`: the chute and how many, as
+    /// `Io4::insert_coin` sets it.
+    pub fn coins(&self, label: &str) -> Result<State> {
+        self.interface.state_as("coin.add", label)
+    }
+}
+
 /// Several buttons of a cabinet that a source reads at once, such as those a legacy DLL reports
 /// as bits. Each is written as the button it is, so that each has its own sources on the bus.
 #[must_use]
@@ -191,6 +229,19 @@ impl Mu3 {
 
     pub fn lever(&self) -> Result<Lever> {
         self.interface.state("lever").map(Lever)
+    }
+
+    /// The lights of the six buttons change (`led.buttons`): R, G and B of each, the three left
+    /// ones first, 255 for a color that is on and 0 for one that is off.
+    pub fn on_button_lights(
+        &self,
+        f: impl Fn(&[[u8; 3]]) + Send + Sync + 'static,
+    ) -> Result<Subscription> {
+        self.interface.state("led.buttons")?.subscribe(false, move |u| {
+            if let Some(data) = u.data {
+                f(data.as_chunks().0);
+            }
+        })
     }
 }
 

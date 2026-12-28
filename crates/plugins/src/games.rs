@@ -10,8 +10,9 @@
 //!   the plugin has them on, under the caller's own identity and priority, and are known under
 //!   the name of the cabinet whichever device that is (`mai2.test`, `chuni.ir1`,
 //!   `chuni.slider.1.up`), see `bus::known_as`. Both CHUNITHMs have one cabinet, so their
-//!   controls have one name, that of the first. Every game has the cabinet's `test`, `service`
-//!   and `coin` on its IO board.
+//!   controls have one name, that of the first. What every cabinet has, `test`, `service` and
+//!   the coins, has one name in all of them: the plugin of each game has these in `cabinet/io`
+//!   (`cabinet.test`), on the board that its cabinet has them on.
 //! - Which devices it has beyond those of every cabinet, and where (to `devices`), its DIP
 //!   switches (to `srs`), what amdaemon needs changed for it to run outside a shop (to
 //!   `amdaemon`), and whether the game talks to devices itself (to `launch`).
@@ -49,8 +50,9 @@ trait Game {
     /// the body of maimai. They are in a service of the name of the game, `<game>/led`, as what
     /// they light is of that game alone.
     const LEDS: Option<(&'static str, &'static [&'static str])> = None;
-    /// Whether the cabinet has lamps on its IO board, as that of maimai has, see [`lamps`].
-    const LAMPS: bool = false;
+    /// What tells the lamps that the cabinet has on its IO board from the outputs of that board
+    /// which the game sets, as states of `<cabinet>/io`: see [`mai2_lamps`] and [`mu3_lamps`].
+    const LAMPS: Option<Lamps> = None;
     /// The name of the game, as `GAME` of the plugin has it.
     const FAMILY: &'static str;
     /// Ordering offset after the game's own controls (`cabinet` group follows).
@@ -158,6 +160,9 @@ macro_rules! game {
     (@flag LEDS = $boards:expr) => {
         const LEDS: Option<(&'static str, &'static [&'static str])> = Some($boards);
     };
+    (@flag LAMPS = $lamps:expr) => {
+        const LAMPS: Option<Lamps> = Some($lamps);
+    };
     (@flag $flag:ident) => {
         const $flag: bool = true;
     };
@@ -187,8 +192,9 @@ macro_rules! game {
         impl Plugin for $game {
             const NAME: &'static str = $name;
             const CATEGORY: srs_plugin::Category = srs_sega::category::GAME;
-            // Those of its controls. That of the game itself comes with `GAME`.
-            const PROVIDES: &'static [&'static str] = &[concat!($controls, "/*")];
+            // Those of its controls, and of what every cabinet has. That of the game itself
+            // comes with `GAME`.
+            const PROVIDES: &'static [&'static str] = &[concat!($controls, "/*"), "cabinet/*"];
             const GAME: Option<game::Game> = Some($files);
             type Config = $config;
             // The controls need the devices that they are on: saying what the cabinet has
@@ -246,7 +252,7 @@ game!(
         }
     },
     LEDS = LED15070,
-    LAMPS
+    LAMPS = mai2_lamps
 );
 game!(
     Mu3Game,
@@ -283,7 +289,8 @@ game!(
         }
     },
     LEVER,
-    LEDS = LED15093
+    LEDS = LED15093,
+    LAMPS = mu3_lamps
 );
 game!(
     ChusanGame,
@@ -608,13 +615,32 @@ const LED15093: (&str, &[&str]) = ("led15093", &["led15093.updated"]);
 const LED15070: (&str, &[&str]) =
     ("led15070", &["led15070.fet.updated", "led15070.dc.updated", "led15070.gs.updated"]);
 
+/// Tells lamps from the outputs of `io4`, as states of the service given.
+type Lamps = fn(Io4, &srs_plugin::Export) -> Result<()>;
+
+/// The lights of the six buttons of O.N.G.E.K.I., which the game has on its IO board, as a state
+/// of the cabinet: `led.buttons`, R, G and B of each, the three left ones first, 255 for a color
+/// that is on and 0 for one that is off.
+fn mu3_lamps(io4: Io4, svc: &srs_plugin::Export) -> Result<()> {
+    // The output that is the red, the green and the blue of each button, counted from the
+    // highest bit of the first byte that the game sets.
+    const AT: [u8; 18] = [0, 3, 1, 4, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+    let buttons = svc.state("led.buttons", srs_plugin::MergeMode::Latest)?;
+    io4.on_gpio_changed(move |data| {
+        let &[a, b, c, ..] = data else { return };
+        let set = u32::from_be_bytes([a, b, c, 0]);
+        buttons.set(&AT.map(|at| if set & (0x8000_0000 >> at) != 0 { 255 } else { 0 }));
+    })?;
+    Ok(())
+}
+
 /// The lamps that the cabinet of maimai has on its IO board, as states of the cabinet: the game
 /// sets outputs of the board, and which of them is which lamp is what the cabinet knows.
 ///
 /// - `led.cam`, a byte: bit 0 the code reader of 1P, bit 1 that of 2P, bit 2 the ring of the
 ///   camera, bit 3 its recording lamp.
 /// - `led.billboard`: R, G and B of the light above 1P, then of that above 2P.
-fn lamps(io4: Io4, svc: &srs_plugin::Export) -> Result<()> {
+fn mai2_lamps(io4: Io4, svc: &srs_plugin::Export) -> Result<()> {
     let cam = svc.state("led.cam", srs_plugin::MergeMode::Latest)?;
     io4.on_gpio_changed(move |data| {
         let &[a, b, ..] = data else { return };
@@ -633,8 +659,10 @@ fn lamps(io4: Io4, svc: &srs_plugin::Export) -> Result<()> {
 /// The controls of the cabinet that are on its IO board, which is `io4` here.
 fn on_io4<G: Game>(ctx: Ctx, io4: Io4) -> Result<Handles> {
     let svc = ctx.provide(&format!("{}/io", G::CONTROLS))?;
+    // What every cabinet has, by the name that all of them have it under.
+    let cabinet = ctx.provide("cabinet/io")?;
     // For who counts the coins itself, and has no switch to close.
-    svc.reference("coin.add", io4.target("coin.add"), RefTransform::Identity)?;
+    cabinet.reference("coin.add", io4.target("coin.add"), RefTransform::Identity)?;
     let active_low = io4.set_active_low(active_low_mask(G::BUTTONS))?;
 
     for spec in G::BUTTONS {
@@ -654,7 +682,7 @@ fn on_io4<G: Game>(ctx: Ctx, io4: Io4) -> Result<Handles> {
     }
 
     let base = G::CABINET_ORDER;
-    svc.control(
+    cabinet.control(
         "test",
         io4.target("test"),
         RefTransform::Identity,
@@ -666,7 +694,7 @@ fn on_io4<G: Game>(ctx: Ctx, io4: Io4) -> Result<Handles> {
             .text("zh", "测试", "")
             .text("ja", "テスト", ""),
     )?;
-    svc.control(
+    cabinet.control(
         "service",
         io4.target("service"),
         RefTransform::Identity,
@@ -678,7 +706,7 @@ fn on_io4<G: Game>(ctx: Ctx, io4: Io4) -> Result<Handles> {
             .text("zh", "服务", "")
             .text("ja", "サービス", ""),
     )?;
-    svc.control(
+    cabinet.control(
         "coin",
         io4.target("coin"),
         RefTransform::Identity,
@@ -713,7 +741,7 @@ fn on_io4<G: Game>(ctx: Ctx, io4: Io4) -> Result<Handles> {
         None
     };
 
-    if G::LAMPS {
+    if let Some(lamps) = G::LAMPS {
         lamps(io4, &svc)?;
     }
     Ok(Handles { active_low, lever_default })
@@ -980,8 +1008,11 @@ mod tests {
             graph.find("chuni.slider.1.up").unwrap().control().unwrap().kind,
             ControlKind::Pressure
         );
-        assert_eq!(graph.find("chuni.coin").unwrap().kind, srs_plugin::graph::MemberKind::State);
-        assert_eq!(graph.find("chuni.coin").unwrap().control().unwrap().kind, ControlKind::Button);
+        assert_eq!(graph.find("cabinet.coin").unwrap().kind, srs_plugin::graph::MemberKind::State);
+        assert_eq!(
+            graph.find("cabinet.coin").unwrap().control().unwrap().kind,
+            ControlKind::Button
+        );
         assert!(graph.find("chuni.buttons").is_none());
         assert!(graph.find("chuni.slider.touch").unwrap().control().is_none());
     }
@@ -1019,6 +1050,48 @@ mod tests {
         // The red, green and blue of both lights above the players, each of 1P first.
         assert_eq!(board.write_report(&[0x10, 0x41, 0, 0, 1, 2, 3, 4, 5, 6]), 0);
         assert_eq!(next(), [1, 3, 5, 2, 4, 6]);
+    }
+
+    #[test]
+    fn the_lights_of_the_buttons_of_ongeki_are_what_the_game_sets_on_its_io_board() {
+        let (t, board, _g) = setup::<Mu3Game>();
+        let (_, user) = t.plugin_with("lights", &[], &["mu3/io"]);
+        let mu3 = user.service_as::<Mu3>().unwrap();
+        let (told, seen) = std::sync::mpsc::channel();
+        let _lights = mu3.on_button_lights(move |lights| _ = told.send(lights.to_vec())).unwrap();
+        // The red of the first left button and the green of the second, then the blue of the
+        // last right one: the game has them in an order of its own.
+        assert_eq!(board.write_report(&[0x10, 0x04, 0b1010_0000, 0, 0b0100_0000]), 0);
+        let lights = seen.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        let on = [255, 0];
+        assert_eq!(lights[0], [on[0], on[1], on[1]]);
+        assert_eq!(lights[1], [on[1], on[0], on[1]]);
+        assert_eq!(lights[2..5], [[0; 3]; 3]);
+        assert_eq!(lights[5], [on[1], on[1], on[0]]);
+    }
+
+    /// What every cabinet has is there by one name, whatever the game.
+    #[test]
+    fn every_cabinet_has_its_switches_and_coins_by_one_name() {
+        fn check<G: Plugin + Game>() {
+            let (t, board, _g) = setup::<G>();
+            let (_, user) = t.plugin_with("panel", &[], &["cabinet/io"]);
+            let cabinet = user.service_as::<srs_sega::games::Cabinet>().unwrap();
+            let test = cabinet.test("panel").unwrap();
+            let before = board.poll().unwrap();
+            test.set(true);
+            assert_ne!(board.poll().unwrap(), before, "{}", G::NAME);
+            let (_, viewer) = t.plugin("viewer");
+            let graph = viewer.graph();
+            for name in ["test", "service", "coin", "coin.add"] {
+                assert!(graph.find(&format!("cabinet.{name}")).is_some(), "{name}");
+                assert!(graph.find(&format!("{}.{name}", G::CONTROLS)).is_none(), "{name}");
+            }
+        }
+        check::<Mai2Game>();
+        check::<Mu3Game>();
+        check::<ChusanGame>();
+        check::<ChuniGame>();
     }
 
     #[test]

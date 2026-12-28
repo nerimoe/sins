@@ -342,9 +342,9 @@ config! {
         plugins: String = "",
         #[name(en = "Ignored sources", zh = "不采用的来源", ja = "無視する入力元")]
         #[doc(
-            en = "Ignores values set by a plugin, one \"<name> <plugin>\" per entry. A segatools IO DLL is a plugin named after its file: \"chuni.test chuniio\" prevents chuniio.dll from pressing Test without affecting the keyboard. With a third word, only values the plugin sets under that label are ignored. `srs.exe --describe` shows the source of each value. Takes effect at once.",
-            zh = "忽略指定插件给出的值，每条格式为 \"<名字> <插件>\"。segatools 的 IO DLL 以文件名（不含 .dll）作为插件名：\"chuni.test chuniio\" 使 chuniio.dll 无法按下 Test，键盘不受影响。加上第三项时，只忽略该插件以此标签给出的值。各值的来源可用 `srs.exe --describe` 查看。立即生效。",
-            ja = "プラグインが出す値を使わないようにします。1 件ずつ \"<名前> <プラグイン>\" と書きます。segatools の IO DLL は、ファイル名（.dll を除く）がプラグイン名です：\"chuni.test chuniio\" なら chuniio.dll は Test を押せず、キーボードからは押せます。3 語目を書くと、そのラベルで出された値だけが対象です。誰が何を出しているかは `srs.exe --describe` で確認できます。すぐに反映されます。",
+            en = "Ignores values set by a plugin, one \"<name> <plugin>\" per entry. A segatools IO DLL is a plugin named after its file: \"cabinet.test chuniio\" prevents chuniio.dll from pressing Test without affecting the keyboard. With a third word, only values the plugin sets under that label are ignored. `srs.exe --describe` shows the source of each value. Takes effect at once.",
+            zh = "忽略指定插件给出的值，每条格式为 \"<名字> <插件>\"。segatools 的 IO DLL 以文件名（不含 .dll）作为插件名：\"cabinet.test chuniio\" 使 chuniio.dll 无法按下 Test，键盘不受影响。加上第三项时，只忽略该插件以此标签给出的值。各值的来源可用 `srs.exe --describe` 查看。立即生效。",
+            ja = "プラグインが出す値を使わないようにします。1 件ずつ \"<名前> <プラグイン>\" と書きます。segatools の IO DLL は、ファイル名（.dll を除く）がプラグイン名です：\"cabinet.test chuniio\" なら chuniio.dll は Test を押せず、キーボードからは押せます。3 語目を書くと、そのラベルで出された値だけが対象です。誰が何を出しているかは `srs.exe --describe` で確認できます。すぐに反映されます。",
         )]
         ignore: Vec<String> = [] as [&str; 0],
         platform: Section<PlatformSettings>,

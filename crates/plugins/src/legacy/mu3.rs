@@ -2,14 +2,15 @@
 
 use dllhost::Arg;
 use srs_plugin::{Ctx, Result};
-use srs_sega::games::{Lever, Mu3};
-use srs_sega::Button;
+use srs_sega::games::{Cabinet, Lever, Mu3, Mu3Led};
 
 use super::Io;
 
 const OPBTN_TEST: u8 = 0x01;
 const OPBTN_SERVICE: u8 = 0x02;
 const OPBTN_COIN: u8 = 0x04;
+/// As many bytes as the DLL may read of the colors of a board: 61 lights.
+const BOARD_BYTES: usize = 61 * 3;
 
 /// The DLL is set up right away, whatever the game: it may need that for the other things it does,
 /// such as reading cards. Buttons and the lever go to the game once there is `mu3`.
@@ -17,10 +18,11 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
     io.start("poll", "init")?;
     let has_lever = io.has("get_lever");
     // By the names of the cabinet, whatever board its controls are on.
-    ctx.when(move |ctx, mu3: Mu3| {
-        let on = |name| mu3.interface.state_as(name, "mu3io").map(Button);
-        let op = [on("test")?, on("service")?];
-        let coin_switch = on("coin")?;
+    let poll = io.clone();
+    ctx.when(move |ctx, (cabinet, mu3): (Cabinet, Mu3)| {
+        let io = poll.clone();
+        let op = [cabinet.test("mu3io")?, cabinet.service("mu3io")?];
+        let coin_switch = cabinet.coin("mu3io")?;
         let mut buttons = mu3.buttons("mu3io")?;
         let lever = Lever(mu3.interface.state_as("lever", "mu3io")?);
         let io = io.clone();
@@ -71,6 +73,28 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
             });
         })
     })?;
+
+    // Board 0 to the DLL is the light board of the cabinet, and board 1 the lights of the six
+    // buttons, which the cabinet has on its IO board.
+    if io.has("led_set_colors") && io.init("led_init").is_ok() {
+        let show = |io: &Io, board, colors: &[u8]| {
+            let mut colors = colors[..colors.len().min(BOARD_BYTES)].to_vec();
+            colors.resize(BOARD_BYTES, 0);
+            io.call("led_set_colors", &mut [Arg::Int(board), Arg::In(&colors)]);
+        };
+        let of_board = io.clone();
+        ctx.when(move |_, boards: Mu3Led| {
+            let io = of_board.clone();
+            boards.on_updated(move |_, leds| show(&io, 0, leds.as_flattened()))?;
+            Ok(())
+        })?;
+        let of_buttons = io.clone();
+        ctx.when(move |_, mu3: Mu3| {
+            let io = of_buttons.clone();
+            mu3.on_button_lights(move |lights| show(&io, 1, lights.as_flattened()))?;
+            Ok(())
+        })?;
+    }
 
     ctx.log("attached as mu3io");
     Ok(())

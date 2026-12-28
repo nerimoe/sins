@@ -1,7 +1,6 @@
 use dllhost::Arg;
 use srs_plugin::{Ctx, Result};
-use srs_sega::games::{Mai2, Mai2Led};
-use srs_sega::Button;
+use srs_sega::games::{Cabinet, Mai2, Mai2Led};
 
 use super::Io;
 
@@ -13,10 +12,9 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
     io.start("poll", "init")?;
     let poll_io = io.clone();
     // By the names of the cabinet, whatever board its controls are on.
-    ctx.when(move |ctx, mai2: Mai2| {
-        let on = |name| mai2.interface.state_as(name, "mai2io").map(Button);
-        let op = [on("test")?, on("service")?];
-        let coin = on("coin")?;
+    ctx.when(move |ctx, (cabinet, mai2): (Cabinet, Mai2)| {
+        let op = [cabinet.test("mai2io")?, cabinet.service("mai2io")?];
+        let coin = cabinet.coin("mai2io")?;
         let mut buttons = mai2.buttons("mai2io")?;
         let io = poll_io.clone();
         ctx.spawn("poll", move |stop| {

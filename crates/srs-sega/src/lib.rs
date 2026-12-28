@@ -9,5 +9,7 @@ pub use devices::{
     Adc, Button, Card, CardEvent, Hwmon, Io4, Io4Frame, Led15070, Led15093, Nfc, Nusec, Slider,
     Vfd, VfdState, CARD_TYPE_FELICA, CARD_TYPE_MIFARE, SLIDER_CELLS,
 };
-pub use games::{Buttons, Chuni, ChuniSlider, ChusanLed, Lever, Mai2, Mai2Led, Mu3, Mu3Led};
+pub use games::{
+    Buttons, Cabinet, Chuni, ChuniSlider, ChusanLed, Lever, Mai2, Mai2Led, Mu3, Mu3Led,
+};
 pub use relay::{Exchange, Relay};

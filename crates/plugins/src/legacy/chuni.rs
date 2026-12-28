@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use dllhost::Arg;
 use srs_plugin::{Ctx, Result};
-use srs_sega::games::{Chuni, ChuniSlider, ChusanLed};
-use srs_sega::{Button, SLIDER_CELLS};
+use srs_sega::games::{Cabinet, Chuni, ChuniSlider, ChusanLed};
+use srs_sega::SLIDER_CELLS;
 
 use super::Io;
 
@@ -41,7 +41,9 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
 
     // Both CHUNITHMs have the same cabinet, whose controls have the same names in both.
     let poll = io.clone();
-    ctx.when(move |ctx, chuni: Chuni| watch(ctx, poll.clone(), chuni, api_version))?;
+    ctx.when(move |ctx, (cabinet, chuni): (Cabinet, Chuni)| {
+        watch(ctx, poll.clone(), cabinet, chuni, api_version)
+    })?;
 
     if io.has("slider_start") && io.init("slider_init").is_ok() {
         let io = io.clone();
@@ -84,12 +86,11 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
 }
 
 /// Polls TEST, SERVICE, the air sensors and coins, and hands them to the game.
-fn watch(ctx: Ctx, io: Io, chuni: Chuni, api_version: u16) -> Result<()> {
+fn watch(ctx: Ctx, io: Io, cabinet: Cabinet, chuni: Chuni, api_version: u16) -> Result<()> {
     let mut irs = chuni.irs("chuniio")?;
-    let on = |name| chuni.interface.state_as(name, "chuniio");
     // The DLL counts the coins itself.
-    let coin = on("coin.add")?;
-    let op = [Button(on("test")?), Button(on("service")?)];
+    let coin = cabinet.coins("chuniio")?;
+    let op = [cabinet.test("chuniio")?, cabinet.service("chuniio")?];
     ctx.spawn("poll", move |stop| {
         let (mut last, mut coins) = (None, None);
         io.poll_loop(stop, || {

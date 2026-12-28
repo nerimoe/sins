@@ -55,11 +55,12 @@ const PRESSURE: u8 = 128;
 const UNMATCHED_SETTLE_DELAY: Duration = Duration::from_millis(250);
 /// Built-in default bindings keyed by full `<service>.<member>` control ID.
 const PRESETS: &[(&str, &str)] = &[
+    // What every cabinet has.
+    ("cabinet.test", "F1"),
+    ("cabinet.service", "F2"),
+    ("cabinet.coin", "F3"),
     ("nfc.scan", "Enter"),
     // maimai DX (`mai2`)
-    ("mai2.test", "F1"),
-    ("mai2.service", "F2"),
-    ("mai2.coin", "F3"),
     ("mai2.p1_button1", "W"),
     ("mai2.p1_button2", "E"),
     ("mai2.p1_button3", "D"),
@@ -79,9 +80,6 @@ const PRESETS: &[(&str, &str)] = &[
     ("mai2.p2_button8", "Numpad7"),
     ("mai2.p2_select", "NumpadMultiply"),
     // O.N.G.E.K.I. (`mu3`)
-    ("mu3.test", "F1"),
-    ("mu3.service", "F2"),
-    ("mu3.coin", "F3"),
     ("mu3.left1", "A"),
     ("mu3.left2", "S"),
     ("mu3.left3", "D"),
@@ -94,9 +92,6 @@ const PRESETS: &[(&str, &str)] = &[
     ("mu3.right_menu", "O"),
     ("mu3.lever", "Mouse"),
     // CHUNITHM NEW+ (`chusan`)
-    ("chuni.test", "F1"),
-    ("chuni.service", "F2"),
-    ("chuni.coin", "F3"),
     ("chuni.ir1", "4"),
     ("chuni.ir2", "5"),
     ("chuni.ir3", "6"),
@@ -1125,14 +1120,10 @@ mod tests {
         let doc = Arc::new(TomlDoc::default());
         let context: &'static Context = Box::leak(Box::new(Context::new(bus, doc)));
         let t = TestBus { bus, context };
-        // The games of all four are in one folder, so that each plugin takes its own for there.
+        // Where `launch` looks, and no game is: which one it is, is named below.
         let folder =
             std::env::temp_dir().join(format!("srs_keyboard_games_{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
-        // One CHUNITHM: both have the controls of one cabinet, and only one can have them.
-        for exe in ["Sinmai.exe", "mu3.exe", "ChusanApp.exe"] {
-            std::fs::write(folder.join(exe), b"").unwrap();
-        }
         let places = folder.to_string_lossy().into_owned();
 
         let mut specs = vec![
@@ -1249,9 +1240,32 @@ mod tests {
         context.instances.add(specs);
         context.instances.configure_quietly(context);
 
-        let (_, viewer) = t.plugin("viewer");
+        // The controls of each game in turn, as `[srs.platform] game` names it: a cabinet is of
+        // one game at a time, and what every cabinet has is of whichever that is.
+        let (_, viewer) = t.plugin_with("viewer", &[], &["srs"]);
+        let wanted = viewer.service("srs").unwrap().state("platform.game").unwrap();
         let graph = viewer.graph();
-        let members = graph.members(None);
+        let mut members: Vec<MemberInfo> = Vec::new();
+        let games = [("mai2", "mai2.p1_button1"), ("mu3", "mu3.left1"), ("chusan", "chuni.ir1")];
+        for (game, has) in games {
+            wanted.set(game.as_bytes());
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
+            let now = loop {
+                context.instances.quiesce(context);
+                let now = graph.members(None);
+                let there = |id: &str| resolve(id, &now).is_some();
+                if there(has) && there("cabinet.test") && there("cabinet.coin") {
+                    break now;
+                }
+                assert!(std::time::Instant::now() < deadline, "the controls of {game}");
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            };
+            for member in now {
+                if !members.contains(&member) {
+                    members.push(member);
+                }
+            }
+        }
 
         // A key is that of one control of a service, or of several cells of its slider.
         let mut per_service_keys: HashMap<String, BTreeSet<(u16, String)>> = HashMap::new();
@@ -1370,9 +1384,9 @@ mod tests {
             });
         });
         let game_spec = builtin_spec(|reg| {
-            reg.name("mock.game").provides("chuni").uses("io4").on_init(|ctx| {
+            reg.name("mock.game").provides("cabinet").uses("io4").on_init(|ctx| {
                 let io4 = ctx.service("io4")?;
-                let exp = ctx.provide("chuni")?;
+                let exp = ctx.provide("cabinet")?;
                 exp.control(
                     "test",
                     io4.target("test"),
@@ -1406,9 +1420,9 @@ mod tests {
             .connections()
             .iter()
             .any(|c| c.via_service == "io4" && c.via_member == "switch.0.2" && c.label == "Space"));
-        assert!(!bus.connections().iter().any(|c| c.via_service == "chuni"));
+        assert!(!bus.connections().iter().any(|c| c.via_service == "cabinet"));
 
-        // Dynamically add game service; settle and verify keyboard binds chuni.test + chuni.coin!
+        // Dynamically add game service; settle and verify keyboard binds cabinet.test + cabinet.coin!
         context.instances.add([game_spec]);
         context.instances.configure_quietly(context);
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
@@ -1417,10 +1431,10 @@ mod tests {
             let conns = bus.connections();
             if conns
                 .iter()
-                .any(|c| c.via_service == "chuni" && c.via_member == "test" && c.label == "F1")
-                && conns
-                    .iter()
-                    .any(|c| c.via_service == "chuni" && c.via_member == "coin" && c.label == "F3")
+                .any(|c| c.via_service == "cabinet" && c.via_member == "test" && c.label == "F1")
+                && conns.iter().any(|c| {
+                    c.via_service == "cabinet" && c.via_member == "coin" && c.label == "F3"
+                })
             {
                 break;
             }
@@ -1429,10 +1443,10 @@ mod tests {
         let conns = bus.connections();
         assert!(conns
             .iter()
-            .any(|c| c.via_service == "chuni" && c.via_member == "test" && c.label == "F1"));
+            .any(|c| c.via_service == "cabinet" && c.via_member == "test" && c.label == "F1"));
         assert!(conns
             .iter()
-            .any(|c| c.via_service == "chuni" && c.via_member == "coin" && c.label == "F3"));
+            .any(|c| c.via_service == "cabinet" && c.via_member == "coin" && c.label == "F3"));
 
         // Disable mock.game; verify chusan connections disappear cleanly while io4.switch.0.2 stays!
         context.set_doc(Arc::new(TomlDoc::parse(
@@ -1442,13 +1456,13 @@ mod tests {
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         while std::time::Instant::now() < deadline {
             context.instances.settle(context);
-            if !bus.connections().iter().any(|c| c.via_service == "chuni") {
+            if !bus.connections().iter().any(|c| c.via_service == "cabinet") {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
         let conns = bus.connections();
-        assert!(!conns.iter().any(|c| c.via_service == "chuni"));
+        assert!(!conns.iter().any(|c| c.via_service == "cabinet"));
         assert!(conns
             .iter()
             .any(|c| c.via_service == "io4" && c.via_member == "switch.0.2" && c.label == "Space"));
@@ -1558,9 +1572,9 @@ mod tests {
             });
         });
         let game_spec = builtin_spec(|reg| {
-            reg.name("mock.game").provides("chuni").uses("io4").on_init(|ctx| {
+            reg.name("mock.game").provides("cabinet").uses("io4").on_init(|ctx| {
                 let io4 = ctx.service("io4")?;
-                let exp = ctx.provide("chuni")?;
+                let exp = ctx.provide("cabinet")?;
                 exp.control(
                     "coin",
                     io4.target("coin"),
@@ -1603,7 +1617,7 @@ mod tests {
             if bus
                 .connections()
                 .iter()
-                .any(|c| c.via_service == "chuni" && c.via_member == "coin" && c.label == "F3")
+                .any(|c| c.via_service == "cabinet" && c.via_member == "coin" && c.label == "F3")
             {
                 break;
             }
@@ -1615,7 +1629,7 @@ mod tests {
         let conn = bus
             .connections()
             .into_iter()
-            .find(|c| c.via_service == "chuni" && c.via_member == "coin" && c.label == "F3")
+            .find(|c| c.via_service == "cabinet" && c.via_member == "coin" && c.label == "F3")
             .expect("F3 coin publisher connection");
         assert_eq!(conn.plugin_id, kbd_plugin.id as u32);
 

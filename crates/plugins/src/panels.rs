@@ -7,7 +7,9 @@ use serde_json::{json, Value};
 fn panel(id: &str, texts: [&str; 3], size: [u32; 2], shapes: Vec<Value>) -> String {
     let [en, zh, ja] = texts;
     let texts = json!({ "en": en, "zh": zh, "ja": ja });
-    format!("{id} {}", json!({ "texts": texts, "size": size, "shapes": shapes }))
+    // What every cabinet has is listed with it: the switches of the operator and the coins.
+    let also = ["cabinet"];
+    format!("{id} {}", json!({ "texts": texts, "size": size, "shapes": shapes, "also": also }))
 }
 
 /// Part of a ring around `center`, from the angle `from` to `to`, clockwise from the top.

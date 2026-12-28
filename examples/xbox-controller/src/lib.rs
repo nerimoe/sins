@@ -1,5 +1,6 @@
 //! Plays with an Xbox controller. Shows how to feed buttons, coins, and levers through the
-//! services of the controls of the games (`mai2/io`, `mu3/io`) with labelled state connections.
+//! services of the controls of the games (`mai2/io`, `mu3/io`) and of what every cabinet has
+//! (`cabinet/io`), with labelled state connections.
 //!
 //! Every button can be changed in srs.toml:
 //!
@@ -14,7 +15,7 @@ use std::time::Duration;
 
 use srs_plugin::settings::{Config, Setting, Settings};
 use srs_plugin::{export, Ctx, Interface, Plugin, Result, State};
-use srs_sega::games::{Lever, Mai2, Mu3};
+use srs_sega::games::{Cabinet, Lever, Mai2, Mu3};
 use srs_sega::Button;
 use windows_sys::Win32::UI::Input::XboxController::{
     XInputGetState, XINPUT_GAMEPAD, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE, XINPUT_STATE,
@@ -100,7 +101,13 @@ struct Controller {
 }
 
 impl Controller {
-    fn new(game: &Interface, bits: &[(&str, u32)], has_lever: bool) -> Result<Self> {
+    /// `game` has the buttons and the lever, and `cabinet` what every cabinet has: the coins.
+    fn new(
+        cabinet: Cabinet,
+        game: &Interface,
+        bits: &[(&str, u32)],
+        has_lever: bool,
+    ) -> Result<Self> {
         let (mut buttons, mut coin) = (Vec::new(), None);
         for &(name, bit) in bits {
             if bit == 0 {
@@ -108,7 +115,7 @@ impl Controller {
             }
             let pad_label = PAD.iter().find(|(_, b)| *b == bit).map_or("xbox", |(n, _)| *n);
             match name {
-                "coin" => coin = Some((bit, game.state_as("coin", pad_label)?)),
+                "coin" => coin = Some((bit, cabinet.coin(pad_label)?.0)),
                 _ => buttons.push((bit, Button(game.state_as(name, pad_label)?))),
             }
         }
@@ -196,12 +203,12 @@ impl Plugin for XboxController {
         let Mapping { pad, mai2, mu3 } = config;
         // It is for these games: each has a service with its controls, and only the one that
         // the cabinet is of is there.
-        ctx.when(move |ctx, game: Mai2| {
-            let controller = Controller::new(&game.interface, &mai2, false)?;
+        ctx.when(move |ctx, (cabinet, game): (Cabinet, Mai2)| {
+            let controller = Controller::new(cabinet, &game.interface, &mai2, false)?;
             spawn_worker(ctx, pad, controller)
         })?;
-        ctx.when(move |ctx, game: Mu3| {
-            let controller = Controller::new(&game.interface, &mu3, true)?;
+        ctx.when(move |ctx, (cabinet, game): (Cabinet, Mu3)| {
+            let controller = Controller::new(cabinet, &game.interface, &mu3, true)?;
             spawn_worker(ctx, pad, controller)
         })?;
         Ok(Self)

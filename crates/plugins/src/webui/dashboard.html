@@ -86,6 +86,7 @@ const LABEL = "page";
 // Parts of the drawing, and buttons for what is not in it: { control, light, node, reads }.
 // `reads` is what presses it: states, with the byte `at` of those that have several inputs.
 let parts = [];
+let also = new Set();    // what the drawings say is listed with them, by the name that it is known under
 let rest = [];
 let drawn = null;    // what the drawing was made from
 let started = false;
@@ -188,6 +189,7 @@ function draw(state) {
   drawn = now;
   letGo();
   parts = [];
+  also = new Set(panels.flatMap((panel) => panel.also ?? []));
   detail = null;
   $("panels").replaceChildren(...panels.map((panel) => {
     const { root, parts: shapes } = sketch(panel);
@@ -216,7 +218,7 @@ function buttons() {
   const inDrawing = new Set(parts.flatMap((p) => p.reads.map((r) => r.id)));
   const games = new Set(parts.map((p) => bus.member(p.control)?.service).filter(Boolean));
   const more = bus.graph.members
-    .filter((m) => games.has(m.service) && !inDrawing.has(m.id))
+    .filter((m) => (games.has(m.service) || also.has(m.service.split("/")[0])) && !inDrawing.has(m.id))
     .filter((m) => m.control?.level === "normal" && m.control.kind === "button")
     .sort((a, b) => a.control.order - b.control.order)
     .map((m) => m.id);

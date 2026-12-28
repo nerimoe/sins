@@ -117,18 +117,14 @@ const MAP: &[(&str, &str, &str, As)] = &[
     ("aime", "scan", "keyboard.nfc.scan", As::Key),
     ("vfd", "enable", "devices.vfd", As::Flag),
     ("io4", "enable", "devices.io4", As::Flag),
-    // Mapped under `keyboard.<name>.*`, with the name that the controls of the game have.
-    ("io4", "test", "keyboard.{service}.test", As::Key),
-    ("io4", "service", "keyboard.{service}.service", As::Key),
-    ("io4", "coin", "keyboard.{service}.coin", As::Key),
+    // What every cabinet has, whatever the game.
+    ("io4", "test", "keyboard.cabinet.test", As::Key),
+    ("io4", "service", "keyboard.cabinet.service", As::Key),
+    ("io4", "coin", "keyboard.cabinet.coin", As::Key),
 ];
 
-/// Reads `path`, for the game `game`, such as `chusan` or `mai2`. Where devices are, srs knows
-/// from the game.
-pub fn import(path: &Path, game: &str) -> Option<Import> {
-    // What its controls are known under: both CHUNITHMs have the cabinet of the first, as their
-    // segatools has one `chuniio` for both.
-    let service = if game == "chusan" { "chuni" } else { game };
+/// Reads `path`. Where devices are, srs knows from the game.
+pub fn import(path: &Path) -> Option<Import> {
     let text = std::fs::read(path).ok()?;
     let mut import = Import { file: path.to_path_buf(), ..Import::default() };
     let all = parse(&String::from_utf8_lossy(&text));
@@ -152,8 +148,7 @@ pub fn import(path: &Path, game: &str) -> Option<Import> {
                     As::Flag => flag(&value).map(TomlValue::Bool),
                     As::Key => number(&value).map(|code| TomlValue::Str(format!("0x{code:02X}"))),
                 };
-                let to = to.replace("{service}", service);
-                value.map(|value| vec![(to, value)])
+                value.map(|value| vec![(to.to_string(), value)])
             }
             None => match (section.as_str(), key.as_str()) {
                 // The first DIP switch says whether this is the server of the shop.
@@ -414,7 +409,7 @@ mod tests {
              [led15070]\nenable=1\n[io4]\ntest=0x70\n[aimeio]\npath=hinata.dll\nserverUrl=x\n[touch]\np1Enable=1\n",
         )
         .unwrap();
-        let import = import(&ini, "mai2").unwrap();
+        let import = import(&ini).unwrap();
         let get =
             |key: &str| import.settings.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone());
         assert_eq!(get("vfs.amfs"), Some(TomlValue::Str("amfs".into())));
@@ -430,7 +425,7 @@ mod tests {
         assert_eq!(get("display.dpi_aware"), Some(TomlValue::Bool(false)));
         assert_eq!(get("amdaemon.delivery"), Some(TomlValue::Str("client".into())));
         assert_eq!(get("devices.led_2p"), Some(TomlValue::Bool(true)));
-        assert_eq!(get("keyboard.mai2.test"), Some(TomlValue::Str("0x70".into())));
+        assert_eq!(get("keyboard.cabinet.test"), Some(TomlValue::Str("0x70".into())));
         assert_eq!(import.dlls, ["hinata.dll"]);
         assert_eq!(import.theirs, ["[aimeio] serverurl"]);
         assert_eq!(import.left, ["[aime] highbaud", "[touch] p1enable"]);
@@ -480,7 +475,7 @@ mod tests {
             "[chuniio]\npath32=aime_x86.dll\npath64=chuniio.dll\nkey=1\n[aimeio]\npath=gone.dll\n",
         );
         let plugins = dir.join("srs_plugins");
-        let mut import = import(&dir.join("segatools.ini"), "chusan").unwrap();
+        let mut import = import(&dir.join("segatools.ini")).unwrap();
         assert_eq!(import.dlls, ["aime_x86.dll", "chuniio.dll", "gone.dll"]);
         assert_eq!(import.theirs, ["[chuniio] key"]);
         import.tidy(&plugins);
@@ -508,7 +503,7 @@ mod tests {
         assert!(note.contains("start.bat"), "{note}");
         // Once more changes nothing.
         let before = (files(&dir), files(&plugins), files(&dir.join(BACKUP)));
-        let mut again = super::import(&dir.join("segatools.ini"), "chusan").unwrap();
+        let mut again = super::import(&dir.join("segatools.ini")).unwrap();
         again.tidy(&plugins);
         assert_eq!(before, (files(&dir), files(&plugins), files(&dir.join(BACKUP))));
         assert_eq!(again.placed, ["aime_x86.dll", "chuniio.dll"]);
@@ -520,7 +515,7 @@ mod tests {
         let dir = folder("keep", "[vfs]\namfs=amfs\n");
         std::fs::create_dir_all(dir.join(BACKUP)).unwrap();
         std::fs::write(dir.join(BACKUP).join("start.bat"), b"mine").unwrap();
-        let mut import = import(&dir.join("segatools.ini"), "chusan").unwrap();
+        let mut import = import(&dir.join("segatools.ini")).unwrap();
         let said = import.tidy(&dir.join("srs_plugins"));
         assert!(said.iter().any(|line| line.starts_with("cannot put start.bat")), "{said:?}");
         assert_eq!(std::fs::read(dir.join(BACKUP).join("start.bat")).unwrap(), b"mine");
