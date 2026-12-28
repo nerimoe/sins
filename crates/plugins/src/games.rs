@@ -51,8 +51,12 @@ trait Game {
     /// Where on the IO board all of that is, for a game that has no files for amdaemon to say
     /// it, written as these have it.
     const WIRING: Option<&'static str> = None;
-    /// Whether there is a lever, like that of O.N.G.E.K.I.
-    const LEVER: bool = false;
+    /// What the game calls its lever, like that of O.N.G.E.K.I., among the inputs of its first
+    /// player.
+    const LEVER: Option<&'static str> = None;
+    /// What the game calls the TEST and the SERVICE switch, and among the inputs of which
+    /// player, or else of `system`.
+    const SWITCHES: [(Option<usize>, &'static str); 2] = [(None, "test"), (None, "service")];
     /// Whether there is a slider, like that of CHUNITHM.
     const SLIDER: bool = false;
     /// The light boards whose lights plugins may want to show too, with the states of theirs that
@@ -187,6 +191,12 @@ macro_rules! game {
     (@flag WIRING = $wiring:expr) => {
         const WIRING: Option<&'static str> = Some($wiring);
     };
+    (@flag LEVER = $lever:expr) => {
+        const LEVER: Option<&'static str> = Some($lever);
+    };
+    (@flag SWITCHES = $switches:expr) => {
+        const SWITCHES: [(Option<usize>, &'static str); 2] = $switches;
+    };
     (@flag $flag:ident) => {
         const $flag: bool = true;
     };
@@ -312,10 +322,12 @@ game!(
             shows: Shows::Unity(1080, 1920),
         }
     },
-    LEVER,
+    LEVER = "analog_00",
     LEDS = LED15093,
     LAMPS = mu3_lamps,
-    WIRING = MU3_WIRING
+    // It has no names for them either: the first switch of the board itself, and one among
+    // those of the player.
+    SWITCHES = [(None, "switch_system_00"), (Some(0), "switch_player_0_06")]
 );
 game!(
     ChusanGame,
@@ -683,18 +695,31 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
     ),
 ];
 
+/// The files of O.N.G.E.K.I. name each switch of the board by where it is, and all of them among
+/// those of its one player: what each is, only the game knows.
 const MU3_BUTTONS: &[ButtonSpec] = &[
-    btn!("left1", 0, "left1", false, "1P", GROUP_1P, 0, "Left 1", "左 1", "左 1"),
-    btn!("left2", 0, "left2", false, "1P", GROUP_1P, 1, "Left 2", "左 2", "左 2"),
-    btn!("left3", 0, "left3", false, "1P", GROUP_1P, 2, "Left 3", "左 3", "左 3"),
-    btn!("right1", 0, "right1", false, "1P", GROUP_1P, 3, "Right 1", "右 1", "右 1"),
-    btn!("right2", 0, "right2", false, "1P", GROUP_1P, 4, "Right 2", "右 2", "右 2"),
-    btn!("right3", 0, "right3", false, "1P", GROUP_1P, 5, "Right 3", "右 3", "右 3"),
-    btn!("left_side", 0, "left_side", true, "1P", GROUP_1P, 6, "Left Side", "左侧键", "左サイド"),
+    btn!("left1", 0, "switch_player_0_00", false, "1P", GROUP_1P, 0, "Left 1", "左 1", "左 1"),
+    btn!("left2", 0, "switch_player_0_05", false, "1P", GROUP_1P, 1, "Left 2", "左 2", "左 2"),
+    btn!("left3", 0, "switch_player_0_04", false, "1P", GROUP_1P, 2, "Left 3", "左 3", "左 3"),
+    btn!("right1", 0, "switch_player_0_01", false, "1P", GROUP_1P, 3, "Right 1", "右 1", "右 1"),
+    btn!("right2", 0, "switch_player_1_00", false, "1P", GROUP_1P, 4, "Right 2", "右 2", "右 2"),
+    btn!("right3", 0, "switch_player_0_15", false, "1P", GROUP_1P, 5, "Right 3", "右 3", "右 3"),
+    btn!(
+        "left_side",
+        0,
+        "switch_player_1_15",
+        true,
+        "1P",
+        GROUP_1P,
+        6,
+        "Left Side",
+        "左侧键",
+        "左サイド"
+    ),
     btn!(
         "right_side",
         0,
-        "right_side",
+        "switch_player_0_14",
         true,
         "1P",
         GROUP_1P,
@@ -706,7 +731,7 @@ const MU3_BUTTONS: &[ButtonSpec] = &[
     btn!(
         "left_menu",
         0,
-        "left_menu",
+        "switch_player_1_14",
         false,
         "1P",
         GROUP_1P,
@@ -718,7 +743,7 @@ const MU3_BUTTONS: &[ButtonSpec] = &[
     btn!(
         "right_menu",
         0,
-        "right_menu",
+        "switch_player_0_13",
         false,
         "1P",
         GROUP_1P,
@@ -737,29 +762,6 @@ const CHUNI_IR_BUTTONS: &[ButtonSpec] = &[
     btn!("ir5", 0, "photo_sensor_2", true, "ir", GROUP_IR, 4, "AIR 5", "红外 5", "AIR 5"),
     btn!("ir6", 0, "photo_sensor_1", true, "ir", GROUP_IR, 5, "AIR 6", "红外 6", "AIR 6"),
 ];
-
-/// Where the controls of O.N.G.E.K.I. are on its IO board. The game has files for amdaemon that
-/// say it, by names of its own, which were not at hand: these are the names of srs, and where the
-/// controls were found to be.
-const MU3_WIRING: &str = r#"{"input": {
-    "system": [
-        {"id": "test", "type": "usb_switch", "usb_player": -1, "index": 0},
-        {"id": "service", "type": "usb_switch", "usb_player": 0, "index": 6}
-    ],
-    "players": [[
-        {"id": "left1", "type": "usb_switch", "usb_player": 0, "index": 0},
-        {"id": "left2", "type": "usb_switch", "usb_player": 0, "index": 5},
-        {"id": "left3", "type": "usb_switch", "usb_player": 0, "index": 4},
-        {"id": "right1", "type": "usb_switch", "usb_player": 0, "index": 1},
-        {"id": "right2", "type": "usb_switch", "usb_player": 1, "index": 0},
-        {"id": "right3", "type": "usb_switch", "usb_player": 0, "index": 15},
-        {"id": "left_side", "type": "usb_switch", "usb_player": 1, "index": 15},
-        {"id": "right_side", "type": "usb_switch", "usb_player": 0, "index": 14},
-        {"id": "left_menu", "type": "usb_switch", "usb_player": 1, "index": 14},
-        {"id": "right_menu", "type": "usb_switch", "usb_player": 0, "index": 13},
-        {"id": "lever", "type": "usb_analog", "index": 0}
-    ]]
-}}"#;
 
 /// Where the controls of the first CHUNITHM are, which has no amdaemon and so no files for it:
 /// as those of CHUNITHM NEW have it, whose cabinet it is.
@@ -1109,6 +1111,9 @@ const GROUP_LIGHTS: GroupTexts = &[("en", "Lights"), ("zh", "灯光"), ("ja", "�
 /// The lights of the six buttons of O.N.G.E.K.I., which the game has on its IO board, as a state
 /// of the cabinet: `led.buttons`, R, G and B of each, the three left ones first, 255 for a color
 /// that is on and 0 for one that is off.
+///
+/// The files of the game name these outputs as one, the first sixteen of the board, so which of
+/// them is which light is not in them.
 fn mu3_lamps(board: &Board, svc: &Export) -> Result<Vec<Subscription>> {
     // The output that is the red, the green and the blue of each button, counted from the
     // highest bit of the first byte that the game sets.
@@ -1264,12 +1269,13 @@ fn fill<G: Game>(
     let base = G::CABINET_ORDER;
     let about =
         |order: u16| Control::button().group("cabinet").group_texts(GROUP_CABINET).order(order);
-    if let Some(member) = board.input("cabinet.test", None, "test") {
+    let [(test_of, test), (service_of, service)] = G::SWITCHES;
+    if let Some(member) = board.input("cabinet.test", test_of, test) {
         let about =
             about(base).text("en", "Test", "").text("zh", "测试", "").text("ja", "テスト", "");
         cabinet.control("test", io4.target(&member), RefTransform::Identity, about)?;
     }
-    if let Some(member) = board.input("cabinet.service", None, "service") {
+    if let Some(member) = board.input("cabinet.service", service_of, service) {
         let about = about(base + 1).text("en", "Service", "").text("zh", "服务", "").text(
             "ja",
             "サービス",
@@ -1301,10 +1307,7 @@ fn fill<G: Game>(
             .text("ja", "コインブロッカー", "ゲームがコインを受け付けない間はオンです。")
     })?);
 
-    let lever = match G::LEVER {
-        true => board.input(&own("lever"), Some(0), "lever"),
-        false => None,
-    };
+    let lever = G::LEVER.and_then(|lever| board.input(&own("lever"), Some(0), lever));
     let lever_default = match lever {
         Some(member) => {
             svc.control(
@@ -1437,6 +1440,34 @@ pub(crate) mod files {
             ]
         }
     }"#;
+
+    /// And those of O.N.G.E.K.I., which name each switch and each output by where it is.
+    pub const MU3: &str = r#"{
+        "input": {
+            "system": [
+                {"id": "switch_system_00", "type": "usb_switch", "usb_player": -1, "index": 0},
+                {"id": "switch_system_01", "type": "usb_switch", "usb_player": -1, "index": 1}
+            ],
+            "players": [[
+                {"id": "switch_player_0_00", "type": "usb_switch", "usb_player": 0, "index": 0}, {"id": "switch_player_0_01", "type": "usb_switch", "usb_player": 0, "index": 1}, {"id": "switch_player_0_02", "type": "usb_switch", "usb_player": 0, "index": 2}, {"id": "switch_player_0_03", "type": "usb_switch", "usb_player": 0, "index": 3},
+                {"id": "switch_player_0_04", "type": "usb_switch", "usb_player": 0, "index": 4}, {"id": "switch_player_0_05", "type": "usb_switch", "usb_player": 0, "index": 5}, {"id": "switch_player_0_06", "type": "usb_switch", "usb_player": 0, "index": 6}, {"id": "switch_player_0_07", "type": "usb_switch", "usb_player": 0, "index": 7},
+                {"id": "switch_player_0_08", "type": "usb_switch", "usb_player": 0, "index": 8}, {"id": "switch_player_0_09", "type": "usb_switch", "usb_player": 0, "index": 9}, {"id": "switch_player_0_10", "type": "usb_switch", "usb_player": 0, "index": 10}, {"id": "switch_player_0_11", "type": "usb_switch", "usb_player": 0, "index": 11},
+                {"id": "switch_player_0_12", "type": "usb_switch", "usb_player": 0, "index": 12}, {"id": "switch_player_0_13", "type": "usb_switch", "usb_player": 0, "index": 13}, {"id": "switch_player_0_14", "type": "usb_switch", "usb_player": 0, "index": 14}, {"id": "switch_player_0_15", "type": "usb_switch", "usb_player": 0, "index": 15},
+                {"id": "switch_player_1_00", "type": "usb_switch", "usb_player": 1, "index": 0}, {"id": "switch_player_1_01", "type": "usb_switch", "usb_player": 1, "index": 1}, {"id": "switch_player_1_02", "type": "usb_switch", "usb_player": 1, "index": 2}, {"id": "switch_player_1_03", "type": "usb_switch", "usb_player": 1, "index": 3},
+                {"id": "switch_player_1_04", "type": "usb_switch", "usb_player": 1, "index": 4}, {"id": "switch_player_1_05", "type": "usb_switch", "usb_player": 1, "index": 5}, {"id": "switch_player_1_06", "type": "usb_switch", "usb_player": 1, "index": 6}, {"id": "switch_player_1_07", "type": "usb_switch", "usb_player": 1, "index": 7},
+                {"id": "switch_player_1_08", "type": "usb_switch", "usb_player": 1, "index": 8}, {"id": "switch_player_1_09", "type": "usb_switch", "usb_player": 1, "index": 9}, {"id": "switch_player_1_10", "type": "usb_switch", "usb_player": 1, "index": 10}, {"id": "switch_player_1_11", "type": "usb_switch", "usb_player": 1, "index": 11},
+                {"id": "switch_player_1_12", "type": "usb_switch", "usb_player": 1, "index": 12}, {"id": "switch_player_1_13", "type": "usb_switch", "usb_player": 1, "index": 13}, {"id": "switch_player_1_14", "type": "usb_switch", "usb_player": 1, "index": 14}, {"id": "switch_player_1_15", "type": "usb_switch", "usb_player": 1, "index": 15},
+                {"id": "analog_00", "type": "usb_analog", "index": 0},
+                {"id": "rotary_00", "type": "usb_rotary", "index": 0}
+            ]]
+        },
+        "output": {
+            "system": [
+                {"id": "switch_00_15", "type": "usb_general", "usb_node": 0, "index": 0, "count": 16},
+                {"id": "switch_20_23", "type": "usb_general", "usb_node": 0, "index": 20, "count": 4}
+            ]
+        }
+    }"#;
 }
 
 #[cfg(test)]
@@ -1457,6 +1488,7 @@ mod tests {
     fn wiring<G: Game>() -> Wiring {
         let files = G::WIRING.unwrap_or(match G::FAMILY {
             "mai2" => files::MAI2,
+            "mu3" => files::MU3,
             _ => files::CHUSAN,
         });
         Wiring::of(&serde_json::from_str(files).unwrap())
@@ -1857,7 +1889,7 @@ mod tests {
         }
         check::<Mai2Game>([0x40, 0]);
         check::<ChusanGame>([0x80, 0]);
-        // A game whose files were not at hand has none.
+        // The files of O.N.G.E.K.I. name no such output, so its cabinet tells none.
         let (t, _board, _g) = setup::<Mu3Game>();
         let (_, viewer) = t.plugin("viewer");
         assert!(viewer.graph().find("cabinet.coin.block").is_none());

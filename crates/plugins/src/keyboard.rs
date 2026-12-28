@@ -1263,6 +1263,7 @@ mod tests {
         for (game, has) in games {
             let files = match game {
                 "mai2" => games::files::MAI2,
+                "mu3" => games::files::MU3,
                 _ => games::files::CHUSAN,
             };
             settings.set(files.as_bytes());

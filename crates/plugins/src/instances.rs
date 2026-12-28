@@ -1581,10 +1581,14 @@ mod tests {
             assert_eq!(standby, others, "{game}");
             for name in &names {
                 context.instances.switch(context, name, false);
+                // Those that stop with it, as the chain of a device that it declares, have
+                // stopped as well by then.
+                context.instances.quiesce(context);
                 let left = context.instances.running();
                 assert!(!left.contains(name));
-                let mut owners = registrations(context).into_iter().map(|(_, owner)| owner);
-                assert!(owners.all(|owner| left.contains(&owner)), "{name}");
+                let mut stray = registrations(context);
+                stray.retain(|(_, owner)| !left.contains(owner));
+                assert_eq!(stray, [], "{name}");
                 context.instances.switch(context, name, true);
                 assert_eq!(context.instances.running(), names, "{name}");
                 assert_eq!(settled(context), before, "{name}");
