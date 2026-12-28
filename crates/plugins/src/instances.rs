@@ -432,10 +432,17 @@ impl Instances {
             for plugin in running {
                 plugin.flush_within(Duration::from_secs(1));
             }
+            // Somebody else may be at it, and then nothing needs to settle that they have taken
+            // up: it is over once they are done, and what plugins have said as they started and
+            // stopped is heard like the rest.
+            let Ok(_busy) = self.busy.try_lock() else {
+                drop(self.busy.lock().unwrap());
+                continue;
+            };
             if !self.needs_to_settle(context) {
                 return;
             }
-            self.settle(context);
+            self.settle_locked(context);
         }
     }
 
@@ -1689,6 +1696,38 @@ mod tests {
         assert_eq!(c.instances.running(), [] as [&str; 0]);
         c.instances.switch(c, "base", true);
         assert_eq!(c.instances.running(), ["base", "middle", "other", "top"]);
+        c.instances.stop_all(c);
+    }
+
+    #[test]
+    fn nothing_is_on_the_way_once_plugins_have_come_to_rest() {
+        let c = context();
+        add_simple(c, "base", None, "svc", "");
+        let (entered, stops) = std::sync::mpsc::channel();
+        let stopped = Arc::new(AtomicBool::new(false));
+        let over = stopped.clone();
+        add(c, None, |reg| {
+            reg.name("slow").uses("svc").on_init(move |ctx| {
+                ctx.service("svc")?;
+                let (entered, over) = (entered.clone(), over.clone());
+                ctx.on_stop(move || {
+                    let _ = entered.send(());
+                    std::thread::sleep(Duration::from_millis(50));
+                    over.store(true, Ordering::Release);
+                });
+                Ok(())
+            });
+        });
+        c.instances.settle(c);
+        c.instances.quiesce(c);
+        assert_eq!(c.instances.running(), ["base", "slow"]);
+        // As the thread does that starts and stops plugins for what others have done.
+        let other = std::thread::spawn(move || c.instances.switch(c, "base", false));
+        stops.recv().unwrap();
+        c.instances.quiesce(c);
+        assert!(stopped.load(Ordering::Acquire));
+        assert_eq!((c.instances.running(), registrations(c)), (vec![], vec![]));
+        other.join().unwrap();
         c.instances.stop_all(c);
     }
 
