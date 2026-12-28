@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use dllhost::Arg;
 use srs_plugin::{Ctx, Result};
-use srs_sega::games::{Chuni, ChuniSlider};
-use srs_sega::{Button, Led15093, SLIDER_CELLS};
+use srs_sega::games::{Chuni, ChuniSlider, ChusanLed};
+use srs_sega::{Button, SLIDER_CELLS};
 
 use super::Io;
 
@@ -68,7 +68,8 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
 
     if io.has("led_set_colors") && io.init("led_init").is_ok() {
         let io = io.clone();
-        ctx.when(move |_, boards: Led15093| {
+        // The billboard and the air towers, which CHUNITHM NEW has.
+        ctx.when(move |_, boards: ChusanLed| {
             let io = io.clone();
             boards.on_updated(move |board, leds| {
                 let colors = padded(leds.as_flattened(), BOARD_BYTES);

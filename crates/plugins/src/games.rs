@@ -28,7 +28,8 @@ use srs_plugin::srs::{DipSwitch, Display, Srs};
 use srs_plugin::{
     config, Ctx, Import, Interface, Plugin, RefTransform, Registrar, Result, State, When,
 };
-use srs_sega::{Adc, Io4, Slider, SLIDER_COLUMNS};
+use srs_sega::games::ChuniSlider;
+use srs_sega::{Adc, Io4, Led15093, Slider};
 
 pub const ALL: [fn(&mut Registrar<'_>); 4] =
     [register::<Mai2Game>, register::<Mu3Game>, register::<ChusanGame>, register::<ChuniGame>];
@@ -43,6 +44,12 @@ trait Game {
     const LEVER: bool = false;
     /// Whether there is a slider, like that of CHUNITHM.
     const SLIDER: bool = false;
+    /// Whether its light boards of model 15093 show what plugins may want to show too, as the
+    /// billboard and the air towers of CHUNITHM NEW do. They are of this game alone, so they are
+    /// in a service of its name, `<game>/led`.
+    const LEDS: bool = false;
+    /// The name of the game, as `GAME` of the plugin has it.
+    const FAMILY: &'static str;
     /// Ordering offset after the game's own controls (`cabinet` group follows).
     const CABINET_ORDER: u16;
     type Config;
@@ -148,7 +155,7 @@ macro_rules! game {
     (
         $game:ident, $name:literal, $controls:literal, $buttons:expr,
         $cabinet_order:expr, $config:ty, $files:expr, $panel:path, $cabinet:expr
-        $(, $flag:ident)?
+        $(, $flag:ident)*
     ) => {
         struct $game(#[allow(dead_code)] Controls);
 
@@ -156,7 +163,8 @@ macro_rules! game {
             const CONTROLS: &'static str = $controls;
             const BUTTONS: &'static [ButtonSpec] = $buttons;
             const CABINET_ORDER: u16 = $cabinet_order;
-            $(const $flag: bool = true;)?
+            $(const $flag: bool = true;)*
+            const FAMILY: &'static str = $files.family;
             type Config = $config;
             fn cabinet(config: &$config) -> Cabinet {
                 let cabinet: fn(&$config) -> Cabinet = $cabinet;
@@ -284,7 +292,8 @@ game!(
     },
     panels::chusan,
     ChusanSettings::cabinet,
-    SLIDER
+    SLIDER,
+    LEDS
 );
 game!(
     ChuniGame,
@@ -540,6 +549,8 @@ struct Controls {
     io4: When<Handles>,
     #[allow(dead_code)]
     slider: Option<When<()>>,
+    #[allow(dead_code)]
+    leds: Option<When<()>>,
 }
 
 /// What a game keeps of its controls on `io4` while they are there.
@@ -562,7 +573,18 @@ fn start<G: Game>(ctx: Ctx, cabinet: Cabinet) -> Result<Controls> {
         true => Some(ctx.when(|ctx, slider: Slider| on_slider::<G>(ctx, slider))?),
         false => None,
     };
-    Ok(Controls { io4, slider })
+    let leds = match G::LEDS {
+        true => Some(ctx.when(|ctx, boards: Led15093| on_leds::<G>(ctx, boards))?),
+        false => None,
+    };
+    Ok(Controls { io4, slider, leds })
+}
+
+/// The lights of the cabinet that are on its boards of model 15093, as the game sets them: the
+/// number of a board among those that the cabinet has, then R, G and B of each of its lights.
+fn on_leds<G: Game>(ctx: Ctx, boards: Led15093) -> Result<()> {
+    let svc = ctx.provide(&format!("{}/led", G::FAMILY))?;
+    svc.reference("led.updated", boards.target("led15093.updated"), RefTransform::Identity)
 }
 
 /// The controls of the cabinet that are on its IO board, which is `io4` here.
@@ -657,13 +679,14 @@ fn on_slider<G: Game>(ctx: Ctx, slider: Slider) -> Result<()> {
     // All of its cells at once, and the lights that the game has on it.
     svc.reference("slider.touch", slider.target("touch"), RefTransform::Identity)?;
     svc.reference("slider.lights", slider.target("slider.lights"), RefTransform::Identity)?;
-    // The upper and the lower cell of each column, from the left.
+    // The upper and the lower cell of each column, from the left: how the cabinet has the cells
+    // of the board laid out.
     let parts = [(".up", ", upper", " 上", " 上"), (".down", ", lower", " 下", " 下")];
-    for column in 1..=SLIDER_COLUMNS {
+    for column in 1..=ChuniSlider::COLUMNS {
         for (at, (part, en, zh, ja)) in parts.into_iter().enumerate() {
             svc.control(
                 &format!("slider.{column}{part}"),
-                slider.target(&format!("column.{column}{part}")),
+                slider.target(&format!("cell.{}", ChuniSlider::cell(column, at == 1))),
                 RefTransform::Identity,
                 Control::pressure()
                     .group("slider")
@@ -823,8 +846,12 @@ mod tests {
         };
         until(&base, [true, true, true]);
         // The controls of its cabinet have the name of the first CHUNITHM, and the game has not:
-        // that it is there says which game this is.
+        // that it is there says which game this is. What is of this game alone has its name.
         assert!(bus.service("chuni").is_none());
+        let leds = bus.service("chusan/led").expect("the lights of CHUNITHM NEW");
+        let (_, updated) =
+            leds.states().into_iter().find(|(name, _)| name == "led.updated").unwrap();
+        assert_eq!(updated.ref_target(), Some(("led15093".into(), "led15093.updated".into())));
         until(&format!("{base}[emulate.io4]\nenable = false\n"), [true, false, true]);
         until(&base, [true, true, true]);
 

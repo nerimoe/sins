@@ -1,9 +1,10 @@
-//! The ground slider of CHUNITHM: its touch cells and its lights.
+//! The touch slider that CHUNITHM has (board 15330): its touch cells and its lights, as the
+//! board has them. How the cells lie in a cabinet is for the plugin of its game to say.
 
 use srs_plugin::command::Handlers;
 use srs_plugin::control::Control;
-use srs_plugin::{config, Ctx, Export, Flow, MergeMode, Result, State};
-use srs_sega::{self as builtin, SLIDER_CELLS, SLIDER_COLUMNS};
+use srs_plugin::{config, Ctx, Export, Flow, MergeMode, Result};
+use srs_sega::{self as builtin, SLIDER_CELLS};
 
 use super::Emulator;
 
@@ -31,30 +32,24 @@ impl Emulator for Slider {
 
     fn init(_ctx: Ctx, commands: Handlers, svc: Export, _: Settings) -> Result<()> {
         let touch = svc.state("touch", MergeMode::Max)?;
-        // The upper and the lower cell of each column.
-        let mut columns = Vec::with_capacity(SLIDER_COLUMNS);
-        for c in 1..=SLIDER_COLUMNS {
-            let parts = [(".up", ", upper", "上", "上"), (".down", ", lower", "下", "下")];
-            let mut states = Vec::with_capacity(parts.len());
-            for (at, (part, en, zh, ja)) in parts.into_iter().enumerate() {
-                let name = format!("column.{c}{part}");
-                let state = svc.state(&name, MergeMode::Max)?;
-                svc.describe(
-                    &name,
-                    &Control::pressure()
-                        .advanced()
-                        .group("slider")
-                        .group_texts(&[("en", "Slider"), ("zh", "滑条"), ("ja", "スライダー")])
-                        .order((c * 2 + at) as u16)
-                        .text("en", &format!("Slider column {c}{en}"), "")
-                        .text("zh", &format!("滑条第 {c} 列{zh}"), "")
-                        .text("ja", &format!("スライダー列 {c}{ja}"), ""),
-                )?;
-                commands.refresh_on(&state)?;
-                states.push(state);
-            }
-            let [up, down] = <[_; 2]>::try_from(states).ok().expect("two of them");
-            columns.push((up, down));
+        // Each cell by itself, counted as the board reports them.
+        let mut each = Vec::with_capacity(SLIDER_CELLS);
+        for n in 1..=SLIDER_CELLS {
+            let name = format!("cell.{n}");
+            let state = svc.state(&name, MergeMode::Max)?;
+            svc.describe(
+                &name,
+                &Control::pressure()
+                    .advanced()
+                    .group("slider")
+                    .group_texts(&[("en", "Slider"), ("zh", "滑条"), ("ja", "スライダー")])
+                    .order(n as u16)
+                    .text("en", &format!("Slider cell {n}"), "")
+                    .text("zh", &format!("滑条第 {n} 格"), "")
+                    .text("ja", &format!("スライダー セル {n}"), ""),
+            )?;
+            commands.refresh_on(&state)?;
+            each.push(state);
         }
         let lights = svc.state("slider.lights", MergeMode::Latest)?;
         commands.refresh_on(&touch)?;
@@ -70,14 +65,11 @@ impl Emulator for Slider {
                             }
                         }
                     });
-                    // Columns from the left, cells from the right, the upper one first.
-                    let pressure = |state: &State| {
-                        state.value(|data| data.and_then(|d| d.first().copied()).unwrap_or(0))
-                    };
-                    for (i, (up, down)) in columns.iter().enumerate() {
-                        let at = (SLIDER_COLUMNS - 1 - i) * 2;
-                        cells[at] = cells[at].max(pressure(up));
-                        cells[at + 1] = cells[at + 1].max(pressure(down));
+                    // With what sets a cell by itself, the harder one counts.
+                    for (cell, state) in cells.iter_mut().zip(&each) {
+                        let alone =
+                            state.value(|data| data.and_then(|d| d.first().copied()).unwrap_or(0));
+                        *cell = (*cell).max(alone);
                     }
                     cmd.reply(&cells);
                 }
@@ -136,48 +128,26 @@ mod tests {
     }
 
     #[test]
-    fn columns_count_from_the_left() {
+    fn a_cell_is_pressed_alone_and_the_harder_touch_counts() {
         let rig = Rig::new("slider", "", Frame::new);
         let slider = rig.service_as::<Touch>();
-        let _c1 = [slider.column_up(1).unwrap(), slider.column_down(1).unwrap()];
-        _c1.iter().for_each(|cell| {
-            cell.set(&[128]);
-        });
-        let _c16 = [slider.column_up(16).unwrap(), slider.column_down(16).unwrap()];
-        _c16.iter().for_each(|cell| {
-            cell.set(&[60]);
-        });
-        rig.device.process(&request(0x03, &[]));
-        let mut out = [0u8; 256];
-        let n = srs_plugin::device::RawDevice::on_read(&rig.device, &mut out).unwrap();
-        let cells = &frames(&out[..n])[0].1;
-        // The cells count from the right, so the leftmost column is last.
-        assert_eq!(cells[30..32], [128, 128]);
-        assert_eq!(cells[0..2], [60, 60]);
-        assert_eq!(cells[2..30], [0; 28]);
-    }
-
-    #[test]
-    fn the_cells_of_a_column_are_pressed_alone() {
-        let rig = Rig::new("slider", "", Frame::new);
-        let slider = rig.service_as::<Touch>();
-        let up = slider.column_up(1).unwrap();
-        up.set(&[100]);
-        let down = slider.column_down(16).unwrap();
-        down.set(&[50]);
+        let _first = slider.cell(1).unwrap();
+        _first.set(&[100]);
+        let _last = slider.cell(32).unwrap();
+        _last.set(&[50]);
         let all = slider.touch().unwrap();
         let mut touch = [0u8; SLIDER_CELLS];
         touch[28..30].fill(70);
         all.set(&touch);
-        let harder = slider.column_up(2).unwrap();
-        harder.set(&[90]);
+        let _harder = slider.cell(29).unwrap();
+        _harder.set(&[90]);
         rig.device.process(&request(0x03, &[]));
         let mut out = [0u8; 256];
         let n = srs_plugin::device::RawDevice::on_read(&rig.device, &mut out).unwrap();
         let cells = &frames(&out[..n])[0].1;
-        // The cells count from the right, the upper one of a column first.
-        assert_eq!(cells[30..32], [100, 0]);
-        assert_eq!(cells[0..2], [0, 50]);
+        // Cell `n` is byte `n - 1` of what the board reports.
+        assert_eq!((cells[0], cells[31]), (100, 50));
+        assert_eq!(cells[1..28], [0; 27]);
         // With what sets all cells at once, the harder one counts.
         assert_eq!(cells[28..30], [90, 70]);
     }

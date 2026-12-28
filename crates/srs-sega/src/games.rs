@@ -189,6 +189,16 @@ impl Import for ChuniSlider {
 }
 
 impl ChuniSlider {
+    /// How many columns the cabinet has its cells in, of an upper and a lower one each.
+    pub const COLUMNS: usize = 16;
+
+    /// The cell of the slider ([`crate::Slider::cell`]) that is the upper (`lower` false) or the
+    /// lower one of column `1..=16`, counted from the left as the player sees it: the board
+    /// counts its cells from the right, the upper one of a column first.
+    pub const fn cell(column: usize, lower: bool) -> usize {
+        (Self::COLUMNS - column) * 2 + 1 + lower as usize
+    }
+
     /// All of its cells (`slider.touch`), as [`crate::Slider::touch`].
     pub fn touch(&self) -> Result<State> {
         self.interface.state("slider.touch")
@@ -207,8 +217,8 @@ impl ChuniSlider {
         })
     }
 
-    /// The upper cell of column `1..=16` from the left (`slider.<n>.up`), as
-    /// [`crate::Slider::column_up`].
+    /// The upper cell of column `1..=16` from the left (`slider.<n>.up`): `u8`, how hard it is
+    /// pressed, 0 for not at all.
     pub fn up(&self, column: u8) -> Result<State> {
         self.interface.state(&format!("slider.{column}.up"))
     }
@@ -216,6 +226,37 @@ impl ChuniSlider {
     /// The lower cell of column `1..=16` (`slider.<n>.down`).
     pub fn down(&self, column: u8) -> Result<State> {
         self.interface.state(&format!("slider.{column}.down"))
+    }
+}
+
+/// The lights of CHUNITHM NEW that are on its light boards (`Service("chusan/led")`): the
+/// billboard and the air towers. The first CHUNITHM has no such boards, so these are of this
+/// game and not of the cabinet that both have.
+#[derive(Clone, Copy)]
+pub struct ChusanLed {
+    pub interface: Interface,
+}
+
+impl Import for ChusanLed {
+    const INTERFACE: &'static str = "chusan/led";
+    fn new(interface: Interface) -> Result<Self> {
+        Ok(Self { interface })
+    }
+}
+
+impl ChusanLed {
+    /// The game shows new colors on a board (`led.updated`): the board, 0 for the left one (the
+    /// left half of the billboard, then the left air tower) and 1 for the right one, then R, G
+    /// and B of each of its lights, in the order that the board drives them.
+    pub fn on_updated(
+        &self,
+        f: impl Fn(u8, &[[u8; 3]]) + Send + Sync + 'static,
+    ) -> Result<Subscription> {
+        self.interface.state("led.updated")?.subscribe(false, move |u| {
+            if let Some((&board, leds)) = u.data.and_then(<[u8]>::split_first) {
+                f(board, leds.as_chunks().0);
+            }
+        })
     }
 }
 

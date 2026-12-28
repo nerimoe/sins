@@ -579,10 +579,9 @@ impl Led15093 {
     }
 }
 
-/// How many touch cells the slider has: 16 columns of 2, from the right, the upper one first.
+/// How many touch cells the slider has. How they lie is for the cabinet to say: CHUNITHM has
+/// them in 16 columns of 2, see [`crate::games::ChuniSlider`].
 pub const SLIDER_CELLS: usize = 32;
-/// How many columns the slider has, of two cells each.
-pub const SLIDER_COLUMNS: usize = 16;
 
 impl Slider {
     /// The command that `frame.slider` asks for each report while the scan runs, answered with
@@ -595,15 +594,10 @@ impl Slider {
         self.state("touch")
     }
 
-    /// How hard the upper cell of column `1..=16` is pressed, counted from the left as the player
-    /// sees it: `u8`, 0 for not at all. Merged with [`Self::touch`], the highest value counts.
-    pub fn column_up(&self, column: u8) -> Result<State> {
-        self.state(&format!("column.{column}.up"))
-    }
-
-    /// The lower cell of column `1..=16`, as [`Self::column_up`].
-    pub fn column_down(&self, column: u8) -> Result<State> {
-        self.state(&format!("column.{column}.down"))
+    /// How hard cell `1..=32` is pressed, counted as the board reports them (`cell.<n>`): `u8`, 0
+    /// for not at all. Merged with [`Self::touch`], the highest value counts.
+    pub fn cell(&self, cell: u8) -> Result<State> {
+        self.state(&format!("cell.{cell}"))
     }
 
     /// The slider shows new colors: B, R and G of each of its 31 LEDs, from the right, as the

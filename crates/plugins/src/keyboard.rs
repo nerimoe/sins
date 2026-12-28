@@ -1213,17 +1213,15 @@ mod tests {
                     let exp = ctx.provide("slider")?;
                     let mut keep = vec![exp.state("touch", MergeMode::Max)?];
                     keep.push(exp.state("slider.lights", MergeMode::Latest)?);
-                    for c in 1..=16 {
-                        for part in [".up", ".down"] {
-                            let name = format!("column.{c}{part}");
-                            keep.push(exp.state(&name, MergeMode::Max)?);
-                            exp.describe(
-                                &name,
-                                &srs_plugin::control::Control::pressure()
-                                    .advanced()
-                                    .text("en", &name, ""),
-                            )?;
-                        }
+                    for n in 1..=32 {
+                        let name = format!("cell.{n}");
+                        keep.push(exp.state(&name, MergeMode::Max)?);
+                        exp.describe(
+                            &name,
+                            &srs_plugin::control::Control::pressure()
+                                .advanced()
+                                .text("en", &name, ""),
+                        )?;
                     }
                     ctx.on_stop(move || drop(keep));
                     Ok(())

@@ -265,6 +265,8 @@ pub(crate) fn register<P: Plugin>(reg: &mut Registrar<'_>, game: Game) {
     // The service of the game, which is there while the game is the plugin's own: what the
     // plugin does, and what others do for this game only, runs while it is there.
     reg.provides(game.family);
+    // And what is of this game alone, which it opens as it has it.
+    reg.provides(format!("{}/*", game.family));
     // Its settings count from the start, and are in the config once the game is its own.
     for mut setting in P::Config::describe() {
         setting.about.level = Level::Hidden;
