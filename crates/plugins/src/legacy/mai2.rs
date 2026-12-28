@@ -1,7 +1,7 @@
 use dllhost::Arg;
 use srs_plugin::{Ctx, Result};
-use srs_sega::games::Mai2;
-use srs_sega::{Button, Io4};
+use srs_sega::games::{Mai2, Mai2Led};
+use srs_sega::Button;
 
 use super::Io;
 
@@ -48,18 +48,19 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
         })
     })?;
 
+    // The lights of the cabinet, by its names: those on its light boards, and its lamps.
     let leds = [
-        ("led15070.fet.updated", "led_set_fet_output"),
-        ("led15070.dc.updated", "led_dc_update"),
-        ("led15070.gs.updated", "led_gs_update"),
+        ("led.fet.updated", "led_set_fet_output"),
+        ("led.dc.updated", "led_dc_update"),
+        ("led.gs.updated", "led_gs_update"),
     ];
     let leds: Vec<_> = leds.into_iter().filter(|(_, f)| io.has(f)).collect();
     if !leds.is_empty() && io.init("led_init").is_ok() {
         let io = io.clone();
-        ctx.when_service("led15070", move |_, boards| {
+        ctx.when(move |_, boards: Mai2Led| {
             for &(state_name, function) in &leds {
                 let io = io.clone();
-                boards.state(state_name)?.subscribe(false, move |u| {
+                boards.interface.state(state_name)?.subscribe(false, move |u| {
                     let Some(data) = u.data else { return };
                     if let Some((&board, colors)) = data.split_first() {
                         io.call(function, &mut [Arg::Int(board.into()), Arg::In(colors)]);
@@ -71,28 +72,19 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
     }
     if io.has("led_cam_set") {
         let io = io.clone();
-        ctx.when(move |_, io4: Io4| {
+        ctx.when(move |_, mai2: Mai2| {
             let io = io.clone();
-            io4.on_gpio_changed(move |data| {
-                let &[a, b, ..] = data else { return };
-                let lamps = [a & 0x20, a & 0x04, b & 0x80, b & 0x40];
-                let state = (0..4).filter(|&i| lamps[i] != 0).fold(0, |s, i| s | 1 << i);
-                io.call("led_cam_set", &mut [Arg::Int(state)]);
-            })?;
+            mai2.on_cam(move |lit| _ = io.call("led_cam_set", &mut [Arg::Int(lit.into())]))?;
             Ok(())
         })?;
     }
     if io.has("led_billboard_set") {
         let io = io.clone();
-        ctx.when(move |_, io4: Io4| {
+        ctx.when(move |_, mai2: Mai2| {
             let io = io.clone();
-            io4.state("io4.unique.changed")?.subscribe(false, move |u| {
-                let Some(data) = u.data else { return };
-                let &[_, _, r1, r2, g1, g2, b1, b2, ..] = data else {
-                    return;
-                };
-                for (board, rgb) in [(0, [r1, g1, b1]), (1, [r2, g2, b2])] {
-                    io.call("led_billboard_set", &mut [Arg::Int(board), Arg::In(&rgb)]);
+            mai2.on_billboard(move |lights| {
+                for (board, rgb) in (0..).zip(lights) {
+                    io.call("led_billboard_set", &mut [Arg::Int(board), Arg::In(rgb)]);
                 }
             })?;
             Ok(())

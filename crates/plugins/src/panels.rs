@@ -42,7 +42,7 @@ pub fn mai2() -> String {
                 "label": (button + 1).to_string(),
                 "control": format!("mai2.p{}_button{}", player + 1, button + 1),
                 "light": {
-                    "state": "led15070.led15070.gs.updated",
+                    "state": "mai2.led.gs.updated",
                     "when": [0, player],
                     "at": 1 + button * 4,
                 },

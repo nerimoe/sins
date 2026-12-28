@@ -110,6 +110,29 @@ impl Mai2 {
     pub fn p2_select(&self) -> Result<Button> {
         self.button("p2_select")
     }
+
+    /// The lamps at the camera and the code readers change (`led.cam`): bit 0 is the code reader
+    /// of 1P, bit 1 that of 2P, bit 2 the ring of the camera and bit 3 its recording lamp.
+    pub fn on_cam(&self, f: impl Fn(u8) + Send + Sync + 'static) -> Result<Subscription> {
+        self.interface.state("led.cam")?.subscribe(false, move |u| {
+            if let Some(&[lit, ..]) = u.data {
+                f(lit);
+            }
+        })
+    }
+
+    /// The lights above the players change (`led.billboard`): R, G and B of that above 1P, then
+    /// of that above 2P.
+    pub fn on_billboard(
+        &self,
+        f: impl Fn(&[[u8; 3]]) + Send + Sync + 'static,
+    ) -> Result<Subscription> {
+        self.interface.state("led.billboard")?.subscribe(false, move |u| {
+            if let Some(data) = u.data {
+                f(data.as_chunks().0);
+            }
+        })
+    }
 }
 
 /// O.N.G.E.K.I. lever handle (`i16::MIN` left to `i16::MAX` right), mapped onto `io4.adc.0`.
@@ -229,6 +252,20 @@ impl ChuniSlider {
     }
 }
 
+/// What a game shows on one of its light boards, as `name` of `interface` has it: the number of
+/// the board among those of the cabinet, then `N` bytes for each of its lights.
+fn on_board<const N: usize>(
+    interface: &Interface,
+    name: &str,
+    f: impl Fn(u8, &[[u8; N]]) + Send + Sync + 'static,
+) -> Result<Subscription> {
+    interface.state(name)?.subscribe(false, move |u| {
+        if let Some((&board, leds)) = u.data.and_then(<[u8]>::split_first) {
+            f(board, leds.as_chunks().0);
+        }
+    })
+}
+
 /// The lights of CHUNITHM NEW that are on its light boards (`Service("chusan/led")`): the
 /// billboard and the air towers. The first CHUNITHM has no such boards, so these are of this
 /// game and not of the cabinet that both have.
@@ -252,11 +289,58 @@ impl ChusanLed {
         &self,
         f: impl Fn(u8, &[[u8; 3]]) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.interface.state("led.updated")?.subscribe(false, move |u| {
-            if let Some((&board, leds)) = u.data.and_then(<[u8]>::split_first) {
-                f(board, leds.as_chunks().0);
-            }
-        })
+        on_board(&self.interface, "led.updated", f)
+    }
+}
+
+/// The lights of O.N.G.E.K.I. that are on its light board (`Service("mu3/led")`).
+#[derive(Clone, Copy)]
+pub struct Mu3Led {
+    pub interface: Interface,
+}
+
+impl Import for Mu3Led {
+    const INTERFACE: &'static str = "mu3/led";
+    fn new(interface: Interface) -> Result<Self> {
+        Ok(Self { interface })
+    }
+}
+
+impl Mu3Led {
+    /// The game shows new colors on the board (`led.updated`): the board, which is 0, then R, G
+    /// and B of each of its lights, in the order that the board drives them.
+    pub fn on_updated(
+        &self,
+        f: impl Fn(u8, &[[u8; 3]]) + Send + Sync + 'static,
+    ) -> Result<Subscription> {
+        on_board(&self.interface, "led.updated", f)
+    }
+}
+
+/// The lights of maimai DX that are on its light boards (`Service("mai2/led")`): those of the
+/// buttons and of the body, of each player. Besides `led.gs.updated` there are `led.fet.updated`
+/// and `led.dc.updated`, as the boards say them (see `led15070`).
+#[derive(Clone, Copy)]
+pub struct Mai2Led {
+    pub interface: Interface,
+}
+
+impl Import for Mai2Led {
+    const INTERFACE: &'static str = "mai2/led";
+    fn new(interface: Interface) -> Result<Self> {
+        Ok(Self { interface })
+    }
+}
+
+impl Mai2Led {
+    /// The game shows new colors on the 32 lights of a board (`led.gs.updated`): the board, 0
+    /// for that of 1P and 1 for that of 2P, then R, G, B and the speed at which each fades to
+    /// them, 0 for at once.
+    pub fn on_gs_updated(
+        &self,
+        f: impl Fn(u8, &[[u8; 4]]) + Send + Sync + 'static,
+    ) -> Result<Subscription> {
+        on_board(&self.interface, "led.gs.updated", f)
     }
 }
 

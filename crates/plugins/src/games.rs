@@ -29,7 +29,7 @@ use srs_plugin::{
     config, Ctx, Import, Interface, Plugin, RefTransform, Registrar, Result, State, When,
 };
 use srs_sega::games::ChuniSlider;
-use srs_sega::{Adc, Io4, Led15093, Slider};
+use srs_sega::{Adc, Io4, Slider};
 
 pub const ALL: [fn(&mut Registrar<'_>); 4] =
     [register::<Mai2Game>, register::<Mu3Game>, register::<ChusanGame>, register::<ChuniGame>];
@@ -44,10 +44,13 @@ trait Game {
     const LEVER: bool = false;
     /// Whether there is a slider, like that of CHUNITHM.
     const SLIDER: bool = false;
-    /// Whether its light boards of model 15093 show what plugins may want to show too, as the
-    /// billboard and the air towers of CHUNITHM NEW do. They are of this game alone, so they are
-    /// in a service of its name, `<game>/led`.
-    const LEDS: bool = false;
+    /// The light boards whose lights plugins may want to show too, with the states of theirs that
+    /// say what the game shows: the billboard and the air towers of CHUNITHM NEW, the buttons and
+    /// the body of maimai. They are in a service of the name of the game, `<game>/led`, as what
+    /// they light is of that game alone.
+    const LEDS: Option<(&'static str, &'static [&'static str])> = None;
+    /// Whether the cabinet has lamps on its IO board, as that of maimai has, see [`lamps`].
+    const LAMPS: bool = false;
     /// The name of the game, as `GAME` of the plugin has it.
     const FAMILY: &'static str;
     /// Ordering offset after the game's own controls (`cabinet` group follows).
@@ -152,10 +155,16 @@ fn lights(id: &str, kind: &str, port: u32) -> Declared {
 }
 
 macro_rules! game {
+    (@flag LEDS = $boards:expr) => {
+        const LEDS: Option<(&'static str, &'static [&'static str])> = Some($boards);
+    };
+    (@flag $flag:ident) => {
+        const $flag: bool = true;
+    };
     (
         $game:ident, $name:literal, $controls:literal, $buttons:expr,
         $cabinet_order:expr, $config:ty, $files:expr, $panel:path, $cabinet:expr
-        $(, $flag:ident)*
+        $(, $flag:ident $(= $value:expr)?)*
     ) => {
         struct $game(#[allow(dead_code)] Controls);
 
@@ -163,7 +172,7 @@ macro_rules! game {
             const CONTROLS: &'static str = $controls;
             const BUTTONS: &'static [ButtonSpec] = $buttons;
             const CABINET_ORDER: u16 = $cabinet_order;
-            $(const $flag: bool = true;)*
+            $(game!(@flag $flag $(= $value)?);)*
             const FAMILY: &'static str = $files.family;
             type Config = $config;
             fn cabinet(config: &$config) -> Cabinet {
@@ -235,7 +244,9 @@ game!(
             reader: None,
             shows: Shows::Unity(2160, 1920),
         }
-    }
+    },
+    LEDS = LED15070,
+    LAMPS
 );
 game!(
     Mu3Game,
@@ -271,7 +282,8 @@ game!(
             shows: Shows::Unity(1080, 1920),
         }
     },
-    LEVER
+    LEVER,
+    LEDS = LED15093
 );
 game!(
     ChusanGame,
@@ -293,7 +305,7 @@ game!(
     panels::chusan,
     ChusanSettings::cabinet,
     SLIDER,
-    LEDS
+    LEDS = LED15093
 );
 game!(
     ChuniGame,
@@ -574,17 +586,48 @@ fn start<G: Game>(ctx: Ctx, cabinet: Cabinet) -> Result<Controls> {
         false => None,
     };
     let leds = match G::LEDS {
-        true => Some(ctx.when(|ctx, boards: Led15093| on_leds::<G>(ctx, boards))?),
-        false => None,
+        Some((boards, states)) => Some(ctx.when_service(boards, move |ctx, boards| {
+            // What the game shows on them, as the boards say it: the number of a board among
+            // those that the cabinet has, then its lights. `led15093.updated` is `led.updated`.
+            let svc = ctx.provide(&format!("{}/led", G::FAMILY))?;
+            for state in states {
+                let name = state.split_once('.').map_or(*state, |(_, name)| name);
+                let (name, target) = (format!("led.{name}"), boards.target(state));
+                svc.reference(&name, target, RefTransform::Identity)?;
+            }
+            Ok(())
+        })?),
+        None => None,
     };
     Ok(Controls { io4, slider, leds })
 }
 
-/// The lights of the cabinet that are on its boards of model 15093, as the game sets them: the
-/// number of a board among those that the cabinet has, then R, G and B of each of its lights.
-fn on_leds<G: Game>(ctx: Ctx, boards: Led15093) -> Result<()> {
-    let svc = ctx.provide(&format!("{}/led", G::FAMILY))?;
-    svc.reference("led.updated", boards.target("led15093.updated"), RefTransform::Identity)
+/// The boards of model 15093, of the lights of CHUNITHM NEW and of O.N.G.E.K.I.
+const LED15093: (&str, &[&str]) = ("led15093", &["led15093.updated"]);
+/// The boards of model 15070, of the lights of maimai.
+const LED15070: (&str, &[&str]) =
+    ("led15070", &["led15070.fet.updated", "led15070.dc.updated", "led15070.gs.updated"]);
+
+/// The lamps that the cabinet of maimai has on its IO board, as states of the cabinet: the game
+/// sets outputs of the board, and which of them is which lamp is what the cabinet knows.
+///
+/// - `led.cam`, a byte: bit 0 the code reader of 1P, bit 1 that of 2P, bit 2 the ring of the
+///   camera, bit 3 its recording lamp.
+/// - `led.billboard`: R, G and B of the light above 1P, then of that above 2P.
+fn lamps(io4: Io4, svc: &srs_plugin::Export) -> Result<()> {
+    let cam = svc.state("led.cam", srs_plugin::MergeMode::Latest)?;
+    io4.on_gpio_changed(move |data| {
+        let &[a, b, ..] = data else { return };
+        let lit = [a & 0x20, a & 0x04, b & 0x80, b & 0x40];
+        cam.set(&[(0..4).filter(|&i| lit[i] != 0).fold(0, |all, i| all | 1 << i)]);
+    })?;
+    let billboard = svc.state("led.billboard", srs_plugin::MergeMode::Latest)?;
+    io4.state("io4.unique.changed")?.subscribe(false, move |u| {
+        if let Some(&[_, _, r1, r2, g1, g2, b1, b2, ..]) = u.data {
+            billboard.set(&[r1, g1, b1, r2, g2, b2]);
+        }
+    })?;
+    Ok(())
 }
 
 /// The controls of the cabinet that are on its IO board, which is `io4` here.
@@ -670,6 +713,9 @@ fn on_io4<G: Game>(ctx: Ctx, io4: Io4) -> Result<Handles> {
         None
     };
 
+    if G::LAMPS {
+        lamps(io4, &svc)?;
+    }
     Ok(Handles { active_low, lever_default })
 }
 
@@ -952,6 +998,27 @@ mod tests {
         assert_eq!(words(&board.poll().unwrap(), 29)[0], 0xF809);
         b1.set(false);
         assert_eq!(words(&board.poll().unwrap(), 29)[0], 0xF80D);
+    }
+
+    /// The game sets outputs of its IO board, and the cabinet says which lamp each is.
+    #[test]
+    fn the_lamps_of_maimai_are_what_the_game_sets_on_its_io_board() {
+        let (t, board, _g) = setup::<Mai2Game>();
+        let (_, user) = t.plugin_with("lights", &[], &["mai2/io"]);
+        let mai2 = user.service_as::<Mai2>().unwrap();
+        let (told, seen) = std::sync::mpsc::channel();
+        let (cam, billboard) = (told.clone(), told);
+        let _cam = mai2.on_cam(move |lit| _ = cam.send(vec![lit])).unwrap();
+        let _billboard = mai2
+            .on_billboard(move |lights| _ = billboard.send(lights.as_flattened().to_vec()))
+            .unwrap();
+        let next = || seen.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        // The code reader of 2P and the ring of the camera.
+        assert_eq!(board.write_report(&[0x10, 0x04, 0x04, 0x80]), 0);
+        assert_eq!(next(), [0b0110]);
+        // The red, green and blue of both lights above the players, each of 1P first.
+        assert_eq!(board.write_report(&[0x10, 0x41, 0, 0, 1, 2, 3, 4, 5, 6]), 0);
+        assert_eq!(next(), [1, 3, 5, 2, 4, 6]);
     }
 
     #[test]

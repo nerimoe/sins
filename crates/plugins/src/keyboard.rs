@@ -1200,6 +1200,8 @@ mod tests {
                     keep.push(exp.state("adc.0", MergeMode::Latest)?);
                     keep.push(exp.state("coin", MergeMode::Latest)?);
                     keep.push(exp.state("coin.add", MergeMode::Latest)?);
+                    keep.push(exp.state("io4.gpio.changed", MergeMode::Latest)?);
+                    keep.push(exp.state("io4.unique.changed", MergeMode::Latest)?);
                     exp.describe(
                         "coin",
                         &srs_plugin::control::Control::button().advanced().text("en", "Coin", ""),
