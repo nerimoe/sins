@@ -1185,18 +1185,6 @@ mod tests {
                             )?;
                         }
                     }
-                    exp.control(
-                        "test",
-                        exp.target("switch.0.9"),
-                        RefTransform::Identity,
-                        srs_plugin::control::Control::button().advanced().text("en", "Test", ""),
-                    )?;
-                    exp.control(
-                        "service",
-                        exp.target("switch.0.6"),
-                        RefTransform::Identity,
-                        srs_plugin::control::Control::button().advanced().text("en", "Service", ""),
-                    )?;
                     keep.push(exp.state("switches", MergeMode::Or)?);
                     keep.push(exp.state("active_low", MergeMode::Highest)?);
                     keep.push(exp.state("adc.0", MergeMode::Latest)?);
@@ -1394,8 +1382,8 @@ mod tests {
                 let exp = ctx.provide("io4")?;
                 let sw = exp.state("switch.0.2", MergeMode::Or)?;
                 exp.describe("switch.0.2", &srs_plugin::control::Control::button().advanced())?;
-                let test = exp.state("test", MergeMode::Or)?;
-                exp.describe("test", &srs_plugin::control::Control::button().advanced())?;
+                let test = exp.state("switch.0.9", MergeMode::Or)?;
+                exp.describe("switch.0.9", &srs_plugin::control::Control::button().advanced())?;
                 let coin = exp.state("coin", MergeMode::Latest)?;
                 exp.describe("coin", &srs_plugin::control::Control::button().advanced())?;
                 ctx.on_stop(move || drop((sw, test, coin)));
@@ -1408,7 +1396,7 @@ mod tests {
                 let exp = ctx.provide("cabinet")?;
                 exp.control(
                     "test",
-                    io4.target("test"),
+                    io4.target("switch.0.9"),
                     RefTransform::Identity,
                     srs_plugin::control::Control::button(),
                 )?;

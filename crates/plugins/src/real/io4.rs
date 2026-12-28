@@ -365,7 +365,7 @@ mod tests {
         assert_eq!(words(&seen, 29), raw, "as the board has them");
         assert_eq!(words(&seen, 25), [2 << 8, 0]);
         // It is a source of each of them, like any other.
-        assert!(game.test().unwrap().0.value(|d| d == Some(&[1][..])));
+        assert!(game.switch(0, 9).unwrap().0.value(|d| d == Some(&[1][..])));
 
         // The keyboard presses another button next to it.
         let key = game.switch(1, 2).unwrap();

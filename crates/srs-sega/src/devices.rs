@@ -356,16 +356,6 @@ impl Io4 {
         self.interface.state(&format!("switch.{group}.{bit}")).map(Button)
     }
 
-    /// Cabinet TEST switch (`switch.0.9`).
-    pub fn test(&self) -> Result<Button> {
-        self.interface.state("test").map(Button)
-    }
-
-    /// Cabinet SERVICE switch (`switch.0.6`).
-    pub fn service(&self) -> Result<Button> {
-        self.interface.state("service").map(Button)
-    }
-
     /// Raw 16-bit ADC channel `0..=7`.
     pub fn adc(&self, channel: usize) -> Result<Adc> {
         self.interface.state(&format!("adc.{channel}")).map(Adc)

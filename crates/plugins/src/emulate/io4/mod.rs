@@ -5,7 +5,7 @@ use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
 
 use srs_plugin::command::{Handlers, Request};
 use srs_plugin::control::Control;
-use srs_plugin::{config, Ctx, Export, Flow, Hook, MergeMode, RefTransform, Result, State};
+use srs_plugin::{config, Ctx, Export, Flow, Hook, MergeMode, Result, State};
 use srs_sega as builtin;
 
 use super::Emulator;
@@ -180,35 +180,6 @@ impl Emulator for Io4Board {
         }
         let bits: [[State; 16]; 2] = bits_vec.try_into().ok().unwrap();
 
-        // Standard cabinet operator switches on every SEGA cabinet.
-        let cabinet_group = &[("en", "Cabinet"), ("zh", "机台"), ("ja", "筐体")];
-        iface.control(
-            "test",
-            iface.target("switch.0.9"),
-            RefTransform::Identity,
-            Control::button()
-                .advanced()
-                .group("cabinet")
-                .group_texts(cabinet_group)
-                .order(0)
-                .text("en", "Test", "")
-                .text("zh", "测试", "")
-                .text("ja", "テスト", ""),
-        )?;
-        iface.control(
-            "service",
-            iface.target("switch.0.6"),
-            RefTransform::Identity,
-            Control::button()
-                .advanced()
-                .group("cabinet")
-                .group_texts(cabinet_group)
-                .order(1)
-                .text("en", "Service", "")
-                .text("zh", "服务", "")
-                .text("ja", "サービス", ""),
-        )?;
-
         let frame_hook = iface.hook("frame")?;
         let button_changed = iface.state("io4.button.changed", MergeMode::Latest)?;
         let coin_inserted = iface.state("io4.coin.inserted", MergeMode::Latest)?;
@@ -255,7 +226,7 @@ impl Emulator for Io4Board {
             &Control::button()
                 .advanced()
                 .group("cabinet")
-                .group_texts(cabinet_group)
+                .group_texts(&[("en", "Cabinet"), ("zh", "机台"), ("ja", "筐体")])
                 .order(2)
                 .text("en", "Insert coin", "")
                 .text("zh", "投币", "")
@@ -447,7 +418,7 @@ mod tests {
         mid_ctx
             .provide("mid")
             .unwrap()
-            .reference("st_ref", svc_iface.target("st"), RefTransform::Identity)
+            .reference("st_ref", svc_iface.target("st"), srs_plugin::RefTransform::Identity)
             .unwrap();
 
         let (_, user_ctx) = t.plugin_with("user", &[], &["mid"]);
@@ -509,7 +480,7 @@ mod tests {
 
         let sw = io4.switch(0, 2).unwrap();
         sw.set(true);
-        let _test = io4.test().unwrap();
+        let _test = io4.switch(0, 9).unwrap();
         _test.set(true);
         let _other = io4.switch(1, 4).unwrap();
         _other.set(true);

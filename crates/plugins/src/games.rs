@@ -820,8 +820,9 @@ impl Input {
             Self::Switch(Some(player), bit) if player < 2 && bit < 16 => {
                 Some(format!("switch.{player}.{bit}"))
             }
-            // The first of the two that the board has for itself.
-            Self::Switch(None, 0) => Some("test".into()),
+            // The first of the two that the board has for itself, which amdaemon reads where the
+            // tenth switch of the first player would be.
+            Self::Switch(None, 0) => Some("switch.0.9".into()),
             Self::Analog(channel) if channel < 8 => Some(format!("adc.{channel}")),
             _ => None,
         }
@@ -1758,7 +1759,7 @@ mod tests {
         assert_eq!(member(Some(0), "button_04").as_deref(), Some("switch.0.15"));
         assert_eq!(member(Some(1), "select").as_deref(), Some("switch.1.4"));
         // The switches of the board itself, and those of the players that are of the cabinet.
-        assert_eq!(member(None, "test").as_deref(), Some("test"));
+        assert_eq!(member(None, "test").as_deref(), Some("switch.0.9"));
         assert_eq!(member(None, "service").as_deref(), Some("switch.0.6"));
         assert_eq!(member(Some(0), "test"), None);
         assert_eq!(member(Some(2), "button_01"), None);
