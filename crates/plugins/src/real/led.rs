@@ -367,7 +367,6 @@ impl<B: Boards> Plugin for RealLed<B> {
             known.store(units.fold(0, |all, (unit, _)| all | 1 << unit), Ordering::Release);
             let _ = changed.send(Wake::Again);
         };
-        learn();
         real.on_attached(learn)?;
         let heard = wake.clone();
         commands.on_done(move |done| {

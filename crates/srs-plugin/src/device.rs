@@ -301,9 +301,11 @@ impl Real {
         all.into_iter().filter_map(ours).collect()
     }
 
-    /// Runs `f` whenever [`Self::attached`] may give something else.
+    /// Runs `f` with what [`Self::attached`] gives now, and whenever it may give something
+    /// else: who asks first and has `f` run afterwards misses what changes in between, which
+    /// comes of what the plugin itself has just [said](Self::speaks).
     pub fn on_attached(&self, f: impl Fn() + Send + Sync + 'static) -> Result<Subscription> {
-        self.iface.state("attached")?.subscribe(false, move |_| f())
+        self.iface.state("attached")?.subscribe(true, move |_| f())
     }
 }
 

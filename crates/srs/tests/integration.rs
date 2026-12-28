@@ -595,10 +595,16 @@ fn fake_game_late_dll() {
 #[ignore]
 fn fake_game_lights() {
     let board = open_device(r"\\.\COM21");
-    // To the board from the host: three bytes for command 0x39, and their sum.
-    write_bytes(&board, &[0xE0, 0x11, 0x01, 0x04, 0x39, 1, 2, 3, 0x55]);
-    // The plugins hear of it afterwards.
-    std::thread::sleep(Duration::from_millis(500));
+    // A game sets its lights all the time, and a plugin hears of what is sent while it runs: the
+    // one for the real boards may start after the game. Once it has heard, it looks for the
+    // board, which the log of srs.exe says, in this folder.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !std::fs::read_to_string("srs.log").unwrap_or_default().contains("led_1p is not there") {
+        assert!(Instant::now() < deadline, "the real board was never looked for");
+        // To the board from the host: three bytes for command 0x39, and their sum.
+        write_bytes(&board, &[0xE0, 0x11, 0x01, 0x04, 0x39, 1, 2, 3, 0x55]);
+        std::thread::sleep(Duration::from_millis(5));
+    }
 }
 
 /// Writes a file over a longer one, as programs do that go by what Windows says of a file that

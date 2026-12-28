@@ -238,7 +238,6 @@ impl Plugin for RealIo4 {
         let wanted = Arc::new(AtomicBool::new(false));
         let known = wanted.clone();
         let learn = move || known.store(!real.attached("io4").is_empty(), Ordering::Release);
-        learn();
         real.on_attached(learn)?;
 
         let inputs: Arc<Mutex<Option<Inputs>>> = Arc::default();
