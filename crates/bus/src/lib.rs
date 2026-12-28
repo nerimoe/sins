@@ -34,7 +34,7 @@ pub use plugin::{Entered, HandleToken, Plugin, PluginOrder};
 
 /// The name that the members of the service `service` are known under, to players and plugins:
 /// its own, up to a `/` in it. What follows the `/` tells apart services that have their members
-/// under one name, each of them there on its own: `mai2/io4` has `mai2.test`. The bus itself
+/// under one name, each of them there on its own: `cabinet/io` has `cabinet.test`. The bus itself
 /// tells services by their whole names.
 pub fn known_as(service: &str) -> &str {
     service.split_once('/').map_or(service, |(name, _)| name)
