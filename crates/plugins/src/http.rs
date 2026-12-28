@@ -1725,6 +1725,8 @@ fn control_kind_str(kind: ControlKind) -> &'static str {
         ControlKind::Pressure => "pressure",
         ControlKind::Axis => "axis",
         ControlKind::Analog => "analog",
+        ControlKind::Lamp => "lamp",
+        ControlKind::Colors => "colors",
     }
 }
 
@@ -1764,6 +1766,8 @@ fn texts_json(texts: &[srs_plugin::settings::Text]) -> Value {
 fn control_json(ctrl: &Control) -> Value {
     json!({
         "kind": control_kind_str(ctrl.kind),
+        // What the game sets, and nothing for anybody else to set.
+        "output": ctrl.kind.is_output(),
         "level": level_str(ctrl.level),
         "group": ctrl.group,
         "group_texts": texts_json(&ctrl.group_texts),
@@ -1879,6 +1883,9 @@ fn encode_payload(bytes: &[u8], control: Option<&Control>) -> Value {
         ControlKind::Pressure => bytes.first().map(|&b| json!(b)),
         ControlKind::Axis => bytes.get(..2).map(|b| json!(i16::from_le_bytes([b[0], b[1]]))),
         ControlKind::Analog => bytes.get(..2).map(|b| json!(u16::from_le_bytes([b[0], b[1]]))),
+        ControlKind::Lamp => bytes.first().map(|&b| json!(u8::from(b != 0))),
+        // Each light as `[R, G, B]`.
+        ControlKind::Colors => Some(json!(bytes.as_chunks::<3>().0)),
     });
     let mut map = serde_json::Map::new();
     map.insert("hex".into(), json!(hex));
@@ -1893,12 +1900,16 @@ fn encode_payload(bytes: &[u8], control: Option<&Control>) -> Value {
 }
 
 fn decode_control_input(control: &Control, body: &Value) -> std::result::Result<Vec<u8>, String> {
+    if control.kind.is_output() {
+        return Err("it is what the game sets, and nothing to set".into());
+    }
     if let Some(hex_str) = body.get("hex").and_then(Value::as_str) {
         let bytes = parse_hex(hex_str)?;
         let ok = match control.kind {
             ControlKind::Button => bytes.len() == 1 && (bytes[0] == 0 || bytes[0] == 1),
             ControlKind::Pressure => bytes.len() == 1,
             ControlKind::Axis | ControlKind::Analog => bytes.len() == 2,
+            ControlKind::Lamp | ControlKind::Colors => false,
         };
         if !ok {
             return Err(format!("hex payload length/value invalid for {:?}", control.kind));
@@ -1934,6 +1945,7 @@ fn decode_control_input(control: &Control, body: &Value) -> std::result::Result<
             Some(n) if n <= u16::MAX as u64 => Ok((n as u16).to_le_bytes().to_vec()),
             _ => Err("analog expects integer 'value' in 0..=65535".into()),
         },
+        ControlKind::Lamp | ControlKind::Colors => unreachable!("refused above"),
     }
 }
 

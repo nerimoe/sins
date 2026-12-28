@@ -8,6 +8,9 @@
 //! of the cabinet whichever device it is: `mai2.test`, `chuni.slider.1.up`. Both CHUNITHMs have
 //! one cabinet, and so one name for its controls.
 
+use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::Arc;
+
 use srs_plugin::{Import, Interface, Result, State, Subscription};
 
 use crate::devices::Button;
@@ -47,6 +50,16 @@ impl Cabinet {
     /// `Io4::insert_coin` sets it.
     pub fn coins(&self, label: &str) -> Result<State> {
         self.interface.state_as("coin.add", label)
+    }
+
+    /// The game takes coins or no longer does (`coin.block`): true while it takes none, which is
+    /// when a cabinet holds them back. An error on a cabinet whose game has no such output.
+    pub fn on_coin_block(&self, f: impl Fn(bool) + Send + Sync + 'static) -> Result<Subscription> {
+        self.interface.state("coin.block")?.subscribe(false, move |u| {
+            if let Some(&[blocked, ..]) = u.data {
+                f(blocked != 0);
+            }
+        })
     }
 }
 
@@ -149,14 +162,33 @@ impl Mai2 {
         self.button("p2_select")
     }
 
-    /// The lamps at the camera and the code readers change (`led.cam`): bit 0 is the code reader
-    /// of 1P, bit 1 that of 2P, bit 2 the ring of the camera and bit 3 its recording lamp.
-    pub fn on_cam(&self, f: impl Fn(u8) + Send + Sync + 'static) -> Result<Subscription> {
-        self.interface.state("led.cam")?.subscribe(false, move |u| {
-            if let Some(&[lit, ..]) = u.data {
-                f(lit);
-            }
-        })
+    /// The lamps at the code readers and the camera, a byte each, 1 while it is on: that of the
+    /// code reader of 1P, that of 2P, the ring of the camera and its recording lamp.
+    pub const CAM_LAMPS: [&'static str; 4] =
+        ["led.reader.1p", "led.reader.2p", "led.camera.ring", "led.camera.rec"];
+
+    /// One of the lamps at the camera and the code readers changes ([`Self::CAM_LAMPS`]): all of
+    /// them as bits, bit 0 the first, as a legacy IO DLL takes them. One that the cabinet does
+    /// not have stays off.
+    pub fn on_cam(&self, f: impl Fn(u8) + Send + Sync + 'static) -> Result<Vec<Subscription>> {
+        let (lit, f) = (Arc::new(AtomicU8::new(0)), Arc::new(f));
+        let mut all = Vec::new();
+        for (bit, name) in Self::CAM_LAMPS.into_iter().enumerate() {
+            let Ok(lamp) = self.interface.state(name) else { continue };
+            let (lit, f) = (lit.clone(), f.clone());
+            all.push(lamp.subscribe(false, move |u| {
+                let on = u.data.and_then(|data| data.first()).is_some_and(|&on| on != 0);
+                let before = match on {
+                    true => lit.fetch_or(1 << bit, Ordering::AcqRel),
+                    false => lit.fetch_and(!(1 << bit), Ordering::AcqRel),
+                };
+                let now = if on { before | 1 << bit } else { before & !(1 << bit) };
+                if now != before {
+                    f(now);
+                }
+            })?);
+        }
+        Ok(all)
     }
 
     /// The lights above the players change (`led.billboard`): R, G and B of that above 1P, then

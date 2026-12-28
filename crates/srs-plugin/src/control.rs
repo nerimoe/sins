@@ -3,7 +3,9 @@
 //! The bus treats member descriptors as opaque bytes. Standard controls use a compact binary
 //! format (`"SRSC\x01"`) so UI panels, input mappers, and CLI inspectors can discover controls,
 //! payload formats, grouping, ordering, visibility levels, and i18n labels without hard-coding
-//! game tables. What a later version says more comes after what is here, and whoever does not
+//! game tables. A control is what plugins set for the game to read, a button or a lever; what
+//! the game sets for plugins to read, a lamp or the colors of lights, is described the same way,
+//! and its kind says that it is one of these, see [`ControlKind::is_output`]. What a later version says more comes after what is here, and whoever does not
 //! know it leaves it; what is here stays as it is:
 //!
 //! ```text
@@ -11,7 +13,8 @@
 //! 0       4      magic = b"SRSC"
 //! 4       1      version = 1
 //! 5       1      kind: 0=Button(u8 0/1), 1=Pressure(u8 0..=255), 2=Axis(i16 LE),
-//!                      3=Analog(u16 LE)
+//!                      3=Analog(u16 LE); and of what the game sets, for plugins to read:
+//!                      4=Lamp(u8 0/1), 5=Colors(R, G, B of each light)
 //! 6       1      level: 0=Normal, 1=Advanced, 2=Hidden
 //! 7       2      order: u16 LE
 //! 9       1      group_len: u8, followed by UTF-8 group bytes
@@ -39,6 +42,11 @@ pub enum ControlKind {
     Axis = 2,
     /// `State`: `u16` little-endian (`0..=65535`).
     Analog = 3,
+    /// `State` that the game sets: `u8`, `1` while it is on and `0` while it is off. A lamp, or
+    /// whatever else the game switches.
+    Lamp = 4,
+    /// `State` that the game sets: R, G and B of each light, a byte each.
+    Colors = 5,
 }
 
 impl ControlKind {
@@ -48,8 +56,16 @@ impl ControlKind {
             1 => Some(Self::Pressure),
             2 => Some(Self::Axis),
             3 => Some(Self::Analog),
+            4 => Some(Self::Lamp),
+            5 => Some(Self::Colors),
             _ => None,
         }
+    }
+
+    /// Whether it is what the game sets, for plugins to read, and not what plugins set for the
+    /// game: nobody but who has it sets it.
+    pub fn is_output(self) -> bool {
+        matches!(self, Self::Lamp | Self::Colors)
     }
 }
 
@@ -90,6 +106,14 @@ impl Control {
 
     pub fn analog() -> Self {
         Self::new(ControlKind::Analog)
+    }
+
+    pub fn lamp() -> Self {
+        Self::new(ControlKind::Lamp)
+    }
+
+    pub fn colors() -> Self {
+        Self::new(ControlKind::Colors)
     }
 
     pub fn text(mut self, lang: &str, name: &str, doc: &str) -> Self {
@@ -263,7 +287,7 @@ mod tests {
             .text("zh", "摇杆", "机台摇杆");
         let bytes = orig.encode();
         assert_eq!(&bytes[..5], b"SRSC\x01");
-        assert_eq!(Control::decode(&bytes), Some(orig));
+        assert_eq!(Control::decode(&bytes), Some(orig.clone()));
         assert_eq!(Control::decode(b"bad"), None);
 
         let with_group_texts = Control::button()
@@ -277,5 +301,11 @@ mod tests {
         // What a later one says more is after it.
         bytes.extend([7, 7, 7]);
         assert_eq!(Control::decode(&bytes), Some(with_group_texts));
+
+        // What the game sets is described the same way, and told from what plugins set.
+        let lamp = Control::lamp().group("lights").text("en", "Camera ring light", "");
+        assert_eq!(Control::decode(&lamp.encode()), Some(lamp.clone()));
+        assert!(lamp.kind.is_output() && Control::colors().kind.is_output());
+        assert!(!orig.kind.is_output() && !Control::button().kind.is_output());
     }
 }

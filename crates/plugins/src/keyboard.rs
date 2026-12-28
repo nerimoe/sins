@@ -1144,6 +1144,17 @@ mod tests {
                     Ok(())
                 });
             }),
+            builtin_spec(|reg| {
+                reg.name("mock.amdaemon").provides("amdaemon").on_init(|ctx| {
+                    let exp = ctx.provide("amdaemon")?;
+                    let mut keep = vec![exp.state("settings", MergeMode::Latest)?];
+                    for name in ["files", "change"] {
+                        keep.push(exp.state(name, MergeMode::Highest)?);
+                    }
+                    ctx.on_stop(move || drop(keep));
+                    Ok(())
+                });
+            }),
             builtin_spec(move |reg| {
                 let places = places.clone();
                 reg.name("mock.launch").provides("launch").on_init(move |ctx| {
@@ -1242,12 +1253,19 @@ mod tests {
 
         // The controls of each game in turn, as `[srs.platform] game` names it: a cabinet is of
         // one game at a time, and what every cabinet has is of whichever that is.
-        let (_, viewer) = t.plugin_with("viewer", &[], &["srs"]);
+        let (_, viewer) = t.plugin_with("viewer", &[], &["srs", "amdaemon"]);
         let wanted = viewer.service("srs").unwrap().state("platform.game").unwrap();
+        // Where the controls are on the IO board is what the files of the game for amdaemon say.
+        let settings = viewer.service("amdaemon").unwrap().state("settings").unwrap();
         let graph = viewer.graph();
         let mut members: Vec<MemberInfo> = Vec::new();
         let games = [("mai2", "mai2.p1_button1"), ("mu3", "mu3.left1"), ("chusan", "chuni.ir1")];
         for (game, has) in games {
+            let files = match game {
+                "mai2" => games::files::MAI2,
+                _ => games::files::CHUSAN,
+            };
+            settings.set(files.as_bytes());
             wanted.set(game.as_bytes());
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
             let now = loop {

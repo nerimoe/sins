@@ -13,6 +13,9 @@
 //!   controls have one name, that of the first. What every cabinet has, `test`, `service` and
 //!   the coins, has one name in all of them: the plugin of each game has these in `cabinet/io`
 //!   (`cabinet.test`), on the board that its cabinet has them on.
+//! - Which switch of the IO board each of them is, it does not know: the game has a name for
+//!   each, and its files for amdaemon say where on the board that is, see [`Wiring`]. The plugin
+//!   knows what the game calls them, how they read while pressed and what they are to a player.
 //! - Which devices it has beyond those of every cabinet, and where (to `devices`), its DIP
 //!   switches (to `srs`), what amdaemon needs changed for it to run outside a shop (to
 //!   `amdaemon`), and whether the game talks to devices itself (to `launch`).
@@ -26,8 +29,12 @@ use srs_plugin::device::{Declared, Devices, Transport};
 use srs_plugin::game::{self, Place};
 use srs_plugin::plugin::register;
 use srs_plugin::srs::{DipSwitch, Display, Srs};
+use std::sync::{Arc, Mutex};
+
+use serde_json::Value as Json;
 use srs_plugin::{
-    config, Ctx, Import, Interface, Plugin, RefTransform, Registrar, Result, State, When,
+    config, Ctx, Export, Import, Interface, MergeMode, Plugin, RefTransform, Registrar, Result,
+    State, Subscription, When,
 };
 use srs_sega::games::ChuniSlider;
 use srs_sega::{Adc, Io4, Slider};
@@ -41,6 +48,9 @@ trait Game {
     /// its IO board. The name of the game, unless the game has the cabinet of another.
     const CONTROLS: &'static str;
     const BUTTONS: &'static [ButtonSpec];
+    /// Where on the IO board all of that is, for a game that has no files for amdaemon to say
+    /// it, written as these have it.
+    const WIRING: Option<&'static str> = None;
     /// Whether there is a lever, like that of O.N.G.E.K.I.
     const LEVER: bool = false;
     /// Whether there is a slider, like that of CHUNITHM.
@@ -50,7 +60,7 @@ trait Game {
     /// the body of maimai. They are in a service of the name of the game, `<game>/led`, as what
     /// they light is of that game alone.
     const LEDS: Option<(&'static str, &'static [&'static str])> = None;
-    /// What tells the lamps that the cabinet has on its IO board from the outputs of that board
+    /// What tells the lights that the cabinet has on its IO board from the outputs of that board
     /// which the game sets, as states of `<cabinet>/io`: see [`mai2_lamps`] and [`mu3_lamps`].
     const LAMPS: Option<Lamps> = None;
     /// The name of the game, as `GAME` of the plugin has it.
@@ -125,6 +135,17 @@ impl Import for Launch {
     }
 }
 
+/// `amdaemon`, likewise.
+#[derive(Clone, Copy)]
+struct Amdaemon(Interface);
+
+impl Import for Amdaemon {
+    const INTERFACE: &'static str = "amdaemon";
+    fn new(interface: Interface) -> Result<Self> {
+        Ok(Self(interface))
+    }
+}
+
 /// The files for amdaemon that the games of ALLS come with.
 const AMDAEMON_FILES: &[&str] = &["config_common.json", "config_server.json", "config_client.json"];
 /// Those of CHUNITHM, which has two kinds of cabinet.
@@ -162,6 +183,9 @@ macro_rules! game {
     };
     (@flag LAMPS = $lamps:expr) => {
         const LAMPS: Option<Lamps> = Some($lamps);
+    };
+    (@flag WIRING = $wiring:expr) => {
+        const WIRING: Option<&'static str> = Some($wiring);
     };
     (@flag $flag:ident) => {
         const $flag: bool = true;
@@ -290,7 +314,8 @@ game!(
     },
     LEVER,
     LEDS = LED15093,
-    LAMPS = mu3_lamps
+    LAMPS = mu3_lamps,
+    WIRING = MU3_WIRING
 );
 game!(
     ChusanGame,
@@ -344,7 +369,8 @@ game!(
             reader: Some(1),
             shows: Shows::D3d9,
         }
-    }
+    },
+    WIRING = CHUNI_WIRING
 );
 
 config! {
@@ -408,8 +434,10 @@ const GROUP_LEVER: GroupTexts = &[("en", "Lever"), ("zh", "摇杆"), ("ja", "レ
 
 struct ButtonSpec {
     name: &'static str,
-    group: usize,
-    bit: u8,
+    /// Whose it is to the game, the first player being 0, and what the game calls it: by these
+    /// the files for amdaemon say where it is.
+    player: usize,
+    id: &'static str,
     active_low: bool,
     section: &'static str,
     section_texts: GroupTexts,
@@ -420,11 +448,11 @@ struct ButtonSpec {
 }
 
 macro_rules! btn {
-    ($name:literal, $group:expr, $bit:expr, $al:expr, $sec:literal, $sec_texts:expr, $ord:expr, $en:literal, $zh:literal, $ja:literal) => {
+    ($name:literal, $player:expr, $id:literal, $al:expr, $sec:literal, $sec_texts:expr, $ord:expr, $en:literal, $zh:literal, $ja:literal) => {
         ButtonSpec {
             name: $name,
-            group: $group,
-            bit: $bit,
+            player: $player,
+            id: $id,
             active_low: $al,
             section: $sec,
             section_texts: $sec_texts,
@@ -437,56 +465,429 @@ macro_rules! btn {
 }
 
 const MAI2_BUTTONS: &[ButtonSpec] = &[
-    btn!("p1_button1", 0, 2, true, "1P", GROUP_1P, 0, "P1 Button 1", "1P 按键 1", "1P ボタン 1"),
-    btn!("p1_button2", 0, 3, true, "1P", GROUP_1P, 1, "P1 Button 2", "1P 按键 2", "1P ボタン 2"),
-    btn!("p1_button3", 0, 0, true, "1P", GROUP_1P, 2, "P1 Button 3", "1P 按键 3", "1P ボタン 3"),
-    btn!("p1_button4", 0, 15, true, "1P", GROUP_1P, 3, "P1 Button 4", "1P 按键 4", "1P ボタン 4"),
-    btn!("p1_button5", 0, 14, true, "1P", GROUP_1P, 4, "P1 Button 5", "1P 按键 5", "1P ボタン 5"),
-    btn!("p1_button6", 0, 13, true, "1P", GROUP_1P, 5, "P1 Button 6", "1P 按键 6", "1P ボタン 6"),
-    btn!("p1_button7", 0, 12, true, "1P", GROUP_1P, 6, "P1 Button 7", "1P 按键 7", "1P ボタン 7"),
-    btn!("p1_button8", 0, 11, true, "1P", GROUP_1P, 7, "P1 Button 8", "1P 按键 8", "1P ボタン 8"),
-    btn!("p1_select", 0, 1, false, "1P", GROUP_1P, 8, "P1 Select", "1P 选择键", "1P セレクト"),
-    btn!("p2_button1", 1, 2, true, "2P", GROUP_2P, 9, "P2 Button 1", "2P 按键 1", "2P ボタン 1"),
-    btn!("p2_button2", 1, 3, true, "2P", GROUP_2P, 10, "P2 Button 2", "2P 按键 2", "2P ボタン 2"),
-    btn!("p2_button3", 1, 0, true, "2P", GROUP_2P, 11, "P2 Button 3", "2P 按键 3", "2P ボタン 3"),
-    btn!("p2_button4", 1, 15, true, "2P", GROUP_2P, 12, "P2 Button 4", "2P 按键 4", "2P ボタン 4"),
-    btn!("p2_button5", 1, 14, true, "2P", GROUP_2P, 13, "P2 Button 5", "2P 按键 5", "2P ボタン 5"),
-    btn!("p2_button6", 1, 13, true, "2P", GROUP_2P, 14, "P2 Button 6", "2P 按键 6", "2P ボタン 6"),
-    btn!("p2_button7", 1, 12, true, "2P", GROUP_2P, 15, "P2 Button 7", "2P 按键 7", "2P ボタン 7"),
-    btn!("p2_button8", 1, 11, true, "2P", GROUP_2P, 16, "P2 Button 8", "2P 按键 8", "2P ボタン 8"),
-    btn!("p2_select", 1, 4, false, "2P", GROUP_2P, 17, "P2 Select", "2P 选择键", "2P セレクト"),
+    btn!(
+        "p1_button1",
+        0,
+        "button_01",
+        true,
+        "1P",
+        GROUP_1P,
+        0,
+        "P1 Button 1",
+        "1P 按键 1",
+        "1P ボタン 1"
+    ),
+    btn!(
+        "p1_button2",
+        0,
+        "button_02",
+        true,
+        "1P",
+        GROUP_1P,
+        1,
+        "P1 Button 2",
+        "1P 按键 2",
+        "1P ボタン 2"
+    ),
+    btn!(
+        "p1_button3",
+        0,
+        "button_03",
+        true,
+        "1P",
+        GROUP_1P,
+        2,
+        "P1 Button 3",
+        "1P 按键 3",
+        "1P ボタン 3"
+    ),
+    btn!(
+        "p1_button4",
+        0,
+        "button_04",
+        true,
+        "1P",
+        GROUP_1P,
+        3,
+        "P1 Button 4",
+        "1P 按键 4",
+        "1P ボタン 4"
+    ),
+    btn!(
+        "p1_button5",
+        0,
+        "button_05",
+        true,
+        "1P",
+        GROUP_1P,
+        4,
+        "P1 Button 5",
+        "1P 按键 5",
+        "1P ボタン 5"
+    ),
+    btn!(
+        "p1_button6",
+        0,
+        "button_06",
+        true,
+        "1P",
+        GROUP_1P,
+        5,
+        "P1 Button 6",
+        "1P 按键 6",
+        "1P ボタン 6"
+    ),
+    btn!(
+        "p1_button7",
+        0,
+        "button_07",
+        true,
+        "1P",
+        GROUP_1P,
+        6,
+        "P1 Button 7",
+        "1P 按键 7",
+        "1P ボタン 7"
+    ),
+    btn!(
+        "p1_button8",
+        0,
+        "button_08",
+        true,
+        "1P",
+        GROUP_1P,
+        7,
+        "P1 Button 8",
+        "1P 按键 8",
+        "1P ボタン 8"
+    ),
+    btn!(
+        "p1_select",
+        0,
+        "select",
+        false,
+        "1P",
+        GROUP_1P,
+        8,
+        "P1 Select",
+        "1P 选择键",
+        "1P セレクト"
+    ),
+    btn!(
+        "p2_button1",
+        1,
+        "button_01",
+        true,
+        "2P",
+        GROUP_2P,
+        9,
+        "P2 Button 1",
+        "2P 按键 1",
+        "2P ボタン 1"
+    ),
+    btn!(
+        "p2_button2",
+        1,
+        "button_02",
+        true,
+        "2P",
+        GROUP_2P,
+        10,
+        "P2 Button 2",
+        "2P 按键 2",
+        "2P ボタン 2"
+    ),
+    btn!(
+        "p2_button3",
+        1,
+        "button_03",
+        true,
+        "2P",
+        GROUP_2P,
+        11,
+        "P2 Button 3",
+        "2P 按键 3",
+        "2P ボタン 3"
+    ),
+    btn!(
+        "p2_button4",
+        1,
+        "button_04",
+        true,
+        "2P",
+        GROUP_2P,
+        12,
+        "P2 Button 4",
+        "2P 按键 4",
+        "2P ボタン 4"
+    ),
+    btn!(
+        "p2_button5",
+        1,
+        "button_05",
+        true,
+        "2P",
+        GROUP_2P,
+        13,
+        "P2 Button 5",
+        "2P 按键 5",
+        "2P ボタン 5"
+    ),
+    btn!(
+        "p2_button6",
+        1,
+        "button_06",
+        true,
+        "2P",
+        GROUP_2P,
+        14,
+        "P2 Button 6",
+        "2P 按键 6",
+        "2P ボタン 6"
+    ),
+    btn!(
+        "p2_button7",
+        1,
+        "button_07",
+        true,
+        "2P",
+        GROUP_2P,
+        15,
+        "P2 Button 7",
+        "2P 按键 7",
+        "2P ボタン 7"
+    ),
+    btn!(
+        "p2_button8",
+        1,
+        "button_08",
+        true,
+        "2P",
+        GROUP_2P,
+        16,
+        "P2 Button 8",
+        "2P 按键 8",
+        "2P ボタン 8"
+    ),
+    btn!(
+        "p2_select",
+        1,
+        "select",
+        false,
+        "2P",
+        GROUP_2P,
+        17,
+        "P2 Select",
+        "2P 选择键",
+        "2P セレクト"
+    ),
 ];
 
 const MU3_BUTTONS: &[ButtonSpec] = &[
-    btn!("left1", 0, 0, false, "1P", GROUP_1P, 0, "Left 1", "左 1", "左 1"),
-    btn!("left2", 0, 5, false, "1P", GROUP_1P, 1, "Left 2", "左 2", "左 2"),
-    btn!("left3", 0, 4, false, "1P", GROUP_1P, 2, "Left 3", "左 3", "左 3"),
-    btn!("right1", 0, 1, false, "1P", GROUP_1P, 3, "Right 1", "右 1", "右 1"),
-    btn!("right2", 1, 0, false, "1P", GROUP_1P, 4, "Right 2", "右 2", "右 2"),
-    btn!("right3", 0, 15, false, "1P", GROUP_1P, 5, "Right 3", "右 3", "右 3"),
-    btn!("left_side", 1, 15, true, "1P", GROUP_1P, 6, "Left Side", "左侧键", "左サイド"),
-    btn!("right_side", 0, 14, true, "1P", GROUP_1P, 7, "Right Side", "右侧键", "右サイド"),
-    btn!("left_menu", 1, 14, false, "1P", GROUP_1P, 8, "Left Menu", "左菜单", "左メニュー"),
-    btn!("right_menu", 0, 13, false, "1P", GROUP_1P, 9, "Right Menu", "右菜单", "右メニュー"),
+    btn!("left1", 0, "left1", false, "1P", GROUP_1P, 0, "Left 1", "左 1", "左 1"),
+    btn!("left2", 0, "left2", false, "1P", GROUP_1P, 1, "Left 2", "左 2", "左 2"),
+    btn!("left3", 0, "left3", false, "1P", GROUP_1P, 2, "Left 3", "左 3", "左 3"),
+    btn!("right1", 0, "right1", false, "1P", GROUP_1P, 3, "Right 1", "右 1", "右 1"),
+    btn!("right2", 0, "right2", false, "1P", GROUP_1P, 4, "Right 2", "右 2", "右 2"),
+    btn!("right3", 0, "right3", false, "1P", GROUP_1P, 5, "Right 3", "右 3", "右 3"),
+    btn!("left_side", 0, "left_side", true, "1P", GROUP_1P, 6, "Left Side", "左侧键", "左サイド"),
+    btn!(
+        "right_side",
+        0,
+        "right_side",
+        true,
+        "1P",
+        GROUP_1P,
+        7,
+        "Right Side",
+        "右侧键",
+        "右サイド"
+    ),
+    btn!(
+        "left_menu",
+        0,
+        "left_menu",
+        false,
+        "1P",
+        GROUP_1P,
+        8,
+        "Left Menu",
+        "左菜单",
+        "左メニュー"
+    ),
+    btn!(
+        "right_menu",
+        0,
+        "right_menu",
+        false,
+        "1P",
+        GROUP_1P,
+        9,
+        "Right Menu",
+        "右菜单",
+        "右メニュー"
+    ),
 ];
 
 const CHUNI_IR_BUTTONS: &[ButtonSpec] = &[
-    btn!("ir1", 0, 13, true, "ir", GROUP_IR, 0, "AIR 1", "红外 1", "AIR 1"),
-    btn!("ir2", 1, 13, true, "ir", GROUP_IR, 1, "AIR 2", "红外 2", "AIR 2"),
-    btn!("ir3", 0, 12, true, "ir", GROUP_IR, 2, "AIR 3", "红外 3", "AIR 3"),
-    btn!("ir4", 1, 12, true, "ir", GROUP_IR, 3, "AIR 4", "红外 4", "AIR 4"),
-    btn!("ir5", 0, 11, true, "ir", GROUP_IR, 4, "AIR 5", "红外 5", "AIR 5"),
-    btn!("ir6", 1, 11, true, "ir", GROUP_IR, 5, "AIR 6", "红外 6", "AIR 6"),
+    btn!("ir1", 0, "photo_sensor_6", true, "ir", GROUP_IR, 0, "AIR 1", "红外 1", "AIR 1"),
+    btn!("ir2", 0, "photo_sensor_5", true, "ir", GROUP_IR, 1, "AIR 2", "红外 2", "AIR 2"),
+    btn!("ir3", 0, "photo_sensor_4", true, "ir", GROUP_IR, 2, "AIR 3", "红外 3", "AIR 3"),
+    btn!("ir4", 0, "photo_sensor_3", true, "ir", GROUP_IR, 3, "AIR 4", "红外 4", "AIR 4"),
+    btn!("ir5", 0, "photo_sensor_2", true, "ir", GROUP_IR, 4, "AIR 5", "红外 5", "AIR 5"),
+    btn!("ir6", 0, "photo_sensor_1", true, "ir", GROUP_IR, 5, "AIR 6", "红外 6", "AIR 6"),
 ];
 
-fn active_low_mask(specs: &[ButtonSpec]) -> [u16; 2] {
-    let mut masks = [0u16; 2];
-    for spec in specs {
-        if spec.active_low {
-            masks[spec.group] |= 1 << spec.bit;
+/// Where the controls of O.N.G.E.K.I. are on its IO board. The game has files for amdaemon that
+/// say it, by names of its own, which were not at hand: these are the names of srs, and where the
+/// controls were found to be.
+const MU3_WIRING: &str = r#"{"input": {
+    "system": [
+        {"id": "test", "type": "usb_switch", "usb_player": -1, "index": 0},
+        {"id": "service", "type": "usb_switch", "usb_player": 0, "index": 6}
+    ],
+    "players": [[
+        {"id": "left1", "type": "usb_switch", "usb_player": 0, "index": 0},
+        {"id": "left2", "type": "usb_switch", "usb_player": 0, "index": 5},
+        {"id": "left3", "type": "usb_switch", "usb_player": 0, "index": 4},
+        {"id": "right1", "type": "usb_switch", "usb_player": 0, "index": 1},
+        {"id": "right2", "type": "usb_switch", "usb_player": 1, "index": 0},
+        {"id": "right3", "type": "usb_switch", "usb_player": 0, "index": 15},
+        {"id": "left_side", "type": "usb_switch", "usb_player": 1, "index": 15},
+        {"id": "right_side", "type": "usb_switch", "usb_player": 0, "index": 14},
+        {"id": "left_menu", "type": "usb_switch", "usb_player": 1, "index": 14},
+        {"id": "right_menu", "type": "usb_switch", "usb_player": 0, "index": 13},
+        {"id": "lever", "type": "usb_analog", "index": 0}
+    ]]
+}}"#;
+
+/// Where the controls of the first CHUNITHM are, which has no amdaemon and so no files for it:
+/// as those of CHUNITHM NEW have it, whose cabinet it is.
+const CHUNI_WIRING: &str = r#"{"input": {
+    "system": [
+        {"id": "test", "type": "usb_switch", "usb_player": -1, "index": 0},
+        {"id": "service", "type": "usb_switch", "usb_player": 0, "index": 6}
+    ],
+    "players": [[
+        {"id": "photo_sensor_6", "type": "usb_switch", "usb_player": 0, "index": 13},
+        {"id": "photo_sensor_5", "type": "usb_switch", "usb_player": 1, "index": 13},
+        {"id": "photo_sensor_4", "type": "usb_switch", "usb_player": 0, "index": 12},
+        {"id": "photo_sensor_3", "type": "usb_switch", "usb_player": 1, "index": 12},
+        {"id": "photo_sensor_2", "type": "usb_switch", "usb_player": 0, "index": 11},
+        {"id": "photo_sensor_1", "type": "usb_switch", "usb_player": 1, "index": 11}
+    ]]
+}}"#;
+
+/// Which switch of the IO board is which button, and which of its outputs is which lamp: the
+/// game knows each by a name, and its files for amdaemon say where on the board that is (`input`
+/// and `output` in them). They say neither how a switch reads while it is pressed nor what it is
+/// to a player, which is what the plugin of the game knows.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct Wiring {
+    /// Each with the list that it is in, that of a player or else `system`, and its name.
+    inputs: Vec<(Option<usize>, String, Input)>,
+    /// The number of each among the outputs of the board, by its name.
+    outputs: Vec<(String, u8)>,
+}
+
+/// Where an input is on the IO board.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Input {
+    /// A switch of a player of the board, or with none one of the board itself.
+    Switch(Option<u8>, u8),
+    Analog(u8),
+}
+
+impl Input {
+    /// What `io4` has it as. `None` for what that has not.
+    fn member(self) -> Option<String> {
+        match self {
+            Self::Switch(Some(player), bit) if player < 2 && bit < 16 => {
+                Some(format!("switch.{player}.{bit}"))
+            }
+            // The first of the two that the board has for itself.
+            Self::Switch(None, 0) => Some("test".into()),
+            Self::Analog(channel) if channel < 8 => Some(format!("adc.{channel}")),
+            _ => None,
         }
     }
-    masks
+}
+
+impl Wiring {
+    /// What `settings` say, which are what amdaemon is started with. Of what is on another
+    /// board than the first one, or on none that is on USB, nothing is taken.
+    fn of(settings: &Json) -> Self {
+        let number = |relation: &Json, key: &str| relation.get(key).and_then(Json::as_i64);
+        let first = |relation: &Json| number(relation, "usb_node").unwrap_or(0) == 0;
+        let named = |relation: &Json| Some(relation.get("id")?.as_str()?.to_string());
+        let lists = |section: &str| {
+            let section = settings.get(section);
+            let list = |list: Option<&Json>| list.and_then(Json::as_array).cloned();
+            let system = list(section.and_then(|s| s.get("system"))).unwrap_or_default();
+            let players = list(section.and_then(|s| s.get("players"))).unwrap_or_default();
+            let players = players.into_iter().map(move |player| list(Some(&player)));
+            let players = players.enumerate().map(|(n, list)| (Some(n), list.unwrap_or_default()));
+            [(None, system)].into_iter().chain(players)
+        };
+        let mut wiring = Self::default();
+        for (list, relations) in lists("input") {
+            for relation in relations.iter().filter(|relation| first(relation)) {
+                let index = number(relation, "index").and_then(|index| u8::try_from(index).ok());
+                let input = match relation.get("type").and_then(Json::as_str) {
+                    Some("usb_switch") => {
+                        let player = number(relation, "usb_player").unwrap_or(-1);
+                        index.map(|index| Input::Switch(u8::try_from(player).ok(), index))
+                    }
+                    Some("usb_analog") => index.map(Input::Analog),
+                    _ => None,
+                };
+                if let (Some(id), Some(input)) = (named(relation), input) {
+                    wiring.inputs.push((list, id, input));
+                }
+            }
+        }
+        for (_, relations) in lists("output") {
+            for relation in relations.iter().filter(|relation| first(relation)) {
+                let general = relation.get("type").and_then(Json::as_str) == Some("usb_general");
+                let index = number(relation, "index").unwrap_or(0);
+                if let (true, Some(id), Ok(index)) = (general, named(relation), u8::try_from(index))
+                {
+                    wiring.outputs.push((id, index));
+                }
+            }
+        }
+        wiring
+    }
+
+    /// Where the input is that the game calls `id`, among those of `player` or else of `system`.
+    fn input(&self, player: Option<usize>, id: &str) -> Option<Input> {
+        let found = self.inputs.iter().find(|(list, name, _)| *list == player && name == id);
+        found.map(|(.., input)| *input)
+    }
+
+    /// The number of the output that the game calls `id`.
+    fn output(&self, id: &str) -> Option<u8> {
+        self.outputs.iter().find(|(name, _)| name == id).map(|(_, index)| *index)
+    }
+
+    /// Which switches of `specs` are low while pressed, as `io4` takes it.
+    fn active_low(&self, specs: &[ButtonSpec]) -> [u16; 2] {
+        let mut masks = [0u16; 2];
+        for spec in specs.iter().filter(|spec| spec.active_low) {
+            if let Some(Input::Switch(Some(player), bit)) = self.input(Some(spec.player), spec.id) {
+                if player < 2 && bit < 16 {
+                    masks[player as usize] |= 1 << bit;
+                }
+            }
+        }
+        masks
+    }
+}
+
+/// Whether the output of number `index` is on in `set`, which is what the game sets the outputs
+/// of the board to: the first of them is the lowest bit of the first byte.
+fn is_on(set: &[u8], index: u8) -> bool {
+    set.get(usize::from(index / 8)).is_some_and(|byte| byte & (1 << (index % 8)) != 0)
 }
 
 /// Tells the others what the game knows of its cabinet, whenever they are there.
@@ -565,19 +966,63 @@ fn describe(ctx: Ctx, cabinet: Cabinet) -> Result<()> {
 /// of the game says itself which devices the cabinet has, and the user may leave one to the game.
 struct Controls {
     #[allow(dead_code)]
-    io4: When<Handles>,
+    io4: When<Wired>,
     #[allow(dead_code)]
     slider: Option<When<()>>,
     #[allow(dead_code)]
     leds: Option<When<()>>,
 }
 
-/// What a game keeps of its controls on `io4` while they are there.
+/// The controls on the IO board as it is wired now, with how that is. None while nothing says
+/// how it is wired.
+type Wired = Arc<Mutex<Option<(Wiring, Handles)>>>;
+
+/// What a game has of its controls on `io4` while they are there.
 struct Handles {
-    #[allow(dead_code)]
+    /// `<cabinet>/io`, and `cabinet/io`.
+    services: [Export; 2],
     active_low: State,
-    #[allow(dead_code)]
     lever_default: Option<Adc>,
+    /// To what the game sets on the board, of which the lights are told.
+    outputs: Vec<Subscription>,
+}
+
+impl Handles {
+    /// Takes them back, as when the board is wired another way.
+    fn close(self) {
+        self.outputs.into_iter().for_each(Subscription::cancel);
+        self.services.into_iter().for_each(|service| _ = service.withdraw());
+        self.active_low.release();
+        if let Some(lever) = self.lever_default {
+            lever.release();
+        }
+    }
+}
+
+/// Has the controls on the IO board as `settings` of `amdaemon` say that it is wired, and again
+/// whenever they say another way.
+fn follow<G: Game>(ctx: Ctx, io4: Io4, amdaemon: Amdaemon) -> Result<Wired> {
+    let wired = Wired::default();
+    let now = wired.clone();
+    amdaemon.0.state("settings")?.subscribe(true, move |settings| {
+        let settings = settings.value.and_then(|text| serde_json::from_slice::<Json>(text).ok());
+        let wiring = settings.as_ref().map(Wiring::of);
+        let mut now = now.lock().unwrap();
+        if now.as_ref().map(|(wiring, _)| wiring) == wiring.as_ref() {
+            return;
+        }
+        if let Some((_, handles)) = now.take() {
+            handles.close();
+        }
+        *now = wiring.and_then(|wiring| match on_io4::<G>(ctx, io4, &wiring) {
+            Ok(handles) => Some((wiring, handles)),
+            Err(e) => {
+                ctx.log(format!("the controls on the IO board are not there: {e}"));
+                None
+            }
+        });
+    })?;
+    Ok(wired)
 }
 
 fn start<G: Game>(ctx: Ctx, cabinet: Cabinet) -> Result<Controls> {
@@ -587,7 +1032,18 @@ fn start<G: Game>(ctx: Ctx, cabinet: Cabinet) -> Result<Controls> {
         state.set(G::panel().as_bytes());
         Ok(state)
     })?;
-    let io4 = ctx.when(|ctx, io4: Io4| on_io4::<G>(ctx, io4))?;
+    let io4 = match G::WIRING {
+        Some(written) => {
+            let wiring = Wiring::of(&serde_json::from_str(written).expect("JSON, written here"));
+            ctx.when(move |ctx, io4: Io4| {
+                let handles = on_io4::<G>(ctx, io4, &wiring)?;
+                Ok(Arc::new(Mutex::new(Some((wiring.clone(), handles)))))
+            })?
+        }
+        None => {
+            ctx.when(|ctx, (io4, amdaemon): (Io4, Amdaemon)| follow::<G>(ctx, io4, amdaemon))?
+        }
+    };
     let slider = match G::SLIDER {
         true => Some(ctx.when(|ctx, slider: Slider| on_slider::<G>(ctx, slider))?),
         false => None,
@@ -615,61 +1071,185 @@ const LED15093: (&str, &[&str]) = ("led15093", &["led15093.updated"]);
 const LED15070: (&str, &[&str]) =
     ("led15070", &["led15070.fet.updated", "led15070.dc.updated", "led15070.gs.updated"]);
 
-/// Tells lamps from the outputs of `io4`, as states of the service given.
-type Lamps = fn(Io4, &srs_plugin::Export) -> Result<()>;
+/// Tells lights from the outputs of `io4`, as states of the service given, on a board that is
+/// wired as said.
+type Lamps = fn(&Board, &Export) -> Result<Vec<Subscription>>;
+
+/// The IO board of the cabinet as it is wired, and what was asked of it that no file says.
+struct Board<'a> {
+    io4: Io4,
+    wiring: &'a Wiring,
+    missing: std::cell::RefCell<Vec<String>>,
+}
+
+impl Board<'_> {
+    /// What `io4` has the input as that the game calls `id`, which `name` is to be. `None` if
+    /// no file says where it is, which is kept to be said.
+    fn input(&self, name: &str, player: Option<usize>, id: &str) -> Option<String> {
+        let member = self.wiring.input(player, id).and_then(Input::member);
+        if member.is_none() {
+            self.missing.borrow_mut().push(format!("{name} ({id})"));
+        }
+        member
+    }
+
+    /// The number of the output that the game calls `id`, which `name` is to tell. `None` as
+    /// with [`Self::input`].
+    fn output(&self, name: &str, id: &str) -> Option<u8> {
+        let index = self.wiring.output(id);
+        if index.is_none() {
+            self.missing.borrow_mut().push(format!("{name} ({id})"));
+        }
+        index
+    }
+}
+
+const GROUP_LIGHTS: GroupTexts = &[("en", "Lights"), ("zh", "灯光"), ("ja", "ライト")];
 
 /// The lights of the six buttons of O.N.G.E.K.I., which the game has on its IO board, as a state
 /// of the cabinet: `led.buttons`, R, G and B of each, the three left ones first, 255 for a color
 /// that is on and 0 for one that is off.
-fn mu3_lamps(io4: Io4, svc: &srs_plugin::Export) -> Result<()> {
+fn mu3_lamps(board: &Board, svc: &Export) -> Result<Vec<Subscription>> {
     // The output that is the red, the green and the blue of each button, counted from the
     // highest bit of the first byte that the game sets.
     const AT: [u8; 18] = [0, 3, 1, 4, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
-    let buttons = svc.state("led.buttons", srs_plugin::MergeMode::Latest)?;
-    io4.on_gpio_changed(move |data| {
+    let buttons = svc.state("led.buttons", MergeMode::Latest)?;
+    let about = Control::colors().group("lights").group_texts(GROUP_LIGHTS);
+    let about = about
+        .text("en", "Button lights", "R, G and B of each button, the three left ones first.")
+        .text("zh", "按键灯", "每个按键的 R、G、B，先是左边三个。")
+        .text("ja", "ボタンのライト", "各ボタンの R、G、B。左の 3 つが先です。");
+    svc.describe("led.buttons", &about)?;
+    let set = board.io4.on_gpio_changed(move |data| {
         let &[a, b, c, ..] = data else { return };
         let set = u32::from_be_bytes([a, b, c, 0]);
         buttons.set(&AT.map(|at| if set & (0x8000_0000 >> at) != 0 { 255 } else { 0 }));
     })?;
-    Ok(())
+    Ok(vec![set])
 }
 
 /// The lamps that the cabinet of maimai has on its IO board, as states of the cabinet: the game
-/// sets outputs of the board, and which of them is which lamp is what the cabinet knows.
+/// sets outputs of the board, each of which it has a name for.
 ///
-/// - `led.cam`, a byte: bit 0 the code reader of 1P, bit 1 that of 2P, bit 2 the ring of the
-///   camera, bit 3 its recording lamp.
-/// - `led.billboard`: R, G and B of the light above 1P, then of that above 2P.
-fn mai2_lamps(io4: Io4, svc: &srs_plugin::Export) -> Result<()> {
-    let cam = svc.state("led.cam", srs_plugin::MergeMode::Latest)?;
-    io4.on_gpio_changed(move |data| {
-        let &[a, b, ..] = data else { return };
-        let lit = [a & 0x20, a & 0x04, b & 0x80, b & 0x40];
-        cam.set(&[(0..4).filter(|&i| lit[i] != 0).fold(0, |all, i| all | 1 << i)]);
-    })?;
-    let billboard = svc.state("led.billboard", srs_plugin::MergeMode::Latest)?;
-    io4.state("io4.unique.changed")?.subscribe(false, move |u| {
+/// - `led.reader.1p` and `led.reader.2p`, the lamp of the code reader of each player, and
+///   `led.camera.ring` and `led.camera.rec`, the ring of the camera and its recording lamp: a
+///   byte each, 1 while it is on.
+/// - `led.billboard`: R, G and B of the light above 1P, then of that above 2P. The game sets
+///   these with a command of the board that is its own, so no file says where they are.
+fn mai2_lamps(board: &Board, svc: &Export) -> Result<Vec<Subscription>> {
+    const LAMPS: [(&str, &str, [&str; 3]); 4] = [
+        (
+            "led.reader.1p",
+            "left_reader_led",
+            ["P1 code reader lamp", "1P 读码器灯", "1P コードリーダーのランプ"],
+        ),
+        (
+            "led.reader.2p",
+            "right_reader_led",
+            ["P2 code reader lamp", "2P 读码器灯", "2P コードリーダーのランプ"],
+        ),
+        (
+            "led.camera.ring",
+            "camera_led_circle",
+            ["Camera ring light", "摄像头环形灯", "カメラのリングライト"],
+        ),
+        (
+            "led.camera.rec",
+            "camera_led_red",
+            ["Camera recording lamp", "摄像头录制灯", "カメラの録画ランプ"],
+        ),
+    ];
+    let mut outputs = Vec::new();
+    for (order, (name, id, [en, zh, ja])) in LAMPS.into_iter().enumerate() {
+        outputs.extend(lamp(board, svc, "mai2", name, id, |about| {
+            let about = about.group("lights").group_texts(GROUP_LIGHTS).order(order as u16);
+            about.text("en", en, "").text("zh", zh, "").text("ja", ja, "")
+        })?);
+    }
+    let billboard = svc.state("led.billboard", MergeMode::Latest)?;
+    let about = Control::colors().group("lights").group_texts(GROUP_LIGHTS).order(4);
+    let about = about
+        .text("en", "Top lights", "R, G and B of the light above 1P, then of that above 2P.")
+        .text("zh", "顶部灯", "1P 上方那盏灯的 R、G、B，然后是 2P 上方那盏。")
+        .text("ja", "トップライト", "1P 上のライトの R、G、B、続いて 2P 上のライト。");
+    svc.describe("led.billboard", &about)?;
+    outputs.push(board.io4.state("io4.unique.changed")?.subscribe(false, move |u| {
         if let Some(&[_, _, r1, r2, g1, g2, b1, b2, ..]) = u.data {
             billboard.set(&[r1, g1, b1, r2, g2, b2]);
         }
-    })?;
-    Ok(())
+    })?);
+    Ok(outputs)
 }
 
-/// The controls of the cabinet that are on its IO board, which is `io4` here.
-fn on_io4<G: Game>(ctx: Ctx, io4: Io4) -> Result<Handles> {
+/// Has the state `name` of `svc`, whose members are known under `known`, say whether the output
+/// of the board that the game calls `id` is on: a byte, 1 while it is. Without that output on
+/// the board as it is wired, there is no such state.
+fn lamp(
+    board: &Board,
+    svc: &Export,
+    known: &str,
+    name: &str,
+    id: &str,
+    about: impl FnOnce(Control) -> Control,
+) -> Result<Option<Subscription>> {
+    let Some(index) = board.output(&format!("{known}.{name}"), id) else { return Ok(None) };
+    let state = svc.state(name, MergeMode::Latest)?;
+    svc.describe(name, &about(Control::lamp()))?;
+    board.io4.on_gpio_changed(move |set| _ = state.set(&[is_on(set, index).into()])).map(Some)
+}
+
+/// The controls of the cabinet that are on its IO board, which is `io4` here and wired as said.
+fn on_io4<G: Game>(ctx: Ctx, io4: Io4, wiring: &Wiring) -> Result<Handles> {
     let svc = ctx.provide(&format!("{}/io", G::CONTROLS))?;
     // What every cabinet has, by the name that all of them have it under.
-    let cabinet = ctx.provide("cabinet/io")?;
+    let services = match ctx.provide("cabinet/io") {
+        Ok(cabinet) => [svc, cabinet],
+        Err(e) => {
+            let _ = svc.withdraw();
+            return Err(e);
+        }
+    };
+    // What is there of it stays with nobody if the rest fails.
+    let mut outputs = Vec::new();
+    let board = Board { io4, wiring, missing: Default::default() };
+    match fill::<G>(&board, services, &mut outputs) {
+        Ok((active_low, lever_default)) => {
+            let missing = board.missing.into_inner();
+            if !missing.is_empty() {
+                ctx.log(format!(
+                    "the files of the game for amdaemon do not say where these are on the IO \
+                     board, so they are not there: {}",
+                    missing.join(", ")
+                ));
+            }
+            Ok(Handles { services, active_low, lever_default, outputs })
+        }
+        Err(e) => {
+            outputs.into_iter().for_each(Subscription::cancel);
+            services.into_iter().for_each(|service| _ = service.withdraw());
+            Err(e)
+        }
+    }
+}
+
+/// Fills `<cabinet>/io` and `cabinet/io` with what the cabinet has on its IO board.
+fn fill<G: Game>(
+    board: &Board,
+    [svc, cabinet]: [Export; 2],
+    outputs: &mut Vec<Subscription>,
+) -> Result<(State, Option<Adc>)> {
+    let io4 = board.io4;
     // For who counts the coins itself, and has no switch to close.
     cabinet.reference("coin.add", io4.target("coin.add"), RefTransform::Identity)?;
-    let active_low = io4.set_active_low(active_low_mask(G::BUTTONS))?;
+    let active_low = io4.set_active_low(board.wiring.active_low(G::BUTTONS))?;
+    let own = |name: &str| format!("{}.{name}", G::CONTROLS);
 
     for spec in G::BUTTONS {
-        let target_name = format!("switch.{}.{}", spec.group, spec.bit);
+        let at = board.input(&own(spec.name), Some(spec.player), spec.id);
+        let Some(member) = at else { continue };
         svc.control(
             spec.name,
-            io4.target(&target_name),
+            io4.target(&member),
             RefTransform::Identity,
             Control::button()
                 .group(spec.section)
@@ -682,69 +1262,77 @@ fn on_io4<G: Game>(ctx: Ctx, io4: Io4) -> Result<Handles> {
     }
 
     let base = G::CABINET_ORDER;
-    cabinet.control(
-        "test",
-        io4.target("test"),
-        RefTransform::Identity,
-        Control::button()
-            .group("cabinet")
-            .group_texts(GROUP_CABINET)
-            .order(base)
-            .text("en", "Test", "")
-            .text("zh", "测试", "")
-            .text("ja", "テスト", ""),
-    )?;
-    cabinet.control(
-        "service",
-        io4.target("service"),
-        RefTransform::Identity,
-        Control::button()
-            .group("cabinet")
-            .group_texts(GROUP_CABINET)
-            .order(base + 1)
-            .text("en", "Service", "")
-            .text("zh", "服务", "")
-            .text("ja", "サービス", ""),
-    )?;
+    let about =
+        |order: u16| Control::button().group("cabinet").group_texts(GROUP_CABINET).order(order);
+    if let Some(member) = board.input("cabinet.test", None, "test") {
+        let about =
+            about(base).text("en", "Test", "").text("zh", "测试", "").text("ja", "テスト", "");
+        cabinet.control("test", io4.target(&member), RefTransform::Identity, about)?;
+    }
+    if let Some(member) = board.input("cabinet.service", None, "service") {
+        let about = about(base + 1).text("en", "Service", "").text("zh", "服务", "").text(
+            "ja",
+            "サービス",
+            "",
+        );
+        cabinet.control("service", io4.target(&member), RefTransform::Identity, about)?;
+    }
+    // The coin switch of the board, which the files have no name for: amdaemon counts the coins
+    // of the board itself.
     cabinet.control(
         "coin",
         io4.target("coin"),
         RefTransform::Identity,
-        Control::button()
+        about(base + 2).text("en", "Insert coin", "").text("zh", "投币", "").text(
+            "ja",
+            "コイン投入",
+            "",
+        ),
+    )?;
+    // What the game sets while it takes no coins, which is one more of them than it has room
+    // for: on a cabinet this holds the coins back.
+    outputs.extend(lamp(board, &cabinet, "cabinet", "coin.block", "coin_block", |about| {
+        about
             .group("cabinet")
             .group_texts(GROUP_CABINET)
-            .order(base + 2)
-            .text("en", "Insert coin", "")
-            .text("zh", "投币", "")
-            .text("ja", "コイン投入", ""),
-    )?;
+            .order(base + 3)
+            .text("en", "Coin lock", "On while the game takes no coins.")
+            .text("zh", "投币锁", "游戏不收币时为开。")
+            .text("ja", "コインブロッカー", "ゲームがコインを受け付けない間はオンです。")
+    })?);
 
-    let lever_default = if G::LEVER {
-        svc.control(
-            "lever",
-            io4.target("adc.0"),
-            RefTransform::IntConvert { offset: 32768, invert: true },
-            Control::axis()
-                .group("lever")
-                .group_texts(GROUP_LEVER)
-                .order(10)
-                .text("en", "Lever", "")
-                .text("zh", "摇杆", "")
-                .text("ja", "レバー", ""),
-        )?;
-        // Center fallback under our own low priority; any plugin writing `mu3.lever` or
-        // `io4.adc.0` overrides it automatically and falls back cleanly on `release()`.
-        let adc0 = io4.adc(0)?;
-        adc0.set(lever_to_adc(0));
-        Some(adc0)
-    } else {
-        None
+    let lever = match G::LEVER {
+        true => board.input(&own("lever"), Some(0), "lever"),
+        false => None,
+    };
+    let lever_default = match lever {
+        Some(member) => {
+            svc.control(
+                "lever",
+                io4.target(&member),
+                RefTransform::IntConvert { offset: 32768, invert: true },
+                Control::axis()
+                    .group("lever")
+                    .group_texts(GROUP_LEVER)
+                    .order(10)
+                    .text("en", "Lever", "")
+                    .text("zh", "摇杆", "")
+                    .text("ja", "レバー", ""),
+            )?;
+            // Center fallback under our own low priority; any plugin writing `mu3.lever` or the
+            // channel of the board overrides it automatically and falls back cleanly on
+            // `release()`.
+            let default = Adc(io4.interface.state(&member)?);
+            default.set(lever_to_adc(0));
+            Some(default)
+        }
+        None => None,
     };
 
     if let Some(lamps) = G::LAMPS {
-        lamps(io4, &svc)?;
+        outputs.extend(lamps(board, &svc)?);
     }
-    Ok(Handles { active_low, lever_default })
+    Ok((active_low, lever_default))
 }
 
 /// The controls of the cabinet that are on its slider.
@@ -784,6 +1372,73 @@ fn adc_to_lever(adc: u16) -> i16 {
     ((!adc) ^ 0x8000) as i16
 }
 
+/// What the files of games for amdaemon say of their IO boards, for tests.
+#[cfg(test)]
+pub(crate) mod files {
+    /// What the files of maimai for amdaemon say of its IO board.
+    pub const MAI2: &str = r#"{
+        "input": {
+            "system": [
+                {"id": "test", "type": "usb_switch", "usb_player": -1, "index": 0},
+                {"id": "service", "type": "usb_switch", "usb_player": 0, "index": 6}
+            ],
+            "players": [[
+                {"id": "button_01", "type": "usb_switch", "usb_player": 0, "index": 2},
+                {"id": "button_02", "type": "usb_switch", "usb_player": 0, "index": 3},
+                {"id": "button_03", "type": "usb_switch", "usb_player": 0, "index": 0},
+                {"id": "button_04", "type": "usb_switch", "usb_player": 0, "index": 15},
+                {"id": "button_05", "type": "usb_switch", "usb_player": 0, "index": 14},
+                {"id": "button_06", "type": "usb_switch", "usb_player": 0, "index": 13},
+                {"id": "button_07", "type": "usb_switch", "usb_player": 0, "index": 12},
+                {"id": "button_08", "type": "usb_switch", "usb_player": 0, "index": 11},
+                {"id": "select", "type": "usb_switch", "usb_player": 0, "index": 1}
+            ], [
+                {"id": "button_01", "type": "usb_switch", "usb_player": 1, "index": 2},
+                {"id": "button_02", "type": "usb_switch", "usb_player": 1, "index": 3},
+                {"id": "button_03", "type": "usb_switch", "usb_player": 1, "index": 0},
+                {"id": "button_04", "type": "usb_switch", "usb_player": 1, "index": 15},
+                {"id": "button_05", "type": "usb_switch", "usb_player": 1, "index": 14},
+                {"id": "button_06", "type": "usb_switch", "usb_player": 1, "index": 13},
+                {"id": "button_07", "type": "usb_switch", "usb_player": 1, "index": 12},
+                {"id": "button_08", "type": "usb_switch", "usb_player": 1, "index": 11},
+                {"id": "select", "type": "usb_switch", "usb_player": 1, "index": 4}
+            ]]
+        },
+        "output": {
+            "system": [
+                {"id": "coin_block", "type": "usb_general", "usb_node": 0, "index": 6, "count": 1},
+                {"id": "left_reader_led", "type": "usb_general", "usb_node": 0, "index": 5, "count": 1},
+                {"id": "right_reader_led", "type": "usb_general", "usb_node": 0, "index": 2, "count": 1},
+                {"id": "camera_led_circle", "type": "usb_general", "usb_node": 0, "index": 15, "count": 1},
+                {"id": "camera_led_red", "type": "usb_general", "usb_node": 0, "index": 14, "count": 1}
+            ]
+        }
+    }"#;
+
+    /// And those of CHUNITHM NEW.
+    pub const CHUSAN: &str = r#"{
+        "input": {
+            "system": [
+                {"id": "test", "type": "usb_switch", "usb_player": -1, "index": 0},
+                {"id": "service", "type": "usb_switch", "usb_player": 0, "index": 6}
+            ],
+            "players": [[
+                {"id": "photo_sensor_6", "type": "usb_switch", "usb_player": 0, "index": 13},
+                {"id": "photo_sensor_5", "type": "usb_switch", "usb_player": 1, "index": 13},
+                {"id": "photo_sensor_4", "type": "usb_switch", "usb_player": 0, "index": 12},
+                {"id": "photo_sensor_3", "type": "usb_switch", "usb_player": 1, "index": 12},
+                {"id": "photo_sensor_2", "type": "usb_switch", "usb_player": 0, "index": 11},
+                {"id": "photo_sensor_1", "type": "usb_switch", "usb_player": 1, "index": 11}
+            ]]
+        },
+        "output": {
+            "system": [
+                {"id": "coin_block", "type": "usb_general", "usb_node": 0, "index": 7, "count": 1}
+            ]
+        }
+    }"#;
+}
+
 #[cfg(test)]
 mod tests {
     use srs_plugin::control::{ControlKind, Level};
@@ -798,6 +1453,15 @@ mod tests {
         [0, 2].map(|i| u16::from_le_bytes([report[at + i], report[at + i + 1]]))
     }
 
+    /// How the IO board of the game is wired: as its files say, or as its plugin says without.
+    fn wiring<G: Game>() -> Wiring {
+        let files = G::WIRING.unwrap_or(match G::FAMILY {
+            "mai2" => files::MAI2,
+            _ => files::CHUSAN,
+        });
+        Wiring::of(&serde_json::from_str(files).unwrap())
+    }
+
     fn setup<G: Plugin + Game>() -> (TestBus, crate::frame::Io4Board, Handles) {
         let t = TestBus::new("");
         let ch = crate::emulate::test::init_io4_for_test(&t);
@@ -806,7 +1470,7 @@ mod tests {
             crate::emulate::test::init_slider_for_test(&t);
         }
         let (_, ctx) = t.plugin_with(G::NAME, G::PROVIDES, &["io4", "slider"]);
-        let game = on_io4::<G>(ctx, ctx.service_as().unwrap()).unwrap();
+        let game = on_io4::<G>(ctx, ctx.service_as().unwrap(), &wiring::<G>()).unwrap();
         if G::SLIDER {
             on_slider::<G>(ctx, ctx.service_as().unwrap()).unwrap();
         }
@@ -848,6 +1512,8 @@ mod tests {
         std::fs::create_dir_all(dir.join("plugins")).unwrap();
         std::fs::create_dir_all(&game).unwrap();
         std::fs::write(game.join("chusanapp.exe"), b"").unwrap();
+        std::fs::write(game.join("amdaemon.exe"), b"").unwrap();
+        std::fs::write(game.join("config_common.json"), files::CHUSAN).unwrap();
         std::fs::write(
             game.join("project.conf"),
             "[Version]\nVerMajor = 2\nVerMinor = 55\nVerRelease = 0\n[Project]\nGameID = SDGS\n",
@@ -929,6 +1595,49 @@ mod tests {
         until(&format!("{base}[emulate.io4]\nenable = false\n"), [true, false, true]);
         until(&base, [true, true, true]);
 
+        // Where its controls are on that board is what its files for amdaemon say, and as they
+        // are then, also when they say another way later.
+        let leads = |name: &str| {
+            let io = bus.service("chuni/io")?;
+            let (_, state) = io.states().into_iter().find(|(state, _)| state == name)?;
+            state.ref_target().map(|(_, member)| member)
+        };
+        assert_eq!(leads("ir1").as_deref(), Some("switch.0.13"));
+        assert_eq!(leads("ir6").as_deref(), Some("switch.1.11"));
+        let moved = files::CHUSAN.replace(
+            r#""photo_sensor_6", "type": "usb_switch", "usb_player": 0, "index": 13"#,
+            r#""photo_sensor_6", "type": "usb_switch", "usb_player": 0, "index": 10"#,
+        );
+        assert_ne!(moved, files::CHUSAN);
+        std::fs::write(game.join("config_common.json"), moved).unwrap();
+        // The files are read again when what they are read for changes, as a DIP switch does.
+        let again = |wanted: Option<&str>, name: &str| {
+            let deadline = Instant::now() + Duration::from_secs(30);
+            for turn in 0.. {
+                let delivery = ["client", "server"][turn % 2];
+                let other = format!("{base}[amdaemon]\ndelivery = '{delivery}'\n");
+                std::fs::write(&config, other).unwrap();
+                // The config is taken once it has been left alone for a moment.
+                let taken = Instant::now() + Duration::from_secs(3);
+                while leads(name).as_deref() != wanted && Instant::now() < taken {
+                    context.instances.quiesce(context);
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                if leads(name).as_deref() == wanted {
+                    break;
+                }
+                assert!(Instant::now() < deadline, "{name} leads to {:?}", leads(name));
+            }
+        };
+        again(Some("switch.0.10"), "ir1");
+        // Of a button that the files have no place for, there is none.
+        std::fs::write(game.join("config_common.json"), r#"{"input": {"players": [[]]}}"#).unwrap();
+        again(None, "ir1");
+        assert!(bus.service("chuni/io").is_some() && leads("ir2").is_none());
+        std::fs::write(game.join("config_common.json"), files::CHUSAN).unwrap();
+        again(Some("switch.0.13"), "ir1");
+        std::fs::write(&config, &base).unwrap();
+
         // An ID that is written counts, and the plugin stays the one of the game that is there.
         let with_id = format!("{base}[srs.platform]\ngame_id = 'SDHD'\n");
         wait(&with_id, &["chusan", "SDHD", "ACA2", "2.55.00"], "chusan");
@@ -952,17 +1661,64 @@ mod tests {
     }
 
     #[test]
-    fn game_tables_have_unique_names_and_bits() {
-        for (name, specs) in
-            [("mai2", MAI2_BUTTONS), ("mu3", MU3_BUTTONS), ("chusan", CHUNI_IR_BUTTONS)]
-        {
+    fn game_tables_have_unique_names_and_places() {
+        fn check<G: Game>() {
+            let (specs, wiring) = (G::BUTTONS, wiring::<G>());
+            let at = |spec: &ButtonSpec| wiring.input(Some(spec.player), spec.id);
             for (i, a) in specs.iter().enumerate() {
+                // All of them are where the files of the game say.
+                assert!(at(a).and_then(Input::member).is_some(), "{}: {}", G::FAMILY, a.name);
                 for b in &specs[..i] {
-                    assert_ne!(a.name, b.name, "{name}: duplicate name");
-                    assert_ne!((a.group, a.bit), (b.group, b.bit), "{name}: duplicate bit");
+                    assert_ne!(a.name, b.name, "{}: duplicate name", G::FAMILY);
+                    assert_ne!(at(a), at(b), "{}: {} and {}", G::FAMILY, a.name, b.name);
                 }
             }
         }
+        check::<Mai2Game>();
+        check::<Mu3Game>();
+        check::<ChusanGame>();
+        check::<ChuniGame>();
+    }
+
+    /// The files of a game for amdaemon say where on the IO board each thing is that the game
+    /// has a name for.
+    #[test]
+    fn the_files_for_amdaemon_say_how_the_io_board_is_wired() {
+        let wiring = Wiring::of(&serde_json::from_str(files::MAI2).unwrap());
+        let member = |player, id| wiring.input(player, id).and_then(Input::member);
+        assert_eq!(member(Some(0), "button_04").as_deref(), Some("switch.0.15"));
+        assert_eq!(member(Some(1), "select").as_deref(), Some("switch.1.4"));
+        // The switches of the board itself, and those of the players that are of the cabinet.
+        assert_eq!(member(None, "test").as_deref(), Some("test"));
+        assert_eq!(member(None, "service").as_deref(), Some("switch.0.6"));
+        assert_eq!(member(Some(0), "test"), None);
+        assert_eq!(member(Some(2), "button_01"), None);
+        assert_eq!(
+            (wiring.output("coin_block"), wiring.output("camera_led_circle")),
+            (Some(6), Some(15))
+        );
+        assert_eq!(wiring.output("none"), None);
+        // The lowest bit of the first byte is the first output.
+        assert!(is_on(&[0x40, 0], 6) && !is_on(&[0x40, 0], 7) && is_on(&[0, 0x80], 15));
+        assert!(!is_on(&[0xFF], 8));
+        assert_eq!(wiring.active_low(MAI2_BUTTONS), [0xF80D, 0xF80D]);
+
+        // What is on another board, or of a kind that the board on USB has not, is none of it.
+        let other = serde_json::json!({
+            "input": {"players": [[
+                {"id": "a", "type": "usb_switch", "usb_node": 1, "usb_player": 0, "index": 1},
+                {"id": "b", "type": "jvs_switch", "jvs_player": 0, "index": 1},
+                {"id": "c", "type": "usb_analog", "index": 3},
+                {"id": "d", "type": "usb_switch", "usb_player": 0, "index": 40},
+            ]]},
+            "output": {"system": [{"id": "e", "type": "usb_pwm", "index": 1}]},
+        });
+        let wiring = Wiring::of(&other);
+        let member = |id| wiring.input(Some(0), id).and_then(Input::member);
+        assert_eq!([member("a"), member("b"), member("d")], [None, None, None]);
+        assert_eq!(member("c").as_deref(), Some("adc.3"));
+        assert_eq!(wiring.output("e"), None);
+        assert_eq!(Wiring::of(&serde_json::json!({})), Wiring::default());
     }
 
     #[test]
@@ -1044,9 +1800,19 @@ mod tests {
             .on_billboard(move |lights| _ = billboard.send(lights.as_flattened().to_vec()))
             .unwrap();
         let next = || seen.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-        // The code reader of 2P and the ring of the camera.
+        // The code reader of 2P and the ring of the camera, which the game has other outputs of
+        // the board for: each is a lamp of its own, and they are bits for a legacy IO DLL.
         assert_eq!(board.write_report(&[0x10, 0x04, 0x04, 0x80]), 0);
-        assert_eq!(next(), [0b0110]);
+        assert_eq!((next(), next()), (vec![0b0010], vec![0b0110]));
+        let lamp =
+            |name: &str| mai2.interface.state(name).unwrap().value(|v| v.map(<[u8]>::to_vec));
+        assert_eq!(Mai2::CAM_LAMPS.map(lamp), [0, 1, 1, 0].map(|on| Some(vec![on])));
+        let (_, viewer) = t.plugin("viewer");
+        let about = viewer.graph().find("mai2.led.camera.ring").unwrap().control().unwrap();
+        assert!(about.kind.is_output() && about.kind == ControlKind::Lamp);
+        assert_eq!(about.pick_text("zh").unwrap().name, "摄像头环形灯");
+        let about = viewer.graph().find("mai2.led.billboard").unwrap().control().unwrap();
+        assert_eq!(about.kind, ControlKind::Colors);
         // The red, green and blue of both lights above the players, each of 1P first.
         assert_eq!(board.write_report(&[0x10, 0x41, 0, 0, 1, 2, 3, 4, 5, 6]), 0);
         assert_eq!(next(), [1, 3, 5, 2, 4, 6]);
@@ -1068,6 +1834,34 @@ mod tests {
         assert_eq!(lights[1], [on[1], on[0], on[1]]);
         assert_eq!(lights[2..5], [[0; 3]; 3]);
         assert_eq!(lights[5], [on[1], on[1], on[0]]);
+    }
+
+    /// What the game sets while it takes no coins is an output of the board that its files have
+    /// a name for, and not the same one in every game.
+    #[test]
+    fn the_cabinet_tells_whether_the_game_takes_coins() {
+        fn check<G: Plugin + Game>(set: [u8; 2]) {
+            let (t, board, _g) = setup::<G>();
+            let (_, user) = t.plugin_with("lock", &[], &["cabinet/io"]);
+            let cabinet = user.service_as::<srs_sega::games::Cabinet>().unwrap();
+            let (told, seen) = std::sync::mpsc::channel();
+            let _block = cabinet.on_coin_block(move |blocked| _ = told.send(blocked)).unwrap();
+            let next = || seen.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+            assert_eq!(board.write_report(&[0x10, 0x04, set[0], set[1]]), 0);
+            assert!(next(), "{}", G::NAME);
+            assert_eq!(board.write_report(&[0x10, 0x04, !set[0], !set[1]]), 0);
+            assert!(!next(), "{}", G::NAME);
+            let (_, viewer) = t.plugin("viewer");
+            let about = viewer.graph().find("cabinet.coin.block").unwrap().control().unwrap();
+            assert_eq!((about.kind, about.group.as_str()), (ControlKind::Lamp, "cabinet"));
+        }
+        check::<Mai2Game>([0x40, 0]);
+        check::<ChusanGame>([0x80, 0]);
+        // A game whose files were not at hand has none.
+        let (t, _board, _g) = setup::<Mu3Game>();
+        let (_, viewer) = t.plugin("viewer");
+        assert!(viewer.graph().find("cabinet.coin.block").is_none());
+        assert!(viewer.graph().find("cabinet.coin").is_some());
     }
 
     /// What every cabinet has is there by one name, whatever the game.

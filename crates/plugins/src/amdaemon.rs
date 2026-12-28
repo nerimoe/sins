@@ -25,6 +25,10 @@
 //!   them read in, as the plugin of the game says. They are next to amdaemon.
 //! - State `change`: changes to what the files say, one per line, `key = <JSON>`, such as
 //!   `allnet_auth.type = "1.0"`. Of several for one key, that of the plugin loaded last counts.
+//! - State `settings`: what amdaemon is started with on the cabinet as it is now, as JSON, for
+//!   whoever goes by what the files say: which switch of the IO board is which button, where the
+//!   card reader is. It follows what the plugins say, the DIP switches and the region, and is
+//!   not there without amdaemon.
 //! - It tells `launch` how to start amdaemon, through its hook `daemon`, as the files are then.
 //! - When a game connects, it tells `devices` where the card reader is and how fast, as the files
 //!   say for this cabinet.
@@ -230,10 +234,11 @@ fn write_settings(text: &str) -> std::io::Result<PathBuf> {
 }
 
 /// Those of `files`, which are next to amdaemon at `path`, that are for this cabinet, in their
-/// order, each without what says which cabinet it is for.
-fn sections(path: &str, files: &[String], cabinet: &Cabinet) -> Vec<Json> {
+/// order, each without what says which cabinet it is for. And what there is to say of those that
+/// are not used.
+fn sections(path: &str, files: &[String], cabinet: &Cabinet) -> (Vec<Json>, Vec<String>) {
     let dir = Path::new(path).parent().unwrap_or(Path::new(""));
-    let mut all = Vec::new();
+    let (mut all, mut notes) = (Vec::new(), Vec::new());
     for name in files {
         let text = std::fs::read_to_string(dir.join(name)).map_err(|e| e.to_string());
         let json = text.and_then(|text| {
@@ -248,27 +253,21 @@ fn sections(path: &str, files: &[String], cabinet: &Cabinet) -> Vec<Json> {
                 all.push(json);
             }
             Ok((false, _)) => {}
-            Err(e) => dprintf!("amdaemon: {name} is not used: srs cannot tell {e}\n"),
+            Err(e) => notes.push(format!("{name} is not used: srs cannot tell {e}")),
         }
     }
-    all
+    (all, notes)
 }
 
-/// The command line that starts amdaemon at `path` on this cabinet, empty without one.
-fn command(
-    path: &str,
-    files: &[String],
-    cabinet: &Cabinet,
-    changes: &BTreeMap<String, Json>,
-) -> String {
+/// The command line that starts amdaemon at `path` with `settings`, empty without one.
+fn command(path: &str, settings: &Json) -> String {
     let path = path.trim();
     if path.is_empty() {
         return String::new();
     }
     let mut args = vec![quote(path), "-f".to_string()];
-    let settings = effective(path, files, cabinet, changes);
     if settings.as_object().is_some_and(|sections| !sections.is_empty()) {
-        let text = serde_json::to_string_pretty(&settings).expect("JSON of plain values");
+        let text = serde_json::to_string_pretty(settings).expect("JSON of plain values");
         match write_settings(&text) {
             Ok(file) => args.extend(["-c".to_string(), quote(&file.to_string_lossy())]),
             Err(e) => dprintf!("amdaemon: cannot write its settings, it starts without: {e}\n"),
@@ -278,21 +277,23 @@ fn command(
 }
 
 /// What the files say on this cabinet, with the changes: key by key, each later one over the
-/// earlier ones. It is what amdaemon is started with.
+/// earlier ones. It is what amdaemon is started with. And what there is to say of the files that
+/// are not used.
 fn effective(
     path: &str,
     files: &[String],
     cabinet: &Cabinet,
     changes: &BTreeMap<String, Json>,
-) -> Json {
+) -> (Json, Vec<String>) {
     let mut all = Json::Object(Map::new());
-    for file in sections(path, files, cabinet) {
+    let (sections, notes) = sections(path, files, cabinet);
+    for file in sections {
         deep(&mut all, file);
     }
     for (key, value) in changes {
         set(&mut all, key, value);
     }
-    all
+    (all, notes)
 }
 
 /// Where the card reader is and how fast, as amdaemon has it.
@@ -325,6 +326,12 @@ struct Said {
     change: State,
     /// `region` of `keychip`, while that is there.
     region: When<State>,
+    /// `srs`, while that is there: it has the DIP switches.
+    srs: Arc<Mutex<Option<Srs>>>,
+    /// `settings`, which is what all of the above comes to.
+    settings: State,
+    /// What was said in the log of the files last, which is said once.
+    noted: Arc<Mutex<Vec<String>>>,
 }
 
 impl Said {
@@ -349,19 +356,36 @@ impl Said {
 
     /// The command line that starts amdaemon on the cabinet as it is now, empty without one.
     fn command(&self, srs: &Srs) -> String {
-        command(&self.path(), &self.files(), &self.cabinet(srs), &changes(&self.change))
+        let settings = self.settings(srs).unwrap_or_default();
+        command(&self.path(), &settings)
     }
 
     /// What amdaemon is started with on the cabinet as it is now. None without amdaemon.
     fn settings(&self, srs: &Srs) -> Option<Json> {
         let path = Some(self.path()).filter(|path| !path.is_empty())?;
-        Some(effective(&path, &self.files(), &self.cabinet(srs), &changes(&self.change)))
+        let (all, notes) =
+            effective(&path, &self.files(), &self.cabinet(srs), &changes(&self.change));
+        let mut noted = self.noted.lock().unwrap();
+        if *noted != notes {
+            notes.iter().for_each(|note| dprintf!("amdaemon: {note}\n"));
+            *noted = notes;
+        }
+        Some(all)
+    }
+
+    /// Says what amdaemon is started with now, as `settings`.
+    fn tell(&self) {
+        let srs = *self.srs.lock().unwrap();
+        match srs.and_then(|srs| self.settings(&srs)) {
+            Some(settings) => _ = self.settings.set(settings.to_string().as_bytes()),
+            None => self.settings.release(),
+        }
     }
 }
 
 pub struct Amdaemon {
     cabinet: When<(Srs, DipSwitch)>,
-    path: Arc<Mutex<String>>,
+    said: Said,
 }
 
 impl Plugin for Amdaemon {
@@ -373,19 +397,65 @@ impl Plugin for Amdaemon {
 
     fn start(ctx: Ctx, settings: Settings, (): ()) -> Result<Self> {
         let svc = ctx.provide("amdaemon")?;
-        let path = Arc::new(Mutex::new(settings.path.clone()));
+        // `settings` follows all that it comes of: what is said here, and what others have.
+        let follows: Arc<Mutex<Option<Said>>> = Arc::default();
+        let tell = {
+            let follows = follows.clone();
+            move || {
+                let said = follows.lock().unwrap().clone();
+                if let Some(said) = said {
+                    said.tell();
+                }
+            }
+        };
+        let of = |service: &str, name: &'static str| {
+            let tell = tell.clone();
+            ctx.when_service(service, move |_, service| {
+                let state = service.state(name)?;
+                let tell = tell.clone();
+                state.subscribe(true, move |_| tell())?;
+                Ok(state)
+            })
+        };
         let said = Said {
-            path: path.clone(),
-            places: ctx.when_service("launch", |_, launch| launch.state("places"))?,
+            path: Arc::new(Mutex::new(settings.path.clone())),
+            places: of("launch", "places")?,
             files: svc.state("files", MergeMode::Highest)?,
             change: svc.state("change", MergeMode::Keyed)?,
-            region: ctx.when_service("keychip", |_, keychip| keychip.state("region"))?,
+            region: of("keychip", "region")?,
+            srs: Arc::default(),
+            settings: svc.state("settings", MergeMode::Latest)?,
+            noted: Arc::default(),
         };
+        *follows.lock().unwrap() = Some(said.clone());
+        let (kept, gone) = (said.clone(), follows);
+        ctx.on_stop(move || *gone.lock().unwrap() = None);
+        for state in [&said.files, &said.change] {
+            let tell = tell.clone();
+            state.subscribe(false, move |_| tell())?;
+        }
+        let with = (said.clone(), tell.clone());
+        ctx.when(move |ctx, srs: Srs| {
+            let (said, tell) = with.clone();
+            *said.srs.lock().unwrap() = Some(srs);
+            let gone = said.srs.clone();
+            ctx.on_stop(move || *gone.lock().unwrap() = None);
+            let switches = (1..=crate::core::DIPSW).map(|n| Ok(srs.dipsw(n)?.0));
+            let switches = switches.collect::<Result<Vec<State>>>()?;
+            for switch in &switches {
+                let tell = tell.clone();
+                switch.subscribe(false, move |_| tell())?;
+            }
+            tell();
+            Ok(switches)
+        })?;
         // Which of the files amdaemon gets is up to the cabinet as it is when it starts.
         let launched = said.clone();
         ctx.when(move |_, (launch, srs): (crate::games::Launch, Srs)| {
             let said = launched.clone();
             launch.0.hook("daemon")?.attach(move |h| {
+                // The files may have changed since.
+                said.tell();
                 let command = said.command(&srs);
                 match command.is_empty() {
                     true => Flow::Continue,
@@ -415,11 +485,12 @@ impl Plugin for Amdaemon {
             })?;
             Ok((srs, dipsw1))
         })?;
-        Ok(Self { cabinet, path })
+        Ok(Self { cabinet, said: kept })
     }
 
     fn update(&mut self, _: Ctx, settings: Settings) -> Result<Update> {
-        *self.path.lock().unwrap() = settings.path.clone();
+        *self.said.path.lock().unwrap() = settings.path.clone();
+        self.said.tell();
         if let Some((_, dipsw1)) = self.cabinet.get() {
             dipsw1.set(settings.server());
             dprintf!("amdaemon: the new delivery applies the next time the game starts\n");
@@ -520,7 +591,7 @@ mod tests {
         // One that is not there is said and left out.
         let files = ["config_common.json", "config_client.json", "none.json", "config_more.json"]
             .map(str::to_string);
-        let effective = |dipsw, changes| effective(&path, &files, &cabinet(dipsw), changes);
+        let effective = |dipsw, changes| effective(&path, &files, &cabinet(dipsw), changes).0;
 
         let changes: BTreeMap<String, Json> = [
             ("emoney.enable".to_string(), Json::from(true)),
@@ -537,7 +608,10 @@ mod tests {
         // On the other kind of cabinet, the file that is for it counts as well.
         assert_eq!(effective(0, &changes)["credit"]["enable"], false);
 
-        let command = command(&path, &files, &cabinet(1), &changes);
+        // The file that is not there is said, once for each time that it is asked.
+        let (_, notes) = super::effective(&path, &files, &cabinet(1), &changes);
+        assert!(matches!(&notes[..], [note] if note.starts_with("none.json is not used")));
+        let command = command(&path, &all);
         let (_, file) = command.split_once(" -f -c ").expect("one file");
         assert!(!file.contains("config_") && file.matches(".json").count() == 1, "{command}");
         let read: Json =
@@ -562,7 +636,7 @@ mod tests {
 
     #[test]
     fn no_program_means_no_command() {
-        let command = |path| command(path, &[], &cabinet(1), &BTreeMap::new());
+        let command = |path| command(path, &Json::Object(Map::new()));
         assert_eq!(command(""), "");
         assert_eq!(command(r"my dir\amdaemon.exe"), r#""my dir\amdaemon.exe" -f"#);
     }

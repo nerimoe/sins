@@ -1104,6 +1104,15 @@ impl TestDir {
         std::fs::write(self.0.join("srs.toml"), toml).expect("write srs.toml");
     }
 
+    /// Has the files of maimai for amdaemon here, which say where its buttons are, and something
+    /// that srs takes for amdaemon. What is to be written in the config for it to start comes
+    /// back: a program that stays, as amdaemon does.
+    fn install_amdaemon(&self) -> String {
+        std::fs::write(self.0.join("amdaemon.exe"), b"").unwrap();
+        std::fs::write(self.0.join("config_common.json"), mai2_files()).unwrap();
+        format!("[launch]\ndaemon = '{} --ignored --exact fake_daemon'\n", self_exe_quoted())
+    }
+
     fn install_test_plugin(&self) {
         let dll = example_dll("test_plugin");
         std::fs::copy(&dll, self.0.join("plugins").join("test_plugin.dll"))
@@ -1202,6 +1211,32 @@ enable = false
 enable = false
 "#;
 
+/// What the files of maimai for amdaemon say of its buttons, which is where the plugin of the
+/// game has them from.
+fn mai2_files() -> String {
+    let at = [2, 3, 0, 15, 14, 13, 12, 11];
+    let switch = |id: String, player: i32, index: u32| {
+        format!(
+            r#"{{"id": "{id}", "type": "usb_switch", "usb_player": {player}, "index": {index}}}"#
+        )
+    };
+    let player = |player: i32, select: u32| {
+        let buttons = (1..).zip(at).map(|(n, index)| switch(format!("button_0{n}"), player, index));
+        let all: Vec<String> = buttons.chain([switch("select".into(), player, select)]).collect();
+        format!("[{}]", all.join(", "))
+    };
+    let system = [switch("test".into(), -1, 0), switch("service".into(), 0, 6)].join(", ");
+    let (p1, p2) = (player(0, 1), player(1, 4));
+    format!(r#"{{"input": {{"system": [{system}], "players": [{p1}, {p2}]}}}}"#)
+}
+
+/// Stands for amdaemon where a fake game needs one: it runs until srs ends it.
+#[test]
+#[ignore]
+fn fake_daemon() {
+    std::thread::sleep(Duration::from_secs(300));
+}
+
 // ============================================================================
 // Actual integration tests
 // ============================================================================
@@ -1210,7 +1245,8 @@ enable = false
 fn io4_nfc_and_claimed_com_port_work_over_ipc() {
     let dir = TestDir::new("devices");
     dir.install_test_plugin();
-    dir.write_config(&format!("{BASE_CONFIG}\n[test_plugin]\npresent_card = true\n"));
+    let amdaemon = dir.install_amdaemon();
+    dir.write_config(&format!("{BASE_CONFIG}\n{amdaemon}[test_plugin]\npresent_card = true\n"));
 
     let out = Command::new(srs_exe())
         .current_dir(&dir.0)
@@ -1867,6 +1903,9 @@ fn self_check_outputs_valid_json() {
 fn describe_prints_refs_controls_and_connections() {
     let dir = TestDir::new("describe");
     dir.write_config("[srs.platform]\ngame = 'mai2'\ngame_id = 'SDEZ'\n[vfs]\nenable = false\n");
+    // Where the buttons are on the IO board is what the files of the game for amdaemon say,
+    // which are next to it. Nothing is started here.
+    dir.install_amdaemon();
     let out = Command::new(srs_exe())
         .current_dir(&dir.0)
         .env("SRS_PLUGINS", dir.0.join("plugins"))
@@ -2009,8 +2048,9 @@ fn amdaemon_runs_alone_where_the_game_is_named_and_not_there() {
 fn io4_mirror_state_overrides_and_falls_back_over_ipc() {
     let dir = TestDir::new("io4_mirror");
     dir.install_test_plugin();
+    let amdaemon = dir.install_amdaemon();
     dir.write_config(&format!(
-        "{BASE_CONFIG}\n[emulate.io4]\nenable = true\n\n[test_plugin]\nio4_answer_byte = 90\n"
+        "{BASE_CONFIG}\n{amdaemon}[emulate.io4]\nenable = true\n\n[test_plugin]\nio4_answer_byte = 90\n"
     ));
     let log = dir.run("fake_game_io4_mirror_and_fallback");
     assert!(log.contains("test_plugin has stopped"), "{log}");
