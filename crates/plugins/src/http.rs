@@ -12,7 +12,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use srs_plugin::control::{Control, ControlKind, Level};
-use srs_plugin::graph::{Graph, MemberInfo, MemberKind};
+use srs_plugin::graph::{self, Graph, MemberInfo, MemberKind};
 use srs_plugin::plugin::register;
 use srs_plugin::web::PEER_HEADER;
 use srs_plugin::{
@@ -885,7 +885,7 @@ impl Engine {
                         && k.label == label
                         && match &matched_member {
                             Some((svc, mem)) => k.service == *svc && k.member == *mem,
-                            None => format!("{}.{}", k.service, k.member) == id,
+                            None => graph::id_of(&k.service, &k.member) == id,
                         }
                 })
                 .cloned()
@@ -1786,6 +1786,11 @@ fn control_json(ctrl: &Control) -> Value {
     })
 }
 
+/// What a reference leads to, with its full ID.
+fn ref_json((service, member): &(String, String)) -> Value {
+    json!({ "service": service, "member": member, "id": graph::id_of(service, member) })
+}
+
 fn member_json(info: &MemberInfo) -> Value {
     let control = info.control();
     json!({
@@ -1797,7 +1802,7 @@ fn member_json(info: &MemberInfo) -> Value {
             MemberKind::Hook => "hook",
         },
         "merge_mode": info.merge_mode.map(merge_mode_str),
-        "ref_target": info.ref_target.as_ref().map(|(s, m)| json!({ "service": s, "member": m })),
+        "ref_target": info.ref_target.as_ref().map(ref_json),
         "transform": info.transform.as_ref().map(transform_json),
         "descriptor_len": info.descriptor.len(),
         "control": control.as_ref().map(control_json),
@@ -1816,7 +1821,7 @@ fn member_json_with_state(
         "id": info.id(),
         "kind": "state",
         "merge_mode": info.merge_mode.map(merge_mode_str),
-        "ref_target": info.ref_target.as_ref().map(|(s, m)| json!({ "service": s, "member": m })),
+        "ref_target": info.ref_target.as_ref().map(ref_json),
         "transform": info.transform.as_ref().map(transform_json),
         "control": control.map(control_json),
         "value": value,
@@ -1845,6 +1850,7 @@ fn graph_json(graph: &Graph, seq: u64) -> Value {
                 "id": c.id,
                 "plugin_id": c.plugin_id,
                 "plugin_name": c.plugin_name,
+                "via": c.via(),
                 "via_service": c.via_service,
                 "via_member": c.via_member,
                 "label": c.label,

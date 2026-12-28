@@ -5,6 +5,35 @@ use std::ffi::c_void;
 use crate::control::Control;
 use crate::{c_str, write_to_vec, Ctx, MergeMode, RefTransform, H};
 
+/// The name that the members of the service `service` are known under: its own, up to a `/` in
+/// it. What follows the `/` tells apart services that have their members under one name, each of
+/// them there on its own, such as the controls of a game on each of its devices: `mai2/io4` has
+/// `mai2.test`, and `chusan/io4` and `chusan/slider` have `chusan.ir1` and `chusan.slider.1.up`.
+pub fn known_as(service: &str) -> &str {
+    service.split_once('/').map_or(service, |(name, _)| name)
+}
+
+/// The full ID of the member `member` of `service`, which is what configuration, pages and
+/// diagnostics name it by: `<name>.<member>`, see [`known_as`].
+pub fn id_of(service: &str, member: &str) -> String {
+    format!("{}.{member}", known_as(service))
+}
+
+/// That of `members` which has the full ID `full_id`. Names of services and of members both have
+/// dots in them: where an ID can be read in more than one way, the longer name of a service
+/// counts, so `a.b.c` is `c` of `a.b` before it is `b.c` of `a`.
+pub fn resolve<'a>(full_id: &str, members: &'a [MemberInfo]) -> Option<&'a MemberInfo> {
+    let named = |m: &&MemberInfo| {
+        let name = known_as(&m.service);
+        full_id.len() == name.len() + 1 + m.name.len()
+            && full_id.starts_with(name)
+            && full_id.as_bytes()[name.len()] == b'.'
+            && full_id.ends_with(m.name.as_str())
+    };
+    // Of several, the first by the name of the service, which is how they are listed.
+    members.iter().filter(named).min_by_key(|m| std::cmp::Reverse(known_as(&m.service).len()))
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MemberKind {
     State,
@@ -30,9 +59,9 @@ pub struct MemberInfo {
 }
 
 impl MemberInfo {
-    /// Full `service.member` ID used in configuration and diagnostics.
+    /// The full ID used in configuration and diagnostics, see [`id_of`].
     pub fn id(&self) -> String {
-        format!("{}.{}", self.service, self.name)
+        id_of(&self.service, &self.name)
     }
 
     /// Decodes the member's standard [`Control`] descriptor, if one is attached.
@@ -49,6 +78,13 @@ pub struct ConnectionInfo {
     pub via_service: String,
     pub via_member: String,
     pub label: String,
+}
+
+impl ConnectionInfo {
+    /// The full ID of the member that it sets, see [`id_of`].
+    pub fn via(&self) -> String {
+        id_of(&self.via_service, &self.via_member)
+    }
 }
 
 /// A plugin that hears a member: a subscriber of a state, or a handler of a hook.
@@ -175,29 +211,9 @@ impl Graph {
         read_listeners(&self.text("listeners"))
     }
 
-    /// Finds a member by full ID `<service>.<member>`, matching existing service names longest
-    /// first so dotted member names (e.g. `io4.switch.0.2`) and dotted service names both resolve.
+    /// Finds a member by its full ID, see [`resolve`].
     pub fn find(&self, full_id: &str) -> Option<MemberInfo> {
-        let mut services: Vec<String> = self
-            .services()
-            .into_iter()
-            .map(|s| s.name)
-            .filter(|name| {
-                full_id.len() > name.len() + 1
-                    && full_id.starts_with(name.as_str())
-                    && full_id.as_bytes()[name.len()] == b'.'
-            })
-            .collect();
-        services.sort_by_key(|s| std::cmp::Reverse(s.len()));
-        for svc in services {
-            let member_name = &full_id[svc.len() + 1..];
-            if let Some(found) =
-                self.members(Some(&svc)).into_iter().find(|m| m.name == member_name)
-            {
-                return Some(found);
-            }
-        }
-        None
+        resolve(full_id, &self.members(None)).cloned()
     }
 
     /// Follows reference edges starting at `(service, member)` to the root member.
@@ -223,5 +239,45 @@ impl Ctx {
     /// Read-only view of the live bus graph (services, members, refs, connections, topology).
     pub fn graph(&self) -> Graph {
         Graph(self.0)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn member(service: &str, name: &str) -> MemberInfo {
+        MemberInfo {
+            service: service.into(),
+            name: name.into(),
+            kind: MemberKind::State,
+            merge_mode: None,
+            ref_target: None,
+            transform: None,
+            descriptor: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn a_member_is_known_under_the_name_of_its_service_up_to_a_slash() {
+        assert_eq!(known_as("mai2/io4"), "mai2");
+        assert_eq!(known_as("io4"), "io4");
+        assert_eq!(id_of("chusan/slider", "slider.1.up"), "chusan.slider.1.up");
+        let members = [
+            member("a", "b.c"),
+            member("a.b", "c"),
+            member("game", "version"),
+            member("game/io4", "test"),
+            member("game/slider", "slider.1.up"),
+        ];
+        let found = |id: &str| resolve(id, &members).map(|m| (m.service.as_str(), m.name.as_str()));
+        // The longer name of a service counts.
+        assert_eq!(found("a.b.c"), Some(("a.b", "c")));
+        assert_eq!(found("game.version"), Some(("game", "version")));
+        assert_eq!(found("game.test"), Some(("game/io4", "test")));
+        assert_eq!(found("game.slider.1.up"), Some(("game/slider", "slider.1.up")));
+        // What follows the `/` is no part of an ID.
+        assert_eq!(found("game/io4.test"), None);
+        assert_eq!(found("game.io4.test"), None);
     }
 }

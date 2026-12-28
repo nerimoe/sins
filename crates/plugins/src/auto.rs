@@ -587,7 +587,7 @@ Plugin settings take effect immediately, those of [srs.*] when the game starts a
 A key = value after # is a default. Remove the # and change it to make it your own setting; while the # is there, it follows the default.
 
 Common cases
-- Playing with the keyboard: nothing to change. To change keys, write full control IDs under [keyboard], e.g. mai2.io4.test = 'F1', chusan.slider.1.up = 'S', nfc.scan = 'Enter'. `srs.exe --describe` lists all controls.
+- Playing with the keyboard: nothing to change. To change keys, write full control IDs under [keyboard], e.g. mai2.test = 'F1', chusan.slider.1.up = 'S', nfc.scan = 'Enter'. `srs.exe --describe` lists all controls.
 - Scanning a card: while nfc.scan (Enter by default) is held, the card from the card files is on the reader, see [emulate.nfc.card_file].
 - A card reader with a plugin for srs or an aimeio DLL: put it into the srs_plugins folder and change nothing else.
 - A card reader that talks to the game directly (an original or compatible one): turn nfc off in [devices].
@@ -601,7 +601,7 @@ Common cases
 以 # 开头的 键 = 值 为默认值。删除 # 并修改后成为自定义设置；保留 # 时随默认值更新。
 
 常见用法
-- 键盘游玩：无需修改。更改按键时，在 [keyboard] 中填写完整的操作 ID，例如 mai2.io4.test = 'F1'、chusan.slider.1.up = 'S'、nfc.scan = 'Enter'。运行 `srs.exe --describe` 可列出全部操作。
+- 键盘游玩：无需修改。更改按键时，在 [keyboard] 中填写完整的操作 ID，例如 mai2.test = 'F1'、chusan.slider.1.up = 'S'、nfc.scan = 'Enter'。运行 `srs.exe --describe` 可列出全部操作。
 - 刷卡：按住 nfc.scan（默认 Enter）时，卡号文件中的卡视为放在读卡器上，见 [emulate.nfc.card_file]。
 - 读卡器带有 srs 插件或 aimeio DLL：将其放入 srs_plugins 文件夹，其余保持默认。
 - 读卡器可直接与游戏通信（官方或兼容产品）：在 [devices] 中关闭 nfc。
@@ -614,7 +614,7 @@ Common cases
 # が付いた キー = 値 は初期値です。# を外して変えるとあなたの設定になります。付いたままなら、初期値が変わればそれに従います。
 
 よくある使い方
-- キーボードで遊ぶ：そのままで大丈夫です。変更する場合は [keyboard] に完全 ID（mai2.io4.test = 'F1'、chusan.slider.1.up = 'S'、nfc.scan = 'Enter' など）を書きます。一覧は `srs.exe --describe` で確認できます。
+- キーボードで遊ぶ：そのままで大丈夫です。変更する場合は [keyboard] に完全 ID（mai2.test = 'F1'、chusan.slider.1.up = 'S'、nfc.scan = 'Enter' など）を書きます。一覧は `srs.exe --describe` で確認できます。
 - カードをかざす：nfc.scan（初期設定は Enter）を押している間、カードファイルのカードがリーダーに置かれます。[emulate.nfc.card_file] を参照。
 - カードリーダーに srs のプラグインか aimeio DLL がある：srs_plugins フォルダーに入れ、ほかはそのままにします。
 - カードリーダーがそれ自体でゲームと通信できる（純正品か互換品）：[devices] の nfc をオフにします。

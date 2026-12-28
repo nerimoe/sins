@@ -126,7 +126,7 @@ function sources(part, connected) {
 function connections() {
   const all = new Map();
   for (const c of bus.graph.connections) {
-    const root = bus.root(`${c.via_service}.${c.via_member}`);
+    const root = bus.root(c.via);
     if (!all.has(root)) all.set(root, []);
     all.get(root).push(c);
   }

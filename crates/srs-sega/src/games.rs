@@ -2,8 +2,9 @@
 //!
 //! The plugin of a game has a service of the game itself (`mai2`, `mu3`, `chusan`, `chuni`), which
 //! is there while the game is, and one of its controls for each device that they are on, there
-//! while that device is (`mai2.io4`, `chusan.io4`, `chusan.slider`). The states of the latter are
-//! mapped directly onto the channels of the device under the calling plugin's own priority.
+//! while that device is (`mai2/io4`, `chusan/io4`, `chusan/slider`). The states of the latter are
+//! mapped directly onto the channels of the device under the calling plugin's own priority, and
+//! are known under the name of the game: `mai2.test`, `chusan.slider.1.up`.
 
 use srs_plugin::{Import, Interface, Result, State};
 
@@ -46,14 +47,14 @@ impl Buttons {
     }
 }
 
-/// maimai DX (`SDEZ`, `SDGA`, `SDGB`) cabinet controls (`Service("mai2.io4")`).
+/// maimai DX (`SDEZ`, `SDGA`, `SDGB`) cabinet controls (`Service("mai2/io4")`).
 #[derive(Clone, Copy)]
 pub struct Mai2 {
     pub interface: Interface,
 }
 
 impl Import for Mai2 {
-    const INTERFACE: &'static str = "mai2.io4";
+    const INTERFACE: &'static str = "mai2/io4";
     fn new(interface: Interface) -> Result<Self> {
         Ok(Self { interface })
     }
@@ -126,14 +127,14 @@ impl Lever {
     }
 }
 
-/// O.N.G.E.K.I. (`SDDT`) cabinet controls (`Service("mu3.io4")`).
+/// O.N.G.E.K.I. (`SDDT`) cabinet controls (`Service("mu3/io4")`).
 #[derive(Clone, Copy)]
 pub struct Mu3 {
     pub interface: Interface,
 }
 
 impl Import for Mu3 {
-    const INTERFACE: &'static str = "mu3.io4";
+    const INTERFACE: &'static str = "mu3/io4";
     fn new(interface: Interface) -> Result<Self> {
         Ok(Self { interface })
     }
@@ -171,14 +172,14 @@ impl Mu3 {
 /// The AIR sensors of both CHUNITHMs.
 const IRS: [&str; 6] = ["ir1", "ir2", "ir3", "ir4", "ir5", "ir6"];
 
-/// CHUNITHM NEW+ (`SDHD`, `SDGS`) cabinet controls on the IO4 (`Service("chusan.io4")`).
+/// CHUNITHM NEW+ (`SDHD`, `SDGS`) cabinet controls on the IO4 (`Service("chusan/io4")`).
 #[derive(Clone, Copy)]
 pub struct Chusan {
     pub interface: Interface,
 }
 
 impl Import for Chusan {
-    const INTERFACE: &'static str = "chusan.io4";
+    const INTERFACE: &'static str = "chusan/io4";
     fn new(interface: Interface) -> Result<Self> {
         Ok(Self { interface })
     }
@@ -196,14 +197,14 @@ impl Chusan {
     }
 }
 
-/// The slider of CHUNITHM NEW+ as a control of the game (`Service("chusan.slider")`).
+/// The slider of CHUNITHM NEW+ as a control of the game (`Service("chusan/slider")`).
 #[derive(Clone, Copy)]
 pub struct ChusanSlider {
     pub interface: Interface,
 }
 
 impl Import for ChusanSlider {
-    const INTERFACE: &'static str = "chusan.slider";
+    const INTERFACE: &'static str = "chusan/slider";
     fn new(interface: Interface) -> Result<Self> {
         Ok(Self { interface })
     }
@@ -215,26 +216,26 @@ impl ChusanSlider {
         self.interface.state("touch")
     }
 
-    /// The upper cell of column `1..=16` from the left (`<n>.up`), as
+    /// The upper cell of column `1..=16` from the left (`slider.<n>.up`), as
     /// [`crate::Slider::column_up`].
     pub fn up(&self, column: u8) -> Result<State> {
-        self.interface.state(&format!("{column}.up"))
+        self.interface.state(&format!("slider.{column}.up"))
     }
 
-    /// The lower cell of column `1..=16` (`<n>.down`).
+    /// The lower cell of column `1..=16` (`slider.<n>.down`).
     pub fn down(&self, column: u8) -> Result<State> {
-        self.interface.state(&format!("{column}.down"))
+        self.interface.state(&format!("slider.{column}.down"))
     }
 }
 
-/// Legacy CHUNITHM (`SDBT`) cabinet controls (`Service("chuni.io4")`).
+/// Legacy CHUNITHM (`SDBT`) cabinet controls (`Service("chuni/io4")`).
 #[derive(Clone, Copy)]
 pub struct Chuni {
     pub interface: Interface,
 }
 
 impl Import for Chuni {
-    const INTERFACE: &'static str = "chuni.io4";
+    const INTERFACE: &'static str = "chuni/io4";
     fn new(interface: Interface) -> Result<Self> {
         Ok(Self { interface })
     }

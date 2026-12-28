@@ -156,11 +156,11 @@ enum Step {
 }
 
 /// Whether a plugin that has declared to provide `declared` may provide `service`: it is that
-/// service, or `declared` ends in `.*` and stands for all of that beginning, which the plugin
-/// opens while it runs.
+/// service, or `declared` ends in `.*` or `/*` and stands for all of that beginning, which the
+/// plugin opens while it runs.
 pub(crate) fn offers(declared: &str, service: &str) -> bool {
     let of_those = |start: &str| {
-        start.ends_with('.') && service.len() > start.len() && service.starts_with(start)
+        start.ends_with(['.', '/']) && service.len() > start.len() && service.starts_with(start)
     };
     declared == service || declared.strip_suffix('*').is_some_and(of_those)
 }

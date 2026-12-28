@@ -123,7 +123,7 @@ const under = (m) => games.get(m.service)?.id ?? m.service;
 function leads(id) {
   const way = [];
   for (let m = bus.member(id); m?.ref_target && way.length < 8; m = bus.member(way.at(-1))) {
-    way.push(`${m.ref_target.service}.${m.ref_target.member}`);
+    way.push(m.ref_target.id);
   }
   return way;
 }

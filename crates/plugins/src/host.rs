@@ -773,6 +773,17 @@ unsafe extern "C" fn get_hook(interface: *mut Handle, name: *const c_char) -> *m
     std::ptr::null_mut()
 }
 
+/// Whether the service of `export` may get a member `name`: not where another service has one
+/// that is known by the same name (`bus::known_as`), as a name is one member.
+fn free(export: &InUse<InterfaceObject>, name: &str) -> bool {
+    let Some(other) = export.inner.context.bus.taken(&export.inner.interface, name) else {
+        return true;
+    };
+    let (who, known) = (&export.plugin.file, bus::known_as(&export.inner.name));
+    dprintf!("Plugins: {who}: there is a '{known}.{name}' already, in service '{other}'\n");
+    false
+}
+
 unsafe extern "C" fn add_state(
     export: *mut Handle,
     name: *const c_char,
@@ -781,6 +792,9 @@ unsafe extern "C" fn add_state(
     let mode = MergeMode::from_u32(merge_mode).unwrap_or_default();
     let (export, state, name_str) =
         (live!(InterfaceObject, export), Arc::new(State::new(mode)), text(name));
+    if !free(&export, name_str) {
+        return std::ptr::null_mut();
+    }
     match export.inner.add(name_str, Member::State(state.clone())) {
         true => {
             let (iface, bus) = (export.inner.interface.clone(), export.inner.context.bus);
@@ -800,6 +814,9 @@ unsafe extern "C" fn add_hook(
         _ => Arc::new(Hook::exclusive()),
     };
     let export = live!(InterfaceObject, export);
+    if !free(&export, text(name)) {
+        return std::ptr::null_mut();
+    }
     match export.inner.add(text(name), Member::Hook(hook.clone())) {
         true => {
             make(export.plugin, HookObject { hook, owner: true, context: export.inner.context })
@@ -907,7 +924,7 @@ unsafe extern "C" fn add_ref(
         return E_INVALIDARG;
     };
     let member = Member::State(Arc::new(State::reference(s, transform)));
-    result(export.inner.add(text(name), member))
+    result(free(&export, text(name)) && export.inner.add(text(name), member))
 }
 
 unsafe extern "C" fn set_descriptor(
@@ -2475,6 +2492,39 @@ mod tests {
                 ),
             ]
         );
+    }
+
+    /// Services with one name before the `/` have their members under that name, so a name is
+    /// one member among them, and others reach it by that name.
+    #[test]
+    fn services_that_share_a_name_share_the_names_of_their_members() {
+        use srs_plugin::MergeMode;
+
+        let t = TestBus::new("");
+        let (_, game) = t.plugin_with("game", &["game", "game/*"], &["io"]);
+        let (_, io) = t.plugin_with("io", &["io"], &[]);
+        let target = io.provide("io").unwrap().state("pin", MergeMode::Or).unwrap();
+        let (of_game, pad, wheel) = (
+            game.provide("game").unwrap(),
+            game.provide("game/pad").unwrap(),
+            game.provide("game/wheel").unwrap(),
+        );
+        pad.state("test", MergeMode::Or).unwrap();
+        assert!(wheel.state("test", MergeMode::Or).is_err());
+        assert!(of_game.exclusive_hook("test").is_err());
+        let io = game.service("io").unwrap();
+        assert!(wheel
+            .reference("test", io.target("pin"), srs_plugin::RefTransform::Identity)
+            .is_err());
+        wheel.reference("turn", io.target("pin"), srs_plugin::RefTransform::Identity).unwrap();
+
+        let (_, viewer) = t.plugin("viewer");
+        let graph = viewer.graph();
+        let found = |id: &str| graph.find(id).map(|m| m.service);
+        assert_eq!(found("game.test").as_deref(), Some("game/pad"));
+        assert_eq!(found("game.turn").as_deref(), Some("game/wheel"));
+        assert_eq!(found("game/pad.test"), None);
+        let _ = target;
     }
 
     #[test]

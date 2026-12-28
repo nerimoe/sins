@@ -20,6 +20,7 @@ The bus exposes **two primitives** — **State** and **Hook** (`Event` was unifi
 | Concept | Semantics |
 |---|---|
 | **Member (`State`, `Hook`)** | What a service provides, optionally carrying opaque descriptor bytes (`srs_plugin::control::Control`, encoded as `SRSC\x01`, with localized `group_texts`, describes `ControlKind`, `Level`, `group`, `order`, and i18n `Text`). |
+| **Full ID** | What configuration, pages, `[srs] ignore` and `srs.exe --describe` name a member by: `<name>.<member>`, where `<name>` is the name of its service up to a `/` in it (`srs_plugin::graph::id_of`). What follows the `/` only tells services apart that have their members under one name, each of them there on its own: the controls of a game are in one service for each device that they are on, `mai2/io4` or `chusan/slider`, and are `mai2.test` and `chusan.slider.1.up` whichever device that is. A plugin waits for the service (`when`) and names it as it is, `ctx.service("mai2/io4")`. Among the services that share a name, a name is one member: a second one of it is not added, and the log says so. |
 | **Ref & `RefTransform`** | A `State` whose backing storage and subscribers belong to another service's `State`, with a declarative core-executed transform (`RefTransform::Identity`, `BitRemap`, or `IntConvert` — no plugin callbacks). Encodes on `set`, decodes on `value`/`sources`/`subscribe`, and preserves caller identity, priority, and connection label. |
 | **Connection & Handles** | `Interface::state(name)` returns the plugin's shared unlabelled handle (connected lazily on first `set`, never closed by drop); `Interface::state_as(name, label)` opens a separate labelled connection `(plugin, via service.member, label)`, visible immediately and closed when all clones drop. |
 | **Sources, Merge Modes & `Value`** | Each connected source stores `(plugin_id, plugin_name, label, data, rev, changed_rev)`. The provider selects a fixed `MergeMode` when creating the state (`Highest` [default], `Or`, `Max`, `Latest`, `Keyed`), and the core recomputes `value` synchronously on `set`/`release`/close so reads allocate nothing. |
@@ -29,7 +30,7 @@ The bus exposes **two primitives** — **State** and **Hook** (`Event` was unifi
 
 A panic in a callback of a Rust plugin is logged once and then treated as `Flow::Continue` (an error for raw devices); a panic in `start` means the plugin is not used. This needs unwinding, so don't build plugins with `panic = "abort"`.
 
-Prefer the asynchronous high-level services in `srs-sega` (`srs_sega::devices` and `srs_sega::games`): writing a `State` (e.g. `nfc.set_card`, `io4.switch`, `mai2.io4.p1_button1`) and subscribing to `State`s (e.g. `nfc.on_led_changed`, `io4.on_button_changed`) run asynchronously on your plugin's own thread, so slow hardware or network calls in one plugin can never stall the game or other plugins.
+Prefer the asynchronous high-level services in `srs-sega` (`srs_sega::devices` and `srs_sega::games`): writing a `State` (e.g. `nfc.set_card`, `io4.switch`, `mai2.p1_button`) and subscribing to `State`s (e.g. `nfc.on_led_changed`, `io4.on_button_changed`) run asynchronously on your plugin's own thread, so slow hardware or network calls in one plugin can never stall the game or other plugins.
 
 ## Writing a Plugin in Rust
 
@@ -280,7 +281,7 @@ srs knows no game by itself: no plugin runs or not by which game is there, and n
 impl Plugin for MyGame {
     const NAME: &'static str = "game.mine";
     // The services of its controls. That of the game itself, `mine`, comes with `GAME`.
-    const PROVIDES: &'static [&'static str] = &["mine.*"];
+    const PROVIDES: &'static [&'static str] = &["mine/*"];
     const GAME: Option<Game> = Some(Game {
         // What `[srs.platform] game` names it by, and the service that is there while the game is
         // the plugin's own.
@@ -300,7 +301,7 @@ impl Plugin for MyGame {
 }
 ```
 
-With `GAME`, the plugin has a service named as its family while the game is its own, and no longer. `start` runs while that service is there, and what it has registered is undone when it goes. Its settings are in the config only then. The service has no members: that it is there says which game this is, to every plugin. What a plugin of a game offers besides is in services of its own beside it, each there while what it needs is: the built-in ones have the controls of the game in one service for each device that they are on, `mai2.io4` or `chusan.slider`, which is there while that device is emulated. Whether the game is its own:
+With `GAME`, the plugin has a service named as its family while the game is its own, and no longer. `start` runs while that service is there, and what it has registered is undone when it goes. Its settings are in the config only then. The service has no members: that it is there says which game this is, to every plugin. What a plugin of a game offers besides is in services of its own beside it, each there while what it needs is. The built-in ones have the controls of the game in one service for each device that they are on, `mai2/io4` or `chusan/slider`, which is there while that device is emulated; the controls are known under the name of the game whichever device they are on (`mai2.test`, `chusan.slider.1.up`, see "Full ID" above), as what a control is to the player has nothing to do with the board that it is wired to. Whether the game is its own:
 
 - `[srs.platform] game` names a family (`platform.game` of `srs`): the plugin of that family takes part and the others do not, whatever is in the folder. Nobody looks at files.
 - It names none: the plugin whose exe is where `launch` looks for programs takes part (`places` of `launch`: the folder of the game where `[launch] game` names it with one, or else the folder of srs, and `bin` and `Package` in it). Other files are named from where the exe is.
@@ -317,7 +318,7 @@ Nothing of this is written to the config: which game is there is told anew each 
 | The game somewhere else | `[launch] game`, with its path |
 | amdaemon somewhere else | `[amdaemon] path` |
 
-A plugin that is not that of a game and is only for some games uses the services of those games, and runs while one is there: the service of the game itself (`uses("chusan")`) where it has to do with the game, and that of its controls (`Uses = Mai2`, which is `mai2.io4`) where it presses them, with a `ctx.when` for each of several, as [xbox-controller](../examples/xbox-controller/src/lib.rs) does. Anyone who only wants to know which game it is reads `game`, `game_id`, `platform_id` and `game_version` of `srs`, which are what counts.
+A plugin that is not that of a game and is only for some games uses the services of those games, and runs while one is there: the service of the game itself (`uses("chusan")`) where it has to do with the game, and that of its controls (`Uses = Mai2`, which is `mai2/io4`) where it presses them, with a `ctx.when` for each of several, as [xbox-controller](../examples/xbox-controller/src/lib.rs) does. One that drives a device and not a game, such as a slider that is plugged in, sets the device itself (`slider`, `io4`), which is the same in every game that has it. Anyone who only wants to know which game it is reads `game`, `game_id`, `platform_id` and `game_version` of `srs`, which are what counts.
 
 The kinds of `Place`: `Conf`, a `.conf` or `.ini` file, with keys such as `project.gameid` for `gameid` in `[project]`; `Xml`, with elements such as `version/major`; `Literal`, for IDs only, the one of `ids` that is a string in .NET code. The first place that says something counts. A version is three numbers, from one key or from three.
 
@@ -438,8 +439,8 @@ All state- and notification-bearing members are `State`s (with an explicit `Merg
 | `devices` | `State`: `declare` (`MergeMode::Keyed`), which devices the cabinet has and how the game reaches them, one per line (`device::Devices::declare`); of several plugins, the one loaded last counts for a key. io4, nfc, vfd, nusec and hwmon are declared by `devices` itself. The game learns them when it starts. Settings: `<id> = false` in `[devices]` only, for a real device; what else is set there goes once a game starts, as plugins may declare devices until then: a name that is not that of a device is turned off in the file until someone declares that device, and what is no name, such as a key of a table, is removed (`Ctx::unused_settings`). A device that nobody has declared is no device: a plugin that wants one of its own, such as a COM port that the game opens, declares it, and takes it by its name with `device::Devices::when_device` | — |
 | `raw.<kind>` | *(provided by `devices`, while the cabinet has a device of that kind that srs handles)* `Hook`: one for each device, under its name and for one plugin alone (`nfc` of `raw.nfc`, `led_1p` and `led_2p` of `raw.led15070`): whoever attaches has the device, and srs runs the hook with each message of the game (`device::Device::of`, `claim`). `State`: `devices` (`MergeMode::Latest`), those devices, one per line as in `declare` | — |
 | `mai2` / `mu3` / `chusan` / `chuni` | *(provided by `game.*` plugins)* Nothing: it is there while the game is that one and its plugin takes part, see [Games](#games) | |
-| `mai2.io4` / `mu3.io4` / `chusan.io4` / `chuni.io4` | *(provided by `game.*` plugins while `io4` is there; declarative `Control` refs onto `io4`)* `State`: player buttons, `test`, `service`, `mu3.io4` `lever` (`IntConvert` `Axis`), `coin` (ref onto `io4.coin`) | `coin` |
-| `chusan.slider` | *(provided by `game.chusan` while `slider` is there; declarative `Control` refs onto `slider`)* `State`: `<n>.up`/`.down` (the upper and the lower cell of column 1 to 16 of the slider), plus the undescribed internal ref `touch` | |
+| `mai2/io4` / `mu3/io4` / `chusan/io4` / `chuni/io4` | *(provided by `game.*` plugins while `io4` is there; declarative `Control` refs onto `io4`, known as `mai2.<member>` and so on)* `State`: player buttons, `test`, `service`, `mu3` `lever` (`IntConvert` `Axis`), `coin` (ref onto `io4.coin`) | `coin` |
+| `chusan/slider` | *(provided by `game.chusan` while `slider` is there; declarative `Control` refs onto `slider`, known as `chusan.<member>`)* `State`: `slider.<n>.up`/`.down` (the upper and the lower cell of column 1 to 16 of the slider), plus the undescribed internal ref `touch` | |
 | `launch` | `State`: `places`, where it looks for programs, a folder per line: that of the game where the command line of srs or `[launch] game` names it with one, or else the folder of srs, and `bin` and `Package` in it. A program named without a folder is started from the first of them that has it, and whoever looks for the game or for what comes with it looks there. `game`, the game with its arguments when `[launch]` names none, as the plugin of the game says it; one that is in none of `places` is not started, and then what the hook `daemon` gives runs alone and srs ends with it; `game_devices`, the IDs of the devices that the game opens itself, one per line, for a game that leaves all else to amdaemon: its process gets these of srs and nothing more (no table of plugins, nothing of the platform), and none at all if the list is empty; not set, the game gets all of srs, as amdaemon does; `game_args`, more to start the game with, after what `game` says; `Hook`: `daemon`, run before the processes start, for a plugin that sets what to start first. `State`: `game_dlls`, `daemon_dlls`, more DLLs to load into the game or amdaemon, one path per line, merged with those of `[launch]`; only those of the kind of the process are loaded *(settings in `[launch]`; disable it to start the game some other way. A program that is packed with CrackProof runs as what it unpacks to: `launch` unpacks its file with the unpacker of Senbei (`third_party/senbei`) when it starts it and puts the result into the new process before that runs, moved to where the process has the program, so that the loader of the packer never runs and the file stays as it is. Nothing is written to disk)* | `launch.process.started`, `launch.process.exited`, `programs` |
 | `amdaemon` | Setting `path`, where amdaemon is; without it, it is in the first of `places` of `launch` that has it, which is where the game is, or else in the folder of srs. `State`: `files`, the JSON files of the game for it, one per line, in the order that the game has them read in (set by the plugin of the game; they are next to amdaemon); `change` (`MergeMode::Keyed`), changes to what they say, one per line, `key = <JSON>`, the plugin loaded last counting for a key. srs makes one file of the files that are for this cabinet and of the changes, tables key by key, each later one over the earlier ones, a list as a whole, and starts amdaemon with that file alone. A file is for the cabinet by its `condition`: `dipsw` by the DIP switches, `region` (`JPN`, `EXP`, `CHN`) by the state `region` of `keychip`. One with anything else in it, which srs cannot tell, is not used, and the log says so. A file that is not in `files`, such as a `config_hook.json`, is not read: what it would say goes into `change`. amdaemon reads several files nearly so, and differs in what no file of a known game does. Of a section that a file turns off (`enable: false`) it takes nothing else from that file, so a later file that only turns it on leaves it without what it needs, with which amdaemon does not start; to srs the rest of that file counts. A section in which a file does not say `enable` is on to it, also after a file that has turned it off; to srs it stays as it was. And the lists of `input`, `output`, `jvs` and `credit.coin_selector_AS6DB` it puts together in ways of their own. What no file has of a section, the plugin that turns it on has to say. Setting: `delivery`, `server` or `client`, which is DIP switch 1. It gives `launch` the command line and `devices` the card reader | — |
 | `mux.<device>` | `Hook`: `command`, `reply`; `State`: `snapshot` (`MergeMode::Latest`), `mirror.per_read` (`MergeMode::Keyed`), `refresh` (`MergeMode::Latest`). Use `command::Mux` or `srs_on_command` | `commands`, `commands.dropped` |
@@ -476,8 +477,8 @@ fn start(_: Ctx, _: Settings, (http, webui): (Http, WebUi)) -> Result<Self> {
 <script type="module">
 import { bus, onLang, say, words } from "/ui/srs.js";
 bus.watch("slider.slider.lights", ({ value, sources }) => { /* now, and whenever it changes */ });
-bus.press("chusan.io4.ir1", 1);
-bus.release("chusan.io4.ir1");
+bus.press("chusan.ir1", 1);
+bus.release("chusan.ir1");
 </script>
 ```
 
@@ -506,7 +507,7 @@ The built-in `http` plugin exposes a read-only local JSON REST API and an RFC 64
 
 | Endpoint | Response / Behavior |
 |---|---|
-| `GET /api/graph` | `{ seq, services, members, connections, listeners }`. `listeners` are the plugins that hear a member, each `{ plugin_id, plugin_name, service, member }`: the subscribers of a state, or the handlers of a hook. `seq` is the sequence number that `on_topology` last gave, 0 before the first change. Each member includes `ref_target`, `transform`, and decoded `control` (`kind`, `level`, `group`, `group_texts`, `order`, `texts`). Each connection includes `id`, `plugin_id`, `plugin_name`, `via_service`, `via_member`, `label`, allowing clients to resolve every connection that reaches a control or root member through any `ref_target` chain. |
+| `GET /api/graph` | `{ seq, services, members, connections, listeners }`. `listeners` are the plugins that hear a member, each `{ plugin_id, plugin_name, service, member }`: the subscribers of a state, or the handlers of a hook. `seq` is the sequence number that `on_topology` last gave, 0 before the first change. Each member includes its full `id`, `ref_target` (`{ service, member, id }`), `transform`, and decoded `control` (`kind`, `level`, `group`, `group_texts`, `order`, `texts`). Each connection includes `id`, `plugin_id`, `plugin_name`, `via` (the full ID of the member that it sets), `via_service`, `via_member`, `label`, allowing clients to resolve every connection that reaches a control or root member through any `ref_target` chain. |
 | `GET /api/states` (`?service=...`) | `{ states: [...] }` with each `State` member's merged `value` (`{ hex, bytes, text?, control_value? }` or `null`) and active `sources` (`plugin_id`, `plugin_name`, `conn`, `label`, `rev`, `changed_rev`, `data`). |
 | `GET /api/states/<service>/<member>` | Single `State` object with `value` and `sources`. |
 | `GET /api/ws` | RFC 6455 WebSocket upgrade — the sole live event stream and control input channel. Subscriptions are driven on demand by connected clients and reference-counted per member (`0` clients = `0` bus subscriptions). |
@@ -522,20 +523,20 @@ The built-in `http` plugin exposes a read-only local JSON REST API and an RFC 64
 
 - Subscribe (`ids` and/or `prefixes`; high-rate internal logs such as `mux.*.commands` are skipped by `prefixes` and only subscribed when explicitly named in `ids`; `replay: true` first delivers the current `value` + `sources` of the members that this message names, also of those subscribed to before):
   ```json
-  {"op":"subscribe","ids":["chusan.io4.ir1"],"prefixes":["mai2."],"replay":true,"req":1}
+  {"op":"subscribe","ids":["chusan.ir1"],"prefixes":["mai2."],"replay":true,"req":1}
   ```
 - Unsubscribe:
   ```json
-  {"op":"unsubscribe","ids":["chusan.io4.ir1"],"prefixes":["mai2."],"req":2}
+  {"op":"unsubscribe","ids":["chusan.ir1"],"prefixes":["mai2."],"req":2}
   ```
 - Set a described `Control` (`Button`, `Pressure`, `Axis`, `Analog`; non-control states and hooks return an `error`; accepts `value`, `pressed`, or `hex`; `label` defaults to the socket's `"ws:<n>"`):
   ```json
-  {"op":"set","id":"chusan.io4.ir1","value":1,"label":"my-pad","req":7}
+  {"op":"set","id":"chusan.ir1","value":1,"label":"my-pad","req":7}
   {"op":"set","id":"example.trigger","label":"my-pad","req":8}
   ```
 - Release a held control connection:
   ```json
-  {"op":"release","id":"chusan.io4.ir1","label":"my-pad","req":9}
+  {"op":"release","id":"chusan.ir1","label":"my-pad","req":9}
   ```
 
 **WebSocket Messages (Server → Client JSON text frames):**
@@ -546,7 +547,7 @@ The built-in `http` plugin exposes a read-only local JSON REST API and an RFC 64
   ```
 - Live or replayed state update:
   ```json
-  {"type":"state","id":"chusan.io4.ir1","service":"chusan.io4","member":"ir1","source":{"plugin_id":4,"plugin_name":"http","label":"my-pad"},"data":{"hex":"01","bytes":[1],"control_value":1},"value":{"hex":"01","bytes":[1],"control_value":1},"changed":true}
+  {"type":"state","id":"chusan.ir1","service":"chusan/io4","member":"ir1","source":{"plugin_id":4,"plugin_name":"http","label":"my-pad"},"data":{"hex":"01","bytes":[1],"control_value":1},"value":{"hex":"01","bytes":[1],"control_value":1},"changed":true}
   ```
 - Topology change notification (clients re-fetch `GET /api/graph` when needed):
   ```json
@@ -573,13 +574,13 @@ Everything is little endian and without padding unless noted. The `srs-sega` cra
 
 | Name | Payload |
 |---|---|
-| `io4` `switch.<group>.<bit>`, `test`, `service`, and all buttons of `mai2.io4` / `mu3.io4` / `chusan.io4` / `chuni.io4` | `u8`: 1 = pressed |
-| `slider` `column.<n>.up`/`.down`, `chusan.slider` `<n>.up`/`.down` | `u8`: how hard the upper or the lower cell of column `n` (1 to 16, from the left as the player sees it) is pressed. A column has no state of its own: who presses a whole column sets both |
+| `io4` `switch.<group>.<bit>`, `test`, `service`, and all buttons of `mai2` / `mu3` / `chusan` / `chuni` | `u8`: 1 = pressed |
+| `slider` `column.<n>.up`/`.down`, `chusan` `slider.<n>.up`/`.down` | `u8`: how hard the upper or the lower cell of column `n` (1 to 16, from the left as the player sees it) is pressed. A column has no state of its own: who presses a whole column sets both |
 | `io4` `active_low` | `[u16; 2]`: one bit per switch of each group, that of the plugin loaded last |
 | `io4` `adc.<n>`, `spinner.<n>` | `u16` |
 | `io4` `unique` | Up to 29 raw bytes of the report |
-| `mu3.io4` `lever` | `i16`: left to right |
-| `slider` `touch`, `chusan.slider` `touch` | `[u8; 32]`: how hard each cell is pressed, 0 for not at all (keys press with 128). 16 columns of 2 cells from the right, the upper cell first. What all plugins set is merged, the highest value counts |
+| `mu3` `lever` | `i16`: left to right |
+| `slider` `touch`, `chusan` `touch` | `[u8; 32]`: how hard each cell is pressed, 0 for not at all (keys press with 128). 16 columns of 2 cells from the right, the upper cell first. What all plugins set is merged, the highest value counts |
 | `srs` `registry` | Text, one value per line: `<root>\<key>\<name> <kind> <data>`. The root is `HKLM` or `HKCU`; in the path, `%20` is a space and `%25` a `%`. Kinds: `dword <number>`, `sz <text up to the end of the line>`, `binary <hex>`, `void` (a text that is listed but cannot be read). A key that has any such value is all made up: what no plugin says of it is not there. `<root>\<key>\* tree` is no value: the key and all below it are the game's own, which can make any key there and set any value, and reads back what it has set until it ends (`RegValue::Tree`), for keys that a program makes for itself and that Windows would only let an administrator make; `amdaemon` has one for the payment service. A key that the game is refused is in the log (`Registry: the game cannot make ...`). Of several plugins, the one loaded last counts for a value. The built-in plugins `keychip` and `system_info` write theirs here |
 | `srs` `paths` | Text, one per line: `<from> <to>`. Every path that starts with `from` is at `to` instead, whatever the case and the kind of slash, as long as `from` ends where a part of the path does (or is a drive, such as `E:`). In `from`, `%20` is a space and `%25` a `%`; `to` is the rest of the line, an absolute path, with a `\` at its end if it is a folder. Of several that fit, the longest `from` counts. Of several plugins, the one loaded last counts for a `from`. The built-in plugin `vfs` writes the drives of a cabinet here |
 | `srs` `names` | Text, one per line: `<name> <where>`, a host name or an address. The name alone does not exist for the game; `*` in place of where is what Windows says. A name that starts with `*` is every name that ends with the rest; the name itself counts before an ending, and a longer ending before a shorter one. A name that no line is about is left to Windows. Of several plugins, the one loaded last counts for a name. The game learns them when it starts. The built-in plugin `dns` writes SEGA's names from `[dns]` |

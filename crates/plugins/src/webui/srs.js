@@ -1,8 +1,8 @@
 // What a page of srs needs to follow and press what is on the bus: /ui/srs.js
 //
 //   import { bus, onLang } from "/ui/srs.js";
-//   bus.watch("chusan.io4.ir1", (state) => ...);  // now, and whenever it changes
-//   bus.press("chusan.io4.ir1", 1); bus.release("chusan.io4.ir1");
+//   bus.watch("chusan.ir1", (state) => ...);  // now, and whenever it changes
+//   bus.press("chusan.ir1", 1); bus.release("chusan.ir1");
 //
 // Whatever a page presses is let go of when the page is gone.
 
@@ -164,7 +164,7 @@ class Bus {
     for (let n = 0; n < 16; n++) {
       const target = this.#members.get(id)?.ref_target;
       if (!target) break;
-      id = `${target.service}.${target.member}`;
+      id = target.id;
     }
     return id;
   }

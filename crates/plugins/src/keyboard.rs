@@ -4,7 +4,7 @@
 //! Configuration lives in `[keyboard]`:
 //! - `enable = true`
 //! - `<service>.<member> = "<key>"` (or `"Mouse"` for `Axis`, `""` to disable), e.g.
-//!   `mai2.io4.p1_button1 = "W"`, `io4.switch.0.2 = "Space"`, `chusan.slider.1.up = "S"`,
+//!   `mai2.p1_button1 = "W"`, `io4.switch.0.2 = "Space"`, `chusan.slider.1.up = "S"`,
 //!   `nfc.scan = "Enter"` (TOML `[keyboard.mai2]\np1_button1 = "W"` flattens identically).
 //!
 //! Default presets cover all built-in game services (`mai2`, `mu3`, `chusan`, `chuni`) and
@@ -39,7 +39,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 use srs_plugin::abi::VALUE_STR;
 use srs_plugin::control::ControlKind;
-use srs_plugin::graph::{MemberInfo, MemberKind};
+use srs_plugin::graph::{resolve, MemberInfo, MemberKind};
 use srs_plugin::plugin::register;
 use srs_plugin::settings::{Config, Setting, Settings};
 use srs_plugin::web::{Http, Page, Place, WebUi};
@@ -57,52 +57,52 @@ const UNMATCHED_SETTLE_DELAY: Duration = Duration::from_millis(250);
 const PRESETS: &[(&str, &str)] = &[
     ("nfc.scan", "Enter"),
     // maimai DX (`mai2`)
-    ("mai2.io4.test", "F1"),
-    ("mai2.io4.service", "F2"),
-    ("mai2.io4.coin", "F3"),
-    ("mai2.io4.p1_button1", "W"),
-    ("mai2.io4.p1_button2", "E"),
-    ("mai2.io4.p1_button3", "D"),
-    ("mai2.io4.p1_button4", "C"),
-    ("mai2.io4.p1_button5", "X"),
-    ("mai2.io4.p1_button6", "Z"),
-    ("mai2.io4.p1_button7", "A"),
-    ("mai2.io4.p1_button8", "Q"),
-    ("mai2.io4.p1_select", "3"),
-    ("mai2.io4.p2_button1", "Numpad8"),
-    ("mai2.io4.p2_button2", "Numpad9"),
-    ("mai2.io4.p2_button3", "Numpad6"),
-    ("mai2.io4.p2_button4", "Numpad3"),
-    ("mai2.io4.p2_button5", "Numpad2"),
-    ("mai2.io4.p2_button6", "Numpad1"),
-    ("mai2.io4.p2_button7", "Numpad4"),
-    ("mai2.io4.p2_button8", "Numpad7"),
-    ("mai2.io4.p2_select", "NumpadMultiply"),
+    ("mai2.test", "F1"),
+    ("mai2.service", "F2"),
+    ("mai2.coin", "F3"),
+    ("mai2.p1_button1", "W"),
+    ("mai2.p1_button2", "E"),
+    ("mai2.p1_button3", "D"),
+    ("mai2.p1_button4", "C"),
+    ("mai2.p1_button5", "X"),
+    ("mai2.p1_button6", "Z"),
+    ("mai2.p1_button7", "A"),
+    ("mai2.p1_button8", "Q"),
+    ("mai2.p1_select", "3"),
+    ("mai2.p2_button1", "Numpad8"),
+    ("mai2.p2_button2", "Numpad9"),
+    ("mai2.p2_button3", "Numpad6"),
+    ("mai2.p2_button4", "Numpad3"),
+    ("mai2.p2_button5", "Numpad2"),
+    ("mai2.p2_button6", "Numpad1"),
+    ("mai2.p2_button7", "Numpad4"),
+    ("mai2.p2_button8", "Numpad7"),
+    ("mai2.p2_select", "NumpadMultiply"),
     // O.N.G.E.K.I. (`mu3`)
-    ("mu3.io4.test", "F1"),
-    ("mu3.io4.service", "F2"),
-    ("mu3.io4.coin", "F3"),
-    ("mu3.io4.left1", "A"),
-    ("mu3.io4.left2", "S"),
-    ("mu3.io4.left3", "D"),
-    ("mu3.io4.right1", "J"),
-    ("mu3.io4.right2", "K"),
-    ("mu3.io4.right3", "L"),
-    ("mu3.io4.left_side", "Q"),
-    ("mu3.io4.right_side", "E"),
-    ("mu3.io4.left_menu", "U"),
-    ("mu3.io4.right_menu", "O"),
-    ("mu3.io4.lever", "Mouse"),
+    ("mu3.test", "F1"),
+    ("mu3.service", "F2"),
+    ("mu3.coin", "F3"),
+    ("mu3.left1", "A"),
+    ("mu3.left2", "S"),
+    ("mu3.left3", "D"),
+    ("mu3.right1", "J"),
+    ("mu3.right2", "K"),
+    ("mu3.right3", "L"),
+    ("mu3.left_side", "Q"),
+    ("mu3.right_side", "E"),
+    ("mu3.left_menu", "U"),
+    ("mu3.right_menu", "O"),
+    ("mu3.lever", "Mouse"),
     // CHUNITHM NEW+ (`chusan`)
-    ("chusan.io4.test", "F1"),
-    ("chusan.io4.service", "F2"),
-    ("chusan.io4.coin", "F3"),
-    ("chusan.io4.ir1", "4"),
-    ("chusan.io4.ir2", "5"),
-    ("chusan.io4.ir3", "6"),
-    ("chusan.io4.ir4", "7"),
-    ("chusan.io4.ir5", "8"),
-    ("chusan.io4.ir6", "9"),
+    ("chusan.test", "F1"),
+    ("chusan.service", "F2"),
+    ("chusan.coin", "F3"),
+    ("chusan.ir1", "4"),
+    ("chusan.ir2", "5"),
+    ("chusan.ir3", "6"),
+    ("chusan.ir4", "7"),
+    ("chusan.ir5", "8"),
+    ("chusan.ir6", "9"),
     // As segatools has them: a key for two columns of the slider, both cells of each.
     ("chusan.slider.1.up", "S"),
     ("chusan.slider.1.down", "S"),
@@ -137,15 +137,15 @@ const PRESETS: &[(&str, &str)] = &[
     ("chusan.slider.16.up", "L"),
     ("chusan.slider.16.down", "L"),
     // Legacy CHUNITHM (`chuni`)
-    ("chuni.io4.test", "F1"),
-    ("chuni.io4.service", "F2"),
-    ("chuni.io4.coin", "F3"),
-    ("chuni.io4.ir1", "4"),
-    ("chuni.io4.ir2", "5"),
-    ("chuni.io4.ir3", "6"),
-    ("chuni.io4.ir4", "7"),
-    ("chuni.io4.ir5", "8"),
-    ("chuni.io4.ir6", "9"),
+    ("chuni.test", "F1"),
+    ("chuni.service", "F2"),
+    ("chuni.coin", "F3"),
+    ("chuni.ir1", "4"),
+    ("chuni.ir2", "5"),
+    ("chuni.ir3", "6"),
+    ("chuni.ir4", "7"),
+    ("chuni.ir5", "8"),
+    ("chuni.ir6", "9"),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -409,7 +409,7 @@ impl Coordinator {
                     live.remove(&stop_svc);
                 }
                 drop(live);
-                on_stop_coord.drop_service_bindings(&stop_svc, gen);
+                on_stop_coord.drop_service_bindings(gen);
             });
 
             coord.rebuild();
@@ -417,14 +417,11 @@ impl Coordinator {
         });
     }
 
-    fn drop_service_bindings(&self, service: &str, generation: u64) {
+    /// What is bound of the service that was there as `generation`.
+    fn drop_service_bindings(&self, generation: u64) {
         let mut bound = self.bound.lock().unwrap();
         let before = bound.len();
-        bound.retain(|(id, _), (g, _, _)| {
-            !(id.starts_with(service)
-                && id.as_bytes().get(service.len()) == Some(&b'.')
-                && *g == generation)
-        });
+        bound.retain(|_, (g, _, _)| *g != generation);
         if bound.len() != before {
             self.publish_snapshot(&bound);
         }
@@ -451,11 +448,11 @@ impl Coordinator {
 
     /// Tells the user, in the config, of the preset key of each control that is there now, under
     /// the name that the control has: a game has its keys in the config, and not those of others.
-    fn describe_presets(&self, services: &[String], members: &[MemberInfo]) {
+    fn describe_presets(&self, members: &[MemberInfo]) {
         let mut ids = Vec::new();
         let mut settings = Vec::new();
         for &(id, key) in PRESETS {
-            let control = resolve_member(id, services, members).and_then(MemberInfo::control);
+            let control = resolve(id, members).and_then(MemberInfo::control);
             let Some(control) = control else { continue };
             let mut setting = Setting::new(id, Some(key.to_string()));
             for text in &control.texts {
@@ -487,9 +484,8 @@ impl Coordinator {
         }
 
         let graph = self.ctx.graph();
-        let services: Vec<String> = graph.services().into_iter().map(|s| s.name).collect();
         let members = graph.members(None);
-        self.describe_presets(&services, &members);
+        self.describe_presets(&members);
 
         struct Resolved<'a> {
             id: &'a str,
@@ -506,7 +502,7 @@ impl Coordinator {
             if desired.value == BindingValue::Disabled {
                 continue;
             }
-            let matched = resolve_member(id, &services, &members);
+            let matched = resolve(id, &members);
             match matched {
                 Some(member) => resolved.push(Resolved {
                     id,
@@ -646,31 +642,6 @@ fn binding_kind(member: &MemberInfo, value: &BindingValue) -> Option<(BoundKind,
         }
         _ => None,
     }
-}
-
-/// Resolves `full_id` (`<service>.<member>`) against live services longest-prefix first.
-fn resolve_member<'a>(
-    full_id: &str,
-    services: &[String],
-    members: &'a [MemberInfo],
-) -> Option<&'a MemberInfo> {
-    let mut matching: Vec<&str> = services
-        .iter()
-        .map(String::as_str)
-        .filter(|svc| {
-            full_id.len() > svc.len() + 1
-                && full_id.starts_with(svc)
-                && full_id.as_bytes()[svc.len()] == b'.'
-        })
-        .collect();
-    matching.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    for svc in matching {
-        let mem = &full_id[svc.len() + 1..];
-        if let Some(found) = members.iter().find(|m| m.service == svc && m.name == mem) {
-            return Some(found);
-        }
-    }
-    None
 }
 
 /// The page of the settings, with what each key is called here.
@@ -1286,7 +1257,6 @@ mod tests {
 
         let (_, viewer) = t.plugin("viewer");
         let graph = viewer.graph();
-        let services: Vec<String> = graph.services().into_iter().map(|s| s.name).collect();
         let members = graph.members(None);
 
         // A key is that of one control of a service, or of several cells of its slider.
@@ -1297,7 +1267,7 @@ mod tests {
         };
         for &(id, raw_val) in PRESETS {
             assert!(!id.starts_with("io4.") && !id.starts_with("slider."), "raw preset: {id}");
-            let member = resolve_member(id, &services, &members)
+            let member = resolve(id, &members)
                 .unwrap_or_else(|| panic!("preset '{id}' not declared by any service"));
             let ctrl = member.control().unwrap_or_else(|| panic!("preset '{id}' has no Control"));
             assert_eq!(ctrl.level, Level::Normal, "preset '{id}' must be Normal");
@@ -1307,7 +1277,9 @@ mod tests {
                 (ControlKind::Axis, BindingValue::Mouse) => {}
                 (ControlKind::Button | ControlKind::Pressure, BindingValue::Key(k)) => {
                     assert_eq!(member.kind, MemberKind::State);
-                    let keys = per_service_keys.entry(member.service.clone()).or_default();
+                    // Of a game: it has its controls in a service for each device.
+                    let game = srs_plugin::graph::known_as(&member.service).to_string();
+                    let keys = per_service_keys.entry(game).or_default();
                     assert!(
                         keys.iter().all(|(key, of)| *key != k.0 || *of == among(id, &ctrl)),
                         "key collision on {id} ({raw_val})"
@@ -1349,7 +1321,6 @@ mod tests {
         assert_eq!(vals.get("io4.switch.0.2").and_then(|v| v.as_str()), Some("Space"));
         assert_eq!(vals.get("mai2.p1_button1").and_then(|v| v.as_str()), Some("Q"));
 
-        let services = vec!["io4".into(), "chusan".into(), "mai2".into(), "my.svc".into()];
         let members = vec![
             MemberInfo {
                 service: "io4".into(),
@@ -1360,8 +1331,9 @@ mod tests {
                 transform: None,
                 descriptor: Vec::new(),
             },
+            // What follows a `/` in the name of a service is no part of the ID.
             MemberInfo {
-                service: "chusan".into(),
+                service: "chusan/slider".into(),
                 name: "slider.1".into(),
                 kind: MemberKind::State,
                 merge_mode: Some(MergeMode::Max),
@@ -1379,18 +1351,9 @@ mod tests {
                 descriptor: Vec::new(),
             },
         ];
-        assert_eq!(
-            resolve_member("io4.switch.0.2", &services, &members).unwrap().name,
-            "switch.0.2"
-        );
-        assert_eq!(
-            resolve_member("chusan.slider.1", &services, &members).unwrap().name,
-            "slider.1"
-        );
-        assert_eq!(
-            resolve_member("my.svc.sub.btn", &services, &members).unwrap().id(),
-            "my.svc.sub.btn"
-        );
+        assert_eq!(resolve("io4.switch.0.2", &members).unwrap().name, "switch.0.2");
+        assert_eq!(resolve("chusan.slider.1", &members).unwrap().name, "slider.1");
+        assert_eq!(resolve("my.svc.sub.btn", &members).unwrap().id(), "my.svc.sub.btn");
     }
 
     #[test]
@@ -1413,9 +1376,9 @@ mod tests {
             });
         });
         let game_spec = builtin_spec(|reg| {
-            reg.name("mock.game").provides("chusan.io4").uses("io4").on_init(|ctx| {
+            reg.name("mock.game").provides("chusan").uses("io4").on_init(|ctx| {
                 let io4 = ctx.service("io4")?;
-                let exp = ctx.provide("chusan.io4")?;
+                let exp = ctx.provide("chusan")?;
                 exp.control(
                     "test",
                     io4.target("test"),
@@ -1449,9 +1412,9 @@ mod tests {
             .connections()
             .iter()
             .any(|c| c.via_service == "io4" && c.via_member == "switch.0.2" && c.label == "Space"));
-        assert!(!bus.connections().iter().any(|c| c.via_service == "chusan.io4"));
+        assert!(!bus.connections().iter().any(|c| c.via_service == "chusan"));
 
-        // Dynamically add game service; settle and verify keyboard binds chusan.io4.test + chusan.io4.coin!
+        // Dynamically add game service; settle and verify keyboard binds chusan.test + chusan.coin!
         context.instances.add([game_spec]);
         context.instances.configure_quietly(context);
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
@@ -1460,10 +1423,10 @@ mod tests {
             let conns = bus.connections();
             if conns
                 .iter()
-                .any(|c| c.via_service == "chusan.io4" && c.via_member == "test" && c.label == "F1")
-                && conns.iter().any(|c| {
-                    c.via_service == "chusan.io4" && c.via_member == "coin" && c.label == "F3"
-                })
+                .any(|c| c.via_service == "chusan" && c.via_member == "test" && c.label == "F1")
+                && conns
+                    .iter()
+                    .any(|c| c.via_service == "chusan" && c.via_member == "coin" && c.label == "F3")
             {
                 break;
             }
@@ -1472,10 +1435,10 @@ mod tests {
         let conns = bus.connections();
         assert!(conns
             .iter()
-            .any(|c| c.via_service == "chusan.io4" && c.via_member == "test" && c.label == "F1"));
+            .any(|c| c.via_service == "chusan" && c.via_member == "test" && c.label == "F1"));
         assert!(conns
             .iter()
-            .any(|c| c.via_service == "chusan.io4" && c.via_member == "coin" && c.label == "F3"));
+            .any(|c| c.via_service == "chusan" && c.via_member == "coin" && c.label == "F3"));
 
         // Disable mock.game; verify chusan connections disappear cleanly while io4.switch.0.2 stays!
         context.set_doc(Arc::new(TomlDoc::parse(
@@ -1485,13 +1448,13 @@ mod tests {
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         while std::time::Instant::now() < deadline {
             context.instances.settle(context);
-            if !bus.connections().iter().any(|c| c.via_service == "chusan.io4") {
+            if !bus.connections().iter().any(|c| c.via_service == "chusan") {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
         let conns = bus.connections();
-        assert!(!conns.iter().any(|c| c.via_service == "chusan.io4"));
+        assert!(!conns.iter().any(|c| c.via_service == "chusan"));
         assert!(conns
             .iter()
             .any(|c| c.via_service == "io4" && c.via_member == "switch.0.2" && c.label == "Space"));
@@ -1601,9 +1564,9 @@ mod tests {
             });
         });
         let game_spec = builtin_spec(|reg| {
-            reg.name("mock.game").provides("chusan.io4").uses("io4").on_init(|ctx| {
+            reg.name("mock.game").provides("chusan").uses("io4").on_init(|ctx| {
                 let io4 = ctx.service("io4")?;
-                let exp = ctx.provide("chusan.io4")?;
+                let exp = ctx.provide("chusan")?;
                 exp.control(
                     "coin",
                     io4.target("coin"),
@@ -1646,7 +1609,7 @@ mod tests {
             if bus
                 .connections()
                 .iter()
-                .any(|c| c.via_service == "chusan.io4" && c.via_member == "coin" && c.label == "F3")
+                .any(|c| c.via_service == "chusan" && c.via_member == "coin" && c.label == "F3")
             {
                 break;
             }
@@ -1658,7 +1621,7 @@ mod tests {
         let conn = bus
             .connections()
             .into_iter()
-            .find(|c| c.via_service == "chusan.io4" && c.via_member == "coin" && c.label == "F3")
+            .find(|c| c.via_service == "chusan" && c.via_member == "coin" && c.label == "F3")
             .expect("F3 coin publisher connection");
         assert_eq!(conn.plugin_id, kbd_plugin.id as u32);
 

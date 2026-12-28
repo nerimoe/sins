@@ -32,6 +32,14 @@ pub use mirror::{
 };
 pub use plugin::{Entered, HandleToken, Plugin, PluginOrder};
 
+/// The name that the members of the service `service` are known under, to players and plugins:
+/// its own, up to a `/` in it. What follows the `/` tells apart services that have their members
+/// under one name, each of them there on its own: `mai2/io4` has `mai2.test`. The bus itself
+/// tells services by their whole names.
+pub fn known_as(service: &str) -> &str {
+    service.split_once('/').map_or(service, |(name, _)| name)
+}
+
 #[derive(Default)]
 pub struct Bus {
     plugins: RwLock<Vec<Arc<Plugin>>>,
@@ -517,6 +525,21 @@ impl Bus {
 
     /// What plugins say on the bus now: by service, every state value, ref, active connection,
     /// and hook handler.
+    /// The service that has a member already which is known by the name that `member` of
+    /// `service` would have, see [`known_as`]: the services that share a name share its members'
+    /// names, each of which is one member.
+    pub fn taken(&self, service: &Interface, member: &str) -> Option<String> {
+        let name = known_as(&service.name);
+        let services = self.services.read().unwrap();
+        let other = services.values().find(|other| {
+            other.owner.alive()
+                && !std::ptr::eq(Arc::as_ptr(other), service)
+                && known_as(&other.name) == name
+                && other.member(member).is_some()
+        })?;
+        Some(other.name.clone())
+    }
+
     pub fn describe(&self) -> String {
         let services: Vec<(String, Arc<Interface>)> = self
             .services
@@ -538,9 +561,8 @@ impl Bus {
                         Some(RefTransform::IntConvert { .. }) => " (int-convert)",
                         _ => "",
                     };
-                    lines.push_str(&format!(
-                        "  {state_name} -> {target_svc}.{target_member}{xform}\n"
-                    ));
+                    let target = known_as(&target_svc);
+                    lines.push_str(&format!("  {state_name} -> {target}.{target_member}{xform}\n"));
                     continue;
                 }
                 for (conn, data) in state.describe_rows() {
@@ -819,6 +841,48 @@ mod tests {
         sa.set_with(&ca, b"x\ny");
         sb.set_with(&cb, &[1]);
         assert_eq!(bus.describe(), "[svc]  (a)\n  lines = 01  <- b\n  lines  <- a\n    x\n    y\n");
+    }
+
+    #[test]
+    fn members_are_known_under_the_name_of_their_service_up_to_a_slash() {
+        assert_eq!(known_as("game/pad"), "game");
+        assert_eq!(known_as("io.board"), "io.board");
+        let bus = Bus::default();
+        let [owner, dll] = ["owner", "dll"].map(|n| bus.add_plugin(n, n).unwrap());
+        let game = bus.provide_service(&owner, "game").unwrap();
+        let pad = bus.provide_service(&owner, "game/pad").unwrap();
+        let other = bus.provide_service(&owner, "game/other").unwrap();
+        let apart = bus.provide_service(&owner, "game.pad").unwrap();
+        pad.add("test", Member::State(Arc::new(State::new(MergeMode::Or))));
+        // A name is one member among the services that share it, and those only.
+        assert_eq!(bus.taken(&other, "test").as_deref(), Some("game/pad"));
+        assert_eq!(bus.taken(&game, "test").as_deref(), Some("game/pad"));
+        assert_eq!(bus.taken(&pad, "test"), None);
+        assert_eq!(bus.taken(&other, "coin"), None);
+        assert_eq!(bus.taken(&apart, "test"), None);
+        // A rule names a state as it is known, and so does what leads to it.
+        let alias = Arc::new(State::reference(
+            match pad.member("test") {
+                Some(Member::State(state)) => state,
+                _ => unreachable!(),
+            },
+            RefTransform::Identity,
+        ));
+        apart.add("again", Member::State(alias));
+        let (state, by_dll) = bus.connect_state(&dll, &pad, "test", "io").unwrap();
+        state.set_with(&by_dll, &[1]);
+        bus.set_ignored(vec![Ignore {
+            state: "game.test".into(),
+            plugin: "dll".into(),
+            label: None,
+        }]);
+        assert!(by_dll.is_ignored());
+        let said = bus.describe();
+        assert!(
+            said.contains("[game/pad]  (owner)\n  test = 01  <- dll [io]  (ignored)"),
+            "{said}"
+        );
+        assert!(said.contains("  again -> game.test\n"), "{said}");
     }
 
     #[test]

@@ -12,7 +12,8 @@ use crate::interface::{Connection, Interface, Member, State};
 /// One source that a state does not hear.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ignore {
-    /// The state as plugins and players know it, `<service>.<member>`. A reference stands for the
+    /// The state as plugins and players know it, `<name>.<member>` with the name that the members
+    /// of its service are known under ([`crate::known_as`]). A reference stands for the
     /// state it leads to, so whichever name a source sets it by, it is not heard.
     pub state: String,
     /// The name of the plugin that sets it.
@@ -90,12 +91,14 @@ impl Ignores {
         let mut targets = Vec::new();
         for rule in rules.iter() {
             for (dot, _) in rule.state.match_indices('.') {
-                let (service, member) = (&rule.state[..dot], &rule.state[dot + 1..]);
-                let Some(interface) = services.get(service).filter(|i| i.owner.alive()) else {
-                    continue;
+                let (name, member) = (&rule.state[..dot], &rule.state[dot + 1..]);
+                let known = |(service, interface): &(&String, &Arc<Interface>)| {
+                    crate::known_as(service) == name && interface.owner.alive()
                 };
-                if let Some(Member::State(state)) = interface.member(member) {
-                    targets.push((state.root(), rule.clone()));
+                for (_, interface) in services.iter().filter(known) {
+                    if let Some(Member::State(state)) = interface.member(member) {
+                        targets.push((state.root(), rule.clone()));
+                    }
                 }
             }
         }

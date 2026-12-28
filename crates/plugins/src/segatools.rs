@@ -117,10 +117,10 @@ const MAP: &[(&str, &str, &str, As)] = &[
     ("aime", "scan", "keyboard.nfc.scan", As::Key),
     ("vfd", "enable", "devices.vfd", As::Flag),
     ("io4", "enable", "devices.io4", As::Flag),
-    // Mapped under `keyboard.<game>.io4.*` for the game.
-    ("io4", "test", "keyboard.{service}.io4.test", As::Key),
-    ("io4", "service", "keyboard.{service}.io4.service", As::Key),
-    ("io4", "coin", "keyboard.{service}.io4.coin", As::Key),
+    // Mapped under `keyboard.<service>.*` for the detected game service.
+    ("io4", "test", "keyboard.{service}.test", As::Key),
+    ("io4", "service", "keyboard.{service}.service", As::Key),
+    ("io4", "coin", "keyboard.{service}.coin", As::Key),
 ];
 
 /// Reads `path`. `service` is the game's service name, such as `chusan` or `mai2`. Where devices
@@ -427,7 +427,7 @@ mod tests {
         assert_eq!(get("display.dpi_aware"), Some(TomlValue::Bool(false)));
         assert_eq!(get("amdaemon.delivery"), Some(TomlValue::Str("client".into())));
         assert_eq!(get("devices.led_2p"), Some(TomlValue::Bool(true)));
-        assert_eq!(get("keyboard.mai2.io4.test"), Some(TomlValue::Str("0x70".into())));
+        assert_eq!(get("keyboard.mai2.test"), Some(TomlValue::Str("0x70".into())));
         assert_eq!(import.dlls, ["hinata.dll"]);
         assert_eq!(import.theirs, ["[aimeio] serverurl"]);
         assert_eq!(import.left, ["[aime] highbaud", "[touch] p1enable"]);
