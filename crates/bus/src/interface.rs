@@ -65,6 +65,10 @@ pub enum MergeMode {
     Latest = 3,
     /// Text lines merged by their first whitespace-separated token, highest priority wins per key.
     Keyed = 4,
+    /// Nothing is merged, and nothing is kept: what is set has happened then, and is told to those
+    /// that are subscribed then. Such a state has no value and no sources, so whoever subscribes
+    /// later hears nothing of what was.
+    Event = 5,
 }
 
 impl MergeMode {
@@ -75,6 +79,7 @@ impl MergeMode {
             2 => Some(Self::Max),
             3 => Some(Self::Latest),
             4 => Some(Self::Keyed),
+            5 => Some(Self::Event),
             _ => None,
         }
     }
@@ -456,6 +461,8 @@ fn merge_entries(mode: MergeMode, entries: &[Entry]) -> Option<Arc<[u8]>> {
         return None;
     }
     match mode {
+        // It keeps none.
+        MergeMode::Event => None,
         MergeMode::Highest => Some(entries[0].data.clone()),
         MergeMode::Latest => {
             let mut best = &entries[0];
@@ -1021,6 +1028,20 @@ impl State {
                     }
                     guard.next_rev = guard.next_rev.wrapping_add(1).max(1);
                     let rev = guard.next_rev;
+                    if guard.mode == MergeMode::Event {
+                        // It has happened, and that is all: nothing stays of it.
+                        if !conn.is_ignored() {
+                            let data = if data.is_empty() { empty_bytes() } else { data.into() };
+                            guard.post_update(conn, Some(data), None, true, &mut job_marks);
+                        }
+                        drop(guard);
+                        if let Some(w) = watch.get() {
+                            w.notify();
+                        }
+                        self.run_forwards();
+                        drop(marks);
+                        return rev;
+                    }
                     guard.entries_cache = None;
                     let (arc_data, needs_recompute) = if let Some(pos) =
                         guard.entries.iter().position(|e| e.conn.id == conn.id)
@@ -1233,12 +1254,12 @@ impl State {
     /// [`Subscription`] is dropped, or when `plugin` stops. Updates still queued for it then are
     /// not delivered.
     ///
-    /// If `replay` is `true`, first delivers one update per existing source (with the current
-    /// merged value snapshot). Every `set` is delivered even when `changed` is `false`.
+    /// It hears what there is first, one update per source with the merged value as it is then,
+    /// and then every `set`, also one that changes nothing. Of an [event](MergeMode::Event) there
+    /// is nothing, so it hears those that happen from then on.
     pub fn subscribe(
         self: &Arc<Self>,
         plugin: &Arc<Plugin>,
-        replay: bool,
         callback: StateUpdateFn,
     ) -> Option<Subscription> {
         let gate = Arc::new(Gate::new(callback));
@@ -1253,7 +1274,7 @@ impl State {
             }
         });
         let feeds = Arc::new(Feeds::default());
-        let (state, id) = self.add_subscriber(plugin, replay, callback, &feeds)?;
+        let (state, id) = self.add_subscriber(plugin, callback, &feeds)?;
         let (owner, closing) = (state.clone(), gate.clone());
         // Bookkeeping that the subscription takes back when it ends first, so that a plugin
         // subscribing and unsubscribing all the time does not pile it up.
@@ -1268,7 +1289,6 @@ impl State {
     fn add_subscriber(
         self: &Arc<Self>,
         plugin: &Arc<Plugin>,
-        replay: bool,
         callback: StateUpdateFn,
         feeds: &Arc<Feeds>,
     ) -> Option<(Arc<State>, u64)> {
@@ -1300,12 +1320,9 @@ impl State {
             let wrapped: StateUpdateFn = if transforms.is_empty() {
                 callback
             } else {
-                let initial = if replay {
-                    None
-                } else {
-                    guard.value.as_deref().and_then(|v| decode_chain(&transforms, v))
-                };
-                let prev_value = Mutex::new(initial);
+                let prev_value = Mutex::new(None);
+                // Each one is new.
+                let event = guard.mode == MergeMode::Event;
                 Arc::new(move |u: StateUpdate<'_>| {
                     let decoded_data = match u.data {
                         Some(d) => match decode_chain(&transforms, d) {
@@ -1317,7 +1334,7 @@ impl State {
                     let decoded_value = u.value.and_then(|v| decode_chain(&transforms, v));
                     let changed = {
                         let mut prev = prev_value.lock().unwrap();
-                        let changed = *prev != decoded_value;
+                        let changed = event || *prev != decoded_value;
                         *prev = decoded_value.clone();
                         changed
                     };
@@ -1341,7 +1358,7 @@ impl State {
             });
             sub_count.store(guard.subs.len(), Ordering::Release);
 
-            if replay {
+            {
                 let snapshot_value = guard.value.clone();
                 for (idx, entry) in guard.entries.iter().enumerate() {
                     if !entry.conn.is_alive() || entry.conn.is_ignored() {

@@ -1189,7 +1189,7 @@ mod tests {
                     keep.push(exp.state("active_low", MergeMode::Highest)?);
                     keep.push(exp.state("adc.0", MergeMode::Latest)?);
                     keep.push(exp.state("coin", MergeMode::Latest)?);
-                    keep.push(exp.state("coin.add", MergeMode::Latest)?);
+                    keep.push(exp.state("coin.add", MergeMode::Event)?);
                     keep.push(exp.state("io4.gpio.changed", MergeMode::Latest)?);
                     keep.push(exp.state("io4.unique.changed", MergeMode::Latest)?);
                     exp.describe(
@@ -1565,7 +1565,7 @@ mod tests {
             reg.name("mock.io4").provides("io4").on_init(move |ctx| {
                 let exp = ctx.provide("io4")?;
                 let seen = Arc::clone(&seen);
-                exp.state("coin", MergeMode::Latest)?.subscribe(false, move |u| {
+                exp.state("coin", MergeMode::Latest)?.subscribe(move |u| {
                     if let Some(data) = u.data {
                         seen.lock().unwrap().push((
                             u.plugin_id,
@@ -1741,7 +1741,7 @@ mod tests {
         let presses = Arc::new(AtomicUsize::new(0));
         let hits_cb = Arc::clone(&presses);
         let _sub = coin
-            .subscribe(false, move |u| {
+            .subscribe(move |u| {
                 if u.data == Some(&[1]) {
                     hits_cb.fetch_add(1, Ordering::Relaxed);
                 }

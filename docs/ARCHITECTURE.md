@@ -39,12 +39,13 @@ srs.exe 总线 (bus)，以下每一行都是平级的插件，彼此只通过服
    - **`Highest`**（默认）：按 `PluginOrder` 取最高优先级、同插件取最新连接；用于配置与fallback。
    - **`Or`**：逐字节按位或（OR）；用于按钮。
    - **`Max`**：逐字节取最大值；用于压感 / 滑条压力。
-   - **`Latest`**：取 `changed_rev` 最新变化的一条源（写入相同字节不夺取 `Latest`）；用于脉冲、卡片事件通知、最后变化状态。
+   - **`Latest`**：取 `changed_rev` 最新变化的一条源（写入相同字节不夺取 `Latest`）；用于最后变化的状态。
    - **`Keyed`**：按每行首个空白分隔键合并文本行，每个键取最高优先级源的行；用于 `devices.declare`、`amdaemon.change`。
+   - **`Event`**：事件，不合并也不保存。每次 `set` 只投递给当时已订阅的插件，之后什么都不留：没有 `value`，没有 `sources`，相同字节写两次就是两次事件，后来才订阅的插件听不到之前发生的；用于投币、刷卡、进程启动退出、`refresh` 这类"刚发生了一次"的通知。状态是值还是事件由提供方在创建时声明，读的一方不用选。
 
 | 原语 | 语义 | 典型用途 |
 | :--- | :--- | :--- |
-| **`State`** | 多源状态 + 内核同步合并 + 异步更新：提供 `set(data)`、`release()`、零分配 `value()` 与 `sources()` 枚举，以及 `subscribe(replay, cb) -> Subscription`（投递 `StateUpdate { plugin_id, plugin_name, conn, label, data, value, changed }`（`conn` 即 `sources()` 与 `connections()` 中的连接 ID，同一插件同名标签的多个连接也能区分）到订阅方自带队列，有界丢最旧；`replay = true` 先补发当前每个源；每次 `set` 都会投递并附带 `changed` 标记供只关心结果变化者过滤；丢弃 `Subscription` 不取消，仅 `cancel()` 或插件停止时结束并安全释放回调；无订阅者时零通知开销） | `io4` 开关/摇杆/投币/按键边沿/快照触发 `refresh`、`nfc` `card`/`scan`/通知、`srs` `names`、`devices` `declare`、灯光、`srs.hook.ready`、`srs.settings.declared`、`exit`、`mux` `snapshot` |
+| **`State`** | 多源状态 + 内核同步合并 + 异步更新：提供 `set(data)`、`release()`、零分配 `value()` 与 `sources()` 枚举，以及 `subscribe(cb) -> Subscription`（投递 `StateUpdate { plugin_id, plugin_name, conn, label, data, value, changed }`（`conn` 即 `sources()` 与 `connections()` 中的连接 ID，同一插件同名标签的多个连接也能区分）到订阅方自带队列，有界丢最旧；订阅时先投递当前已有的内容（每个源一条，附带当时的合并值），事件没有可补发的；之后每次 `set` 都会投递并附带 `changed` 标记供只关心结果变化者过滤；丢弃 `Subscription` 不取消，仅 `cancel()` 或插件停止时结束并安全释放回调；无订阅者时零通知开销） | `io4` 开关/摇杆/投币/按键边沿/快照触发 `refresh`、`nfc` `card`/`scan`/通知、`srs` `names`、`devices` `declare`、灯光、`srs.hook.ready`、`srs.settings.declared`、`exit`、`mux` `snapshot` |
 | **`Hook`** | 单条有序链：返回 `Flow::Continue`（传递/改写）或 `Flow::Stop`（接管截断）；服务默认实现排在链尾。`Export::hook` / `exclusive_hook` 返回拥有调用与摘除权的 `Hook`，`Interface::hook` 返回只读的 `HookRef` | `mux.<设备>` `command`、`nfc` `emulate`、`io4` `frame`、`http` `request` |
 
 总线提供完整图谱枚举（服务、成员、`merge_mode`、引用边与声明式 `RefTransform`、描述字节、活跃连接）和 `on_topology` 变更回调（服务、成员、引用、连接、订阅者与钩子处理者有变化时，在插件自己的队列上调用，没有任何等待式接口）；SDK 将其封装为只读 `Ctx::graph()`（`Graph`）与 `Ctx::on_topology`。
@@ -264,34 +265,34 @@ dipsw 和一个 io4 按键在总线看来是同一种东西：某个插件以自
 - ~~键盘移到 `keyboard` 插件；`emulate.slider` 按列的状态。~~ 已完成。
 - ~~刷新时没被玩家设置的项以注释列出；`srs.exe --describe`；`srs_plugins` 里的 `.toml` 数据插件（`data`）；`io4` 的 `active_low` 改成状态，取最后加载的插件的，`[emulate.io4.switch]` 去掉。~~ 已完成。
 
-## 7. 通知型状态（原事件）命名与性能红线
+## 7. 设备告知的值与事件：命名与性能红线
 
-原有事件已全部统一为带适当 `MergeMode` 的 `State`，并保留三段式命名 **`<域>.<对象>.<动词过去式>`**（及简短信号状态名）：
+值和事件都是 `State`，区别在创建时声明的 `MergeMode`：值保存到下次变化，随时可读，订阅时先收到当前值；事件（`MergeMode::Event`）只投递给当时的订阅者，不保存。沿用三段式命名 **`<域>.<对象>.<动词过去式>`**（及简短信号状态名）：
 
-| 服务 / 域 | 状态名 | 触发时机与载荷 |
-| :--- | :--- | :--- |
-| `nfc` | `nfc.polling.changed` | `START_POLLING` (`1`) / `STOP_POLLING` (`0`) |
-| `nfc` | `nfc.card.detected` | 边沿触发：卡片出现或更换 (`CardEvent`) |
-| `nfc` | `nfc.card.read` | 每次 `CARD_DETECT` 向游戏返回卡片 (`CardEvent`) |
-| `nfc` | `nfc.card.removed` | 边沿触发：卡片离开读卡器 |
-| `nfc` | `nfc.led.changed` | RGB 灯光变更 (`r, g, b`) |
-| `nfc` | `nfc.led.thinca` | 原始 `0x82` Thinca 灯光载荷 |
-| `nfc` | `nfc.mode.normal` | 收到 `TO_NORMAL_MODE` (`0x62`) |
-| `io4` | `io4.coin` | 0 号投币口的投币开关，是按钮（`MergeMode::Or`，一个字节，非 0 为闭合）：闭合的那一刻计一枚。多个来源同时按着只算一次闭合，所以键盘插件和同样读键盘的 IO DLL 读到同一次按键时只投一枚 |
-| `io4` | `io4.coin.add` | 别处已经数好的硬币（实体板的计数器、`chuniio` 的计数、`Io4::insert_coin`）：`chute: u8, count: u16` |
-| `io4` | `io4.button.changed` | 边沿触发：开关位图变化 (`[u16; 2]` LE) |
-| `io4` | `io4.coin.inserted` | 投币计数增加 (`chute: u8, added: u16, total: u16`) |
-| `io4` | `io4.gpio.changed` | OUT 报告 `0x04` GPIO 载荷 |
-| `io4` | `io4.pwm.changed` | OUT 报告 `0x05` PWM 载荷 |
-| `io4` | `io4.unique.changed` | OUT 报告 `0x41` Unique 载荷 |
-| `led15070` | `<板号>.fet` / `<板号>.dc` / `<板号>.gs` | 每块灯光板现在显示的内容，每块板各有自己的状态，一直保留到下次变化 |
-| `led15093` | `<板号>.lights` | 中二灯光板（看板、AIR 塔）每块板现在显示的颜色 |
-| `slider` | `slider.lights` | 中二滑条灯光更新 |
-| `vfd` | `vfd.state.changed` / `vfd.text.written` / `vfd.image.drawn` | VFD 显示更新 |
-| `nusec` | `nusec.play_count.added` | 游玩次数增加 |
-| `srs` | `srs.hook.ready` / `srs.settings.declared` / `exit` | 带 hook 的进程已读到配置；运行中插件声明的设置与段；退出请求（`code: u32`） |
-| `launch` | `launch.process.started` / `launch.process.exited` | 子进程启动/退出 |
-| `mux.<device>` | `commands` | 原始命令与回复快照（仅在有订阅者时构造与广播） |
+| 服务 / 域 | 状态名 | 类型 | 触发时机与载荷 |
+| :--- | :--- | :--- | :--- |
+| `nfc` | `nfc.polling.changed` | 值 | `START_POLLING` (`1`) / `STOP_POLLING` (`0`) |
+| `nfc` | `nfc.card.detected` | 事件 | 边沿触发：卡片出现或更换 (`CardEvent`) |
+| `nfc` | `nfc.card.read` | 事件 | 每次 `CARD_DETECT` 向游戏返回卡片 (`CardEvent`) |
+| `nfc` | `nfc.card.removed` | 事件 | 边沿触发：卡片离开读卡器 |
+| `nfc` | `nfc.led.changed` | 值 | RGB 灯光变更 (`r, g, b`) |
+| `nfc` | `nfc.led.thinca` | 值 | 原始 `0x82` Thinca 灯光载荷 |
+| `nfc` | `nfc.mode.normal` | 事件 | 收到 `TO_NORMAL_MODE` (`0x62`) |
+| `io4` | `io4.coin` | 值 | 0 号投币口的投币开关，是按钮（`MergeMode::Or`，一个字节，非 0 为闭合）：闭合的那一刻计一枚。多个来源同时按着只算一次闭合，所以键盘插件和同样读键盘的 IO DLL 读到同一次按键时只投一枚 |
+| `io4` | `io4.coin.add` | 事件 | 别处已经数好的硬币（实体板的计数器、`chuniio` 的计数、`Io4::insert_coin`）：`chute: u8, count: u16` |
+| `io4` | `io4.button.changed` | 值 | 游戏读到的开关位图，变化时更新 (`[u16; 2]` LE) |
+| `io4` | `io4.coin.inserted` | 事件 | 投币计数增加 (`chute: u8, added: u16, total: u16`) |
+| `io4` | `io4.gpio.changed` | 值 | OUT 报告 `0x04` GPIO 载荷 |
+| `io4` | `io4.pwm.changed` | 值 | OUT 报告 `0x05` PWM 载荷 |
+| `io4` | `io4.unique.changed` | 值 | OUT 报告 `0x41` Unique 载荷 |
+| `led15070` | `<板号>.fet` / `<板号>.dc` / `<板号>.gs` | 值 | 每块灯光板现在显示的内容，每块板各有自己的状态，一直保留到下次变化 |
+| `led15093` | `<板号>.lights` | 值 | 中二灯光板（看板、AIR 塔）每块板现在显示的颜色 |
+| `slider` | `slider.lights` | 值 | 中二滑条灯光更新 |
+| `vfd` | `vfd.state.changed` / `vfd.text.written` / `vfd.image.drawn` | `vfd.state.changed` 是值，另两个是事件 | VFD 显示更新 |
+| `nusec` | `nusec.play_count.added` | 事件 | 游玩次数增加 |
+| `srs` | `srs.hook.ready` / `srs.settings.declared` / `exit` | `srs.settings.declared` 是值，另两个是事件 | 带 hook 的进程已读到配置；运行中插件声明的设置与段；退出请求（`code: u32`） |
+| `launch` | `launch.process.started` / `launch.process.exited` | 事件 | 子进程启动/退出 |
+| `mux.<device>` | `commands` | 事件 | 原始命令与回复快照（仅在有订阅者时构造与广播） |
 
 **性能红线**：
 1. 禁止对高频无变化轮询帧（如 1000Hz 空 `io4` poll）无条件广播，仅广播状态边沿变化。

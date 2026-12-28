@@ -110,7 +110,7 @@ impl Plugin for NetworkCard {
     type Uses = Nfc;
 
     fn start(ctx: Ctx, config: Settings, nfc: Nfc) -> Result<Self> {
-        let scanned = ctx.provide("network_card")?.state("scanned", MergeMode::Latest)?;
+        let scanned = ctx.provide("network_card")?.state("scanned", MergeMode::Event)?;
         let hold = Duration::from_millis(config.hold_ms);
         let listener = TcpListener::bind(&config.listen)?;
         // Waiting for a connection could not be interrupted when the plugin has to stop.

@@ -900,7 +900,6 @@ mod tests {
         let _sub = state
             .subscribe(
                 &sub,
-                false,
                 Arc::new(move |u| {
                     let who = u.plugin_name.to_str().unwrap().to_string();
                     log.lock().unwrap().push((who, u.data.map(<[u8]>::to_vec), u.changed));
@@ -1049,13 +1048,61 @@ mod tests {
     }
 
     #[test]
+    fn an_event_is_told_to_those_that_listen_then_and_nothing_stays_of_it() {
+        let bus = Bus::default();
+        let [owner, writer, early, late] =
+            ["owner", "writer", "early", "late"].map(|n| bus.add_plugin(n, n).unwrap());
+        let svc = bus.provide_service(&owner, "svc").unwrap();
+        let state = Arc::new(State::new(MergeMode::Event));
+        svc.add("inserted", Member::State(state.clone()));
+        // Under another name as well, as a cabinet has what a board tells.
+        let named = Arc::new(State::reference(state.clone(), RefTransform::Identity));
+        svc.add("coin", Member::State(named.clone()));
+        let (_, conn) = bus.connect_state(&writer, &svc, "inserted", "").unwrap();
+
+        let heard = |plugin: &Arc<Plugin>, state: &Arc<State>| {
+            let seen = Arc::new(Mutex::new(Vec::new()));
+            let log = seen.clone();
+            let callback: StateUpdateFn = Arc::new(move |u| {
+                log.lock().unwrap().push((u.data.map(<[u8]>::to_vec), u.value.is_some(), u.changed))
+            });
+            (seen, state.subscribe(plugin, callback).unwrap())
+        };
+        // The same twice is two of them.
+        let (first, _early) = heard(&early, &named);
+        assert!(state.set_with(&conn, &[1]) > 0);
+        assert!(state.set_with(&conn, &[1]) > 0);
+        early.flush();
+        let one = (Some(vec![1]), false, true);
+        assert_eq!(*first.lock().unwrap(), [one.clone(), one.clone()]);
+
+        // Nothing is there to read, to list, or to hear of later.
+        assert_eq!((state.value_bytes(), named.value_bytes()), (None, None));
+        let mut sources = 0;
+        state.for_each_source(|_| sources += 1);
+        assert_eq!(sources, 0);
+        let (second, _late) = heard(&late, &state);
+        late.flush();
+        assert_eq!(*second.lock().unwrap(), []);
+        state.set_with(&conn, &[2]);
+        late.flush();
+        assert_eq!(*second.lock().unwrap(), [(Some(vec![2]), false, true)]);
+
+        // Whoever told it leaves, and that is not one more.
+        conn.close();
+        early.flush();
+        late.flush();
+        assert_eq!((first.lock().unwrap().len(), second.lock().unwrap().len()), (3, 1));
+    }
+
+    #[test]
     fn subscriptions_end_when_dropped_and_leave_nothing_behind() {
         use std::sync::atomic::{AtomicUsize, Ordering};
         let bus = Bus::default();
         let [owner, writer, watcher] =
             ["owner", "writer", "watcher"].map(|n| bus.add_plugin(n, n).unwrap());
         let svc = bus.provide_service(&owner, "svc").unwrap();
-        let state = Arc::new(State::new(MergeMode::Latest));
+        let state = Arc::new(State::new(MergeMode::Event));
         svc.add("slot", Member::State(state.clone()));
         let (_, conn) = bus.connect_state(&writer, &svc, "slot", "").unwrap();
         let baseline = watcher.owned_handle_count();
@@ -1063,11 +1110,7 @@ mod tests {
         for round in 0..200u8 {
             let count = seen.clone();
             let sub = state
-                .subscribe(
-                    &watcher,
-                    false,
-                    Arc::new(move |_| _ = count.fetch_add(1, Ordering::Relaxed)),
-                )
+                .subscribe(&watcher, Arc::new(move |_| _ = count.fetch_add(1, Ordering::Relaxed)))
                 .unwrap();
             assert!(state.has_subscribers());
             state.set_with(&conn, &[round]);
@@ -1085,7 +1128,6 @@ mod tests {
         let sub = state
             .subscribe(
                 &watcher,
-                false,
                 Arc::new(move |_| {
                     let _ = &held;
                     count.fetch_add(1, Ordering::Relaxed);
@@ -1107,7 +1149,6 @@ mod tests {
         let sub = state
             .subscribe(
                 &watcher,
-                false,
                 Arc::new(move |_| {
                     inside.store(1, Ordering::SeqCst);
                     std::thread::sleep(std::time::Duration::from_millis(100));
@@ -1131,7 +1172,6 @@ mod tests {
         let sub = state
             .subscribe(
                 &watcher,
-                false,
                 Arc::new(move |_| {
                     let sub = slot_cb.lock().unwrap().take();
                     drop(sub);
@@ -1250,7 +1290,6 @@ mod tests {
         let _sub = state
             .subscribe(
                 &sub,
-                true,
                 Arc::new(move |u| {
                     log.lock().unwrap().push((
                         u.plugin_id,
@@ -1337,15 +1376,11 @@ mod tests {
         svc.add("s", Member::State(state.clone()));
         let (release, wait) = mpsc::channel::<()>();
         let wait = Mutex::new(wait);
-        let _s1 =
-            state.subscribe(&stuck, false, Arc::new(move |_| _ = wait.lock().unwrap().recv()));
+        let _s1 = state.subscribe(&stuck, Arc::new(move |_| _ = wait.lock().unwrap().recv()));
         let seen = Arc::new(Mutex::new(Vec::new()));
         let log = seen.clone();
-        let _s2 = state.subscribe(
-            &fine,
-            false,
-            Arc::new(move |u| log.lock().unwrap().push(u.data.unwrap()[0])),
-        );
+        let _s2 =
+            state.subscribe(&fine, Arc::new(move |u| log.lock().unwrap().push(u.data.unwrap()[0])));
         let (_, conn) = bus.connect_state(&owner, &svc, "s", "").unwrap();
         for i in 0..5 {
             state.set_with(&conn, &[i]);
@@ -1446,7 +1481,7 @@ mod tests {
             }),
         );
         let held = sentinel.clone();
-        let _sub = state.subscribe(&a, false, Arc::new(move |_| _ = &held)).unwrap();
+        let _sub = state.subscribe(&a, Arc::new(move |_| _ = &held)).unwrap();
         let own = bus.provide_service(&a, "own").unwrap();
         let device = bus.add_device(&own, "dev", Transport::Ioctl { path: "dev".into() }).unwrap();
         device.claim(&a, Arc::new(DummyRaw));
@@ -1481,7 +1516,7 @@ mod tests {
 
         // Too late for all of this.
         hook.attach(&a, Arc::new(|_| HookFlow::Stop));
-        assert!(state.subscribe(&a, false, Arc::new(|_| {})).is_none());
+        assert!(state.subscribe(&a, Arc::new(|_| {})).is_none());
         assert!(bus.connect_state(&a, &svc, "state", "").is_none());
         assert!(hook.is_empty() && !state.has_subscribers() && !a.on_stop(|| true));
         assert!(bus.add_plugin("a", "a").is_some());
@@ -1529,7 +1564,6 @@ mod tests {
         let sub = state
             .subscribe(
                 &a,
-                false,
                 Arc::new(move |_| {
                     let _held = &held;
                     entered.send(()).unwrap();
@@ -1874,7 +1908,7 @@ mod tests {
             let bytes = gate.lock().unwrap().recv().unwrap_or(b"");
             rebuilder.set_with(&conn, bytes);
         });
-        let subscription = signal.subscribe(&frame, false, callback).unwrap();
+        let subscription = signal.subscribe(&frame, callback).unwrap();
         subscription.feeds(&answer);
 
         button.set_with(&button_conn, &[1]);
@@ -1937,7 +1971,7 @@ mod tests {
         let callback: StateUpdateFn = Arc::new(move |u| {
             let _ = tx.lock().unwrap().send((u.data.map(<[u8]>::to_vec), thread_priority()));
         });
-        let _subscription = state.subscribe(&consumer, false, callback).unwrap();
+        let _subscription = state.subscribe(&consumer, callback).unwrap();
         let delivered = || rx.recv_timeout(Duration::from_secs(5)).unwrap();
 
         let set_at = |priority: i32, data: &'static [u8]| {
@@ -2030,7 +2064,7 @@ mod tests {
             let bytes = gate.lock().unwrap().recv().unwrap_or(b"");
             rebuilder.set_with(&conn, bytes);
         });
-        let subscription = signal.subscribe(&frame, false, callback).unwrap();
+        let subscription = signal.subscribe(&frame, callback).unwrap();
         subscription.feeds(&answer);
 
         let device = bus.find_device("dev").unwrap();
@@ -2074,7 +2108,7 @@ mod tests {
         let [frame, mux] = ["frame", "mux"].map(|n| bus.add_plugin(n, n).unwrap());
         let (signal, _) = own_state(&bus, &mux, "mux", "refresh", MergeMode::Latest);
         let callback: StateUpdateFn = Arc::new(|_| {});
-        let subscription = signal.subscribe(&frame, false, callback.clone()).unwrap();
+        let subscription = signal.subscribe(&frame, callback.clone()).unwrap();
         let answer = || Arc::new(State::new(MergeMode::Highest));
 
         let first = answer();
@@ -2092,7 +2126,7 @@ mod tests {
         assert_eq!(signal.edges(), 0);
 
         // Nor does a subscription that has ended with its plugin count again.
-        let subscription = signal.subscribe(&frame, false, callback).unwrap();
+        let subscription = signal.subscribe(&frame, callback).unwrap();
         bus.remove_plugin(&frame);
         subscription.feeds(&kept);
         assert_eq!(signal.edges(), 0);

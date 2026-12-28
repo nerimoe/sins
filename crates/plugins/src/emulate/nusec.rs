@@ -223,7 +223,7 @@ impl Emulator for Nusec {
                 log: vec![[0; LOG_RECORD_SIZE]; LOG_CAP],
                 log_head: 0,
                 log_tail: 0,
-                play_count_added: iface.state("nusec.play_count.added", MergeMode::Latest)?,
+                play_count_added: iface.state("nusec.play_count.added", MergeMode::Event)?,
             },
             Keychip::handle,
         )

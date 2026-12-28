@@ -148,7 +148,7 @@ impl Devices {
         let (id, f) = (id.to_string(), std::sync::Arc::new(f));
         // The scope of the kind that the device turned out to be of.
         let scope: std::sync::Mutex<Option<When<T>>> = std::sync::Mutex::default();
-        self.iface.state("declare")?.subscribe(true, move |update| {
+        self.iface.state("declare")?.subscribe(move |update| {
             let mut scope = scope.lock().unwrap();
             let text = String::from_utf8_lossy(update.value.unwrap_or_default());
             let declared = text.lines().filter_map(Declared::parse).find(|d| d.id == id);
@@ -305,7 +305,7 @@ impl Real {
     /// else: who asks first and has `f` run afterwards misses what changes in between, which
     /// comes of what the plugin itself has just [said](Self::speaks).
     pub fn on_attached(&self, f: impl Fn() + Send + Sync + 'static) -> Result<Subscription> {
-        self.iface.state("attached")?.subscribe(true, move |_| f())
+        self.iface.state("attached")?.subscribe(move |_| f())
     }
 }
 

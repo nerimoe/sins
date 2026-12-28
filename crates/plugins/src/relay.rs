@@ -741,7 +741,7 @@ impl Plugin for Relay {
         // A game that has been told goes to the new servers from then on. Before that there is
         // nothing to lead elsewhere: what shares a place shows only once all plugins have spoken.
         let (leading, at) = (Arc::clone(&engine), Arc::clone(&ports));
-        let names = srs.state("names")?.subscribe(false, move |update| {
+        let names = srs.state("names")?.subscribe(move |update| {
             if update.changed && leading.in_use() {
                 let names = String::from_utf8_lossy(update.value.unwrap_or(&[]));
                 leading.lead(&servers(names.lines()), &at.lock().unwrap().clone());

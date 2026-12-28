@@ -27,7 +27,7 @@
 //!
 //!     fn start(ctx: Ctx, config: Settings, reader: MyReader) -> Result<Self> {
 //!         // Subscribers run asynchronously on a thread of this plugin's own.
-//!         reader.state("nfc.led.changed")?.subscribe(false, |u| {
+//!         reader.state("nfc.led.changed")?.subscribe(|u| {
 //!             if let Some(&[r, g, b]) = u.data {
 //!                 println!("{r} {g} {b}");
 //!             }
@@ -259,6 +259,9 @@ pub enum MergeMode {
     Latest = abi::MERGE_LATEST,
     /// Text lines keyed by first whitespace-separated token, highest-priority source wins per key.
     Keyed = abi::MERGE_KEYED,
+    /// An event: what is set has happened then, and nothing is kept of it. The state has no value
+    /// and no sources, and whoever subscribes hears what happens from then on.
+    Event = abi::MERGE_EVENT,
 }
 
 impl MergeMode {
@@ -268,6 +271,7 @@ impl MergeMode {
             abi::MERGE_MAX => Self::Max,
             abi::MERGE_LATEST => Self::Latest,
             abi::MERGE_KEYED => Self::Keyed,
+            abi::MERGE_EVENT => Self::Event,
             _ => Self::Highest,
         }
     }
@@ -1500,12 +1504,13 @@ impl State {
         unsafe { (self.0 .0.api().state_has_subscribers)(self.0 .0 .0) != 0 }
     }
 
-    /// Subscribes to asynchronous updates onto this plugin's queue.
+    /// Subscribes to asynchronous updates onto this plugin's queue: first what there is now, one
+    /// update per source that has set something, and then every `set` and release. Of an
+    /// [event](MergeMode::Event) there is nothing, so those are heard that happen from then on.
     ///
-    /// If `replay` is `true`, first delivers one update per currently active source.
     /// Dropping the returned [`Subscription`] changes nothing (it stays active until the plugin
     /// or `when` scope stops); call [`Subscription::cancel`] to end it earlier.
-    pub fn subscribe<F>(&self, replay: bool, f: F) -> Result<Subscription>
+    pub fn subscribe<F>(&self, f: F) -> Result<Subscription>
     where
         F: Fn(StateUpdate<'_>) + Send + Sync + 'static,
     {
@@ -1552,7 +1557,6 @@ impl State {
         let sub = unsafe {
             (self.0 .0.api().state_subscribe)(
                 self.0 .0 .0,
-                i32::from(replay),
                 Some(call::<F>),
                 user_data,
                 Some(drop_cb::<F>),

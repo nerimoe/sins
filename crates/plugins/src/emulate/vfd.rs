@@ -125,8 +125,8 @@ impl Emulator for Vfd {
             Display {
                 vfd: initial(),
                 state_changed: iface.state("vfd.state.changed", MergeMode::Latest)?,
-                text_written: iface.state("vfd.text.written", MergeMode::Latest)?,
-                image_drawn: iface.state("vfd.image.drawn", MergeMode::Latest)?,
+                text_written: iface.state("vfd.text.written", MergeMode::Event)?,
+                image_drawn: iface.state("vfd.image.drawn", MergeMode::Event)?,
             },
             Display::handle,
         )

@@ -659,16 +659,10 @@ impl Engine {
         drop(dropped_subs);
     }
 
-    /// Adds to what a client is told of. With `replay`, the client is told what each state that
-    /// this asks for has now: whether it was told of that state before does not matter, as others
+    /// Adds to what a client is told of, and tells it what each state that this asks for has now:
+    /// whether it was told of that state before does not matter, as others
     /// (`refresh_subscriptions`, when plugins come and go) may have begun to tell it just now.
-    fn ws_subscribe(
-        self: &Arc<Self>,
-        client_id: u64,
-        ids: &[String],
-        prefixes: &[String],
-        replay: bool,
-    ) {
+    fn ws_subscribe(self: &Arc<Self>, client_id: u64, ids: &[String], prefixes: &[String]) {
         let graph = self.ctx.graph();
         let state_members: Vec<MemberInfo> =
             graph.members(None).into_iter().filter(|m| m.kind == MemberKind::State).collect();
@@ -716,7 +710,7 @@ impl Engine {
             (asked, client.tx.clone())
         };
 
-        if replay {
+        {
             for id in asked {
                 let Some(info) = state_members.iter().find(|m| m.id() == id) else { continue };
                 let Some(state) = self.state_handle(&info.service, &info.name) else { continue };
@@ -918,7 +912,7 @@ fn subscribe_state(engine: &Arc<Engine>, info: &MemberInfo, state: &State) -> Op
     let id = info.id();
     let control = info.control();
     state
-        .subscribe(false, move |u| {
+        .subscribe(move |u| {
             if eng.stopping.load(Ordering::Acquire) {
                 return;
             }
@@ -1299,14 +1293,7 @@ fn handle_ws_text(
                 Ok(v) => v,
                 Err(e) => return send_ws_error(tx, req.as_ref(), e),
             };
-            let replay = match msg.get("replay") {
-                None | Some(Value::Null) => false,
-                Some(Value::Bool(b)) => *b,
-                Some(_) => {
-                    return send_ws_error(tx, req.as_ref(), "'replay' must be boolean".into())
-                }
-            };
-            engine.ws_subscribe(client_id, &ids, &prefixes, replay);
+            engine.ws_subscribe(client_id, &ids, &prefixes);
             send_ws_result(tx, req.as_ref(), None, None);
         }
         "unsubscribe" => {
@@ -1716,6 +1703,7 @@ fn merge_mode_str(mode: MergeMode) -> &'static str {
         MergeMode::Max => "max",
         MergeMode::Latest => "latest",
         MergeMode::Keyed => "keyed",
+        MergeMode::Event => "event",
     }
 }
 
@@ -2370,7 +2358,7 @@ mod tests {
         assert_eq!(http_request(addr, "GET", "/api/events", None).0, 404);
         assert_eq!(http_request(addr, "POST", "/api/controls/game/btn", Some(&json!({}))).0, 404);
 
-        // Client 1 subscribes to `game.btn` (ref -> io4.switches) with replay=false.
+        // Client 1 subscribes to `game.btn` (ref -> io4.switches).
         let mut ws1 = TestWs::connect(addr, &[]).unwrap();
         let _ = ws1.read_json();
         ws1.send_json(&json!({ "op": "subscribe", "ids": ["game.btn"], "req": 1 }));
@@ -2408,7 +2396,7 @@ mod tests {
     }
 
     #[test]
-    fn ws_replay_set_release_disconnect_and_non_control_refusal() {
+    fn ws_tells_what_there_is_then_set_release_disconnect_and_non_control_refusal() {
         let (_bus, context, addr) = setup("");
 
         let mut ws = TestWs::connect(addr, &[]).unwrap();
@@ -2423,7 +2411,7 @@ mod tests {
         ws.send_json(&json!({ "op": "set", "id": "io4.missing", "value": 1, "req": 3 }));
         assert_eq!(ws.read_json()["type"], "error");
 
-        // Set `game.lever` with default socket label first, then subscribe with replay=true.
+        // Set `game.lever` with default socket label first, then subscribe: what there is comes first.
         ws.send_json(&json!({ "op": "set", "id": "game.lever", "value": -1000, "req": 4 }));
         let res = ws.read_json();
         assert_eq!(res["type"], "result");
@@ -2431,10 +2419,10 @@ mod tests {
         assert_eq!(res["ok"], true);
         assert!(res["rev"].as_u64().unwrap() >= 1);
 
-        ws.send_json(&json!({ "op": "subscribe", "ids": ["game.lever", "game.btn"], "replay": true, "req": 5 }));
-        let replayed = ws.read_until(|v| v["type"] == "state" && v["id"] == "game.lever");
-        assert_eq!(replayed["source"]["label"], default_label);
-        assert_eq!(replayed["value"]["control_value"], -1000);
+        ws.send_json(&json!({ "op": "subscribe", "ids": ["game.lever", "game.btn"], "req": 5 }));
+        let first = ws.read_until(|v| v["type"] == "state" && v["id"] == "game.lever");
+        assert_eq!(first["source"]["label"], default_label);
+        assert_eq!(first["value"]["control_value"], -1000);
         assert_eq!(
             ws.read_until(|v| v["type"] == "result" && v["req"] == 5),
             json!({ "type": "result", "req": 5, "ok": true })
@@ -2458,9 +2446,7 @@ mod tests {
 
         // Asked again, it is told again what the lever has: whether it was told before is nothing
         // to go by, as it may have been `refresh_subscriptions` that began to tell it.
-        ws.send_json(
-            &json!({ "op": "subscribe", "ids": ["game.lever"], "replay": true, "req": 60 }),
-        );
+        ws.send_json(&json!({ "op": "subscribe", "ids": ["game.lever"], "req": 60 }));
         let again = ws.read_until(|v| v["type"] == "state" && v["id"] == "game.lever");
         assert_eq!(again["value"]["control_value"], -1000);
         ws.read_until(|v| v["type"] == "result" && v["req"] == 60);
@@ -2771,7 +2757,6 @@ mod tests {
             "op": "subscribe",
             "ids": ["mai2.p1_button1", "io4.switch.0.2"],
             "prefixes": ["mux."],
-            "replay": true,
             "req": 1
         }));
         assert_eq!(ws.read_until(|v| v["type"] == "result" && v["req"] == 1)["ok"], true);

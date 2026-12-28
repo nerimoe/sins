@@ -1011,7 +1011,6 @@ unsafe extern "C" fn state_sources(
 
 unsafe extern "C" fn state_subscribe(
     state: *mut Handle,
-    replay: i32,
     cb: Option<StateUpdateFn>,
     user_data: *mut c_void,
     drop_user_data: Option<DropFn>,
@@ -1025,7 +1024,7 @@ unsafe extern "C" fn state_subscribe(
         drop_fn: Mutex::new(drop_user_data),
     });
     let callback = state_update_callback(cb, Arc::clone(&cleanup));
-    match state.inner.state.subscribe(state.plugin, replay != 0, callback) {
+    match state.inner.state.subscribe(state.plugin, callback) {
         Some(subscription) => {
             drop(cleanup);
             make(state.plugin, Arc::new(subscription))
@@ -1645,7 +1644,7 @@ mod tests {
         let vibrate = export.state("vibrate", MergeMode::Latest).unwrap();
         let seen = log.clone();
         vibrate
-            .subscribe(false, move |u| {
+            .subscribe(move |u| {
                 if let Some(data) = u.data {
                     seen.lock().unwrap().push(data.to_vec());
                 }
@@ -1659,7 +1658,7 @@ mod tests {
         remote
             .state("connected")
             .unwrap()
-            .subscribe(false, move |u| {
+            .subscribe(move |u| {
                 if let Some(data) = u.data {
                     seen.lock().unwrap().push(data.to_vec());
                 }
@@ -1736,7 +1735,7 @@ mod tests {
         let keys = svc.state("keys", MergeMode::Or).unwrap();
         let seen = Arc::new(Mutex::new(Vec::new()));
         let s = seen.clone();
-        keys.subscribe(false, move |u| {
+        keys.subscribe(move |u| {
             s.lock().unwrap().push((u.plugin_id, u.conn, u.label.to_string(), u.data.is_some()));
         })
         .unwrap();
@@ -1795,7 +1794,7 @@ mod tests {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let s1 = seen.clone();
         broadcast
-            .subscribe(false, move |u| {
+            .subscribe(move |u| {
                 s1.lock().unwrap().push((
                     u.plugin_id,
                     u.label.to_string(),
@@ -2399,7 +2398,7 @@ mod tests {
         let seen = Arc::new(Mutex::new(Vec::new()));
         let seen_clone = seen.clone();
         switches
-            .subscribe(false, move |u| {
+            .subscribe(move |u| {
                 seen_clone.lock().unwrap().push((
                     u.plugin_id,
                     u.plugin_name.to_string(),
@@ -2434,7 +2433,7 @@ mod tests {
             .unwrap()
             .state("buttons")
             .unwrap()
-            .subscribe(false, move |u| {
+            .subscribe(move |u| {
                 decoded_clone.lock().unwrap().push((
                     u.plugin_id,
                     u.label.to_string(),
@@ -2623,7 +2622,7 @@ mod tests {
         let t = TestBus::new("");
         let (_owner, owner_ctx) = t.plugin_with("owner", &["svc"], &[]);
         let exp = owner_ctx.provide("svc").unwrap();
-        let slot = exp.state("slot", MergeMode::Latest).unwrap();
+        let slot = exp.state("slot", MergeMode::Event).unwrap();
 
         let (user, user_ctx) = t.plugin_with("user", &[], &["svc"]);
         let svc = user_ctx.service("svc").unwrap();
@@ -2637,7 +2636,7 @@ mod tests {
             let hits = Arc::clone(&hits);
             let guard = DropCounter(Arc::clone(&drops));
             let sub = st
-                .subscribe(false, move |_| {
+                .subscribe(move |_| {
                     let _ = &guard;
                     hits.fetch_add(1, Ordering::SeqCst);
                 })
@@ -2661,7 +2660,7 @@ mod tests {
             let guard = DropCounter(Arc::clone(&cycle_drops));
             let hits = Arc::clone(&cycle_hits);
             let sub = st2
-                .subscribe(false, move |_| {
+                .subscribe(move |_| {
                     let _ = &guard;
                     hits.fetch_add(1, Ordering::SeqCst);
                 })
@@ -2681,7 +2680,7 @@ mod tests {
         let wait_drops = Arc::new(AtomicUsize::new(0));
         let wait_guard = DropCounter(Arc::clone(&wait_drops));
         let sub = st2
-            .subscribe(false, move |_| {
+            .subscribe(move |_| {
                 let _ = &wait_guard;
                 state_cb.store(1, Ordering::SeqCst);
                 std::thread::sleep(Duration::from_millis(80));
@@ -2705,7 +2704,7 @@ mod tests {
         let (tx, rx) = std::sync::mpsc::channel();
         let drops_in_cb = Arc::clone(&self_drops);
         let sub = st2
-            .subscribe(false, move |_| {
+            .subscribe(move |_| {
                 let _ = &self_guard;
                 if let Some(sub) = sub_slot_cb.lock().unwrap().take() {
                     sub.cancel();
@@ -2750,8 +2749,7 @@ mod tests {
         let raw_st = unsafe { (API.open_state)(raw_iface, c_slot.as_ptr(), c"".as_ptr()) };
         assert!(!raw_st.is_null());
         let ud = Box::into_raw(Box::new(RawDropCheck(Arc::clone(&raw_counter)))).cast::<c_void>();
-        let raw_sub =
-            unsafe { (API.state_subscribe)(raw_st, 0, Some(noop_cb), ud, Some(inc_drop)) };
+        let raw_sub = unsafe { (API.state_subscribe)(raw_st, Some(noop_cb), ud, Some(inc_drop)) };
         assert!(!raw_sub.is_null());
 
         // Stop both plugins without cancelling the remaining dropped & raw subscriptions.
@@ -2768,7 +2766,7 @@ mod tests {
         let fail_ud =
             Box::into_raw(Box::new(RawDropCheck(Arc::clone(&fail_counter)))).cast::<c_void>();
         let failed_sub =
-            unsafe { (API.state_subscribe)(raw_st, 0, Some(noop_cb), fail_ud, Some(inc_drop)) };
+            unsafe { (API.state_subscribe)(raw_st, Some(noop_cb), fail_ud, Some(inc_drop)) };
         assert!(failed_sub.is_null());
         assert_eq!(fail_counter.load(Ordering::SeqCst), 0);
         unsafe { drop(Box::from_raw(fail_ud as *mut RawDropCheck)) };
@@ -2860,7 +2858,7 @@ mod tests {
             .unwrap()
             .state("commands.dropped")
             .unwrap()
-            .subscribe(false, move |u| {
+            .subscribe(move |u| {
                 if let Some(bytes) = u.data.and_then(|d| <[u8; 8]>::try_from(d).ok()) {
                     let _ = drop_tx.send(u64::from_le_bytes(bytes));
                 }
@@ -2873,7 +2871,9 @@ mod tests {
             (0x30, 2, 0x08, 7, true, true, vec![1, 2], vec![3, 4])
         );
 
+        // After what it was when the subscription began.
         disp.record_mirror_overflow(5, 5);
+        assert_eq!(drop_rx.recv_timeout(Duration::from_secs(2)).unwrap(), 0);
         assert_eq!(drop_rx.recv_timeout(Duration::from_secs(2)).unwrap(), 5);
         assert_eq!(command_calls.load(Ordering::SeqCst), 0);
     }

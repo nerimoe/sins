@@ -47,14 +47,14 @@ pub fn serve_mux_waiting(
     let dropped = svc.state("commands.dropped", MergeMode::Latest)?;
     dropped.set(&0u64.to_le_bytes());
     let per_read = svc.state("mirror.per_read", MergeMode::Keyed)?;
-    let refresh = svc.state("refresh", MergeMode::Latest)?;
+    let refresh = svc.state("refresh", MergeMode::Event)?;
     let mux = Arc::new(Multiplexer {
         ctx,
         commands,
         wait,
         command: svc.hook("command")?,
         reply: svc.hook("reply")?,
-        log: svc.state("commands", MergeMode::Latest)?,
+        log: svc.state("commands", MergeMode::Event)?,
         dropped,
         per_read: per_read.clone(),
         refresh,
@@ -70,7 +70,7 @@ pub fn serve_mux_waiting(
     let watching = mux.clone();
     ctx.on_topology(move |_| watching.handlers_changed())?;
     let snap_mux = mux.clone();
-    svc.state("snapshot", MergeMode::Latest)?.subscribe(true, move |u| {
+    svc.state("snapshot", MergeMode::Latest)?.subscribe(move |u| {
         let Some(data) = u.data else { return };
         let want = data.first().copied().unwrap_or(0) != 0;
         snap_mux.snapshot_requested.store(want, Ordering::Release);
@@ -80,17 +80,17 @@ pub fn serve_mux_waiting(
         snap_mux.sync_snapshot(want);
     })?;
     let per_read_mux = mux.clone();
-    per_read.subscribe(true, move |_| {
+    per_read.subscribe(move |_| {
         per_read_mux.sync_snapshot(true);
     })?;
     let mirror_cmds = mux.clone();
-    commands.iface().state("mirror.commands")?.subscribe(false, move |u| {
+    commands.iface().state("mirror.commands")?.subscribe(move |u| {
         if let Some(bytes) = u.data {
             mirror_cmds.log.set(bytes);
         }
     })?;
     let mirror_dropped = mux.clone();
-    commands.iface().state("mirror.dropped")?.subscribe(true, move |u| {
+    commands.iface().state("mirror.dropped")?.subscribe(move |u| {
         if let Some(bytes) = u.data {
             mirror_dropped.dropped.set(bytes);
         }

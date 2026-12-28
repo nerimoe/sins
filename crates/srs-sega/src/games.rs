@@ -55,8 +55,8 @@ impl Cabinet {
     /// The game takes coins or no longer does (`coin.block`): true while it takes none, which is
     /// when a cabinet holds them back. An error on a cabinet whose game has no such output.
     pub fn on_coin_block(&self, f: impl Fn(bool) + Send + Sync + 'static) -> Result<Subscription> {
-        self.interface.state("coin.block")?.subscribe(false, move |u| {
-            if let Some(&[blocked, ..]) = u.data {
+        self.interface.state("coin.block")?.subscribe(move |u| {
+            if let Some(&[blocked, ..]) = u.value {
                 f(blocked != 0);
             }
         })
@@ -176,8 +176,8 @@ impl Mai2 {
         for (bit, name) in Self::CAM_LAMPS.into_iter().enumerate() {
             let Ok(lamp) = self.interface.state(name) else { continue };
             let (lit, f) = (lit.clone(), f.clone());
-            all.push(lamp.subscribe(false, move |u| {
-                let on = u.data.and_then(|data| data.first()).is_some_and(|&on| on != 0);
+            all.push(lamp.subscribe(move |u| {
+                let on = u.value.and_then(|data| data.first()).is_some_and(|&on| on != 0);
                 let before = match on {
                     true => lit.fetch_or(1 << bit, Ordering::AcqRel),
                     false => lit.fetch_and(!(1 << bit), Ordering::AcqRel),
@@ -197,8 +197,8 @@ impl Mai2 {
         &self,
         f: impl Fn(&[[u8; 3]]) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.interface.state("led.billboard")?.subscribe(false, move |u| {
-            if let Some(data) = u.data {
+        self.interface.state("led.billboard")?.subscribe(move |u| {
+            if let Some(data) = u.value {
                 f(data.as_chunks().0);
             }
         })
@@ -269,8 +269,8 @@ impl Mu3 {
         &self,
         f: impl Fn(&[[u8; 3]]) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.interface.state("led.buttons")?.subscribe(false, move |u| {
-            if let Some(data) = u.data {
+        self.interface.state("led.buttons")?.subscribe(move |u| {
+            if let Some(data) = u.value {
                 f(data.as_chunks().0);
             }
         })
@@ -316,8 +316,8 @@ impl ChuniSlider {
         &self,
         f: impl Fn(&[[u8; 3]]) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.interface.state("slider.lights")?.subscribe(false, move |u| {
-            if let Some(data) = u.data {
+        self.interface.state("slider.lights")?.subscribe(move |u| {
+            if let Some(data) = u.value {
                 f(data.as_chunks().0);
             }
         })
@@ -342,8 +342,8 @@ fn on_board<const N: usize>(
     name: &str,
     f: impl Fn(&[[u8; N]]) + Send + Sync + 'static,
 ) -> Result<Subscription> {
-    interface.state(name)?.subscribe(true, move |u| {
-        if let Some(leds) = u.data {
+    interface.state(name)?.subscribe(move |u| {
+        if let Some(leds) = u.value {
             f(leds.as_chunks().0);
         }
     })

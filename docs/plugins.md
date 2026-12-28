@@ -24,7 +24,8 @@ The bus exposes **two primitives** — **State** and **Hook** (`Event` was unifi
 | **Ref & `RefTransform`** | A `State` whose backing storage and subscribers belong to another service's `State`, with a declarative core-executed transform (`RefTransform::Identity`, `BitRemap`, or `IntConvert` — no plugin callbacks). Encodes on `set`, decodes on `value`/`sources`/`subscribe`, and preserves caller identity, priority, and connection label. |
 | **Connection & Handles** | `Interface::state(name)` returns the plugin's shared unlabelled handle (connected lazily on first `set`, never closed by drop); `Interface::state_as(name, label)` opens a separate labelled connection `(plugin, via service.member, label)`, visible immediately and closed when all clones drop. |
 | **Sources, Merge Modes & `Value`** | Each connected source stores `(plugin_id, plugin_name, label, data, rev, changed_rev)`. The provider selects a fixed `MergeMode` when creating the state (`Highest` [default], `Or`, `Max`, `Latest`, `Keyed`), and the core recomputes `value` synchronously on `set`/`release`/close so reads allocate nothing. |
-| **State Updates (`subscribe`)** | `subscribe(replay, callback) -> Subscription` delivers `StateUpdate { plugin_id, plugin_name, conn, label, data, value, changed }` (`conn` identifies the connection as in `sources()` and `Graph::connections()`, also when one plugin holds several with the same label) asynchronously onto the subscriber's own bounded queue (`data: None` means released; `replay = true` first replays existing sources). Dropping `Subscription` does nothing (it lives until the plugin stops); `Subscription::cancel()` ends it early, waits for any in-flight callback on another thread, and frees the callback safely. Every `set` is delivered even if `changed` is `false`; zero subscribers = zero notification work (`has_subscribers()` is lock-free). An update set by a thread on the game's path (one srs runs raised: the multiplexer's worker, a thread that sets inputs answers are made from, or a delivery of such an update) is delivered at that raised priority, so a game's output reaches the plugin that shows it without waiting behind the game's busy threads; your thread is back at normal priority for everything else. `Subscription::feeds(&target)` declares that the callback may set `target`, see *Forwards and pending answers*. |
+| **Values and events (`MergeMode::Event`)** | A state is a value or an event, and whoever provides it says which when creating it. A value is what something is now: it stays until it is set again, anybody reads it at any time, and whoever subscribes hears it first. An event (`MergeMode::Event`) is something that has happened: each `set` is told to those subscribed then and nothing is kept of it, so it has no `value` and no `sources`, the same bytes twice are two events, and whoever subscribes later hears nothing of what was. Whoever reads decides nothing: `subscribe` is the same call for both. |
+| **State Updates (`subscribe`)** | `subscribe(callback) -> Subscription` delivers `StateUpdate { plugin_id, plugin_name, conn, label, data, value, changed }` (`conn` identifies the connection as in `sources()` and `Graph::connections()`, also when one plugin holds several with the same label) asynchronously onto the subscriber's own bounded queue (`data: None` means released). It delivers what there is first, one update per source that has set something with the merged `value` as it is then, and then every `set` and release; of an event there is nothing, so those are delivered that happen from then on. Whoever wants what a state is reads `value` of an update, which is the same whichever source set last; `data` is what that one source said. Dropping `Subscription` does nothing (it lives until the plugin stops); `Subscription::cancel()` ends it early, waits for any in-flight callback on another thread, and frees the callback safely. Every `set` is delivered even if `changed` is `false`; zero subscribers = zero notification work (`has_subscribers()` is lock-free). An update set by a thread on the game's path (one srs runs raised: the multiplexer's worker, a thread that sets inputs answers are made from, or a delivery of such an update) is delivered at that raised priority, so a game's output reaches the plugin that shows it without waiting behind the game's busy threads; your thread is back at normal priority for everything else. `Subscription::feeds(&target)` declares that the callback may set `target`, see *Forwards and pending answers*. |
 | **Forwards (`forward_to`)** | `state.forward_to(&target, payload) -> Forward`: every change of `state` (a `set`, or a source going away) writes `payload` to `target` (a handle of the same plugin) synchronously and by srs itself — what subscribing and setting `target` in the callback would do, without a thread in between. For signals such as "rebuild your answers". Lives until the plugin stops or `Forward::cancel()`. |
 | **`Hook`** | A single ordered synchronous interceptor chain (`Export::hook` / `exclusive_hook` owns run/detach via `Hook`; consumers attach/inspect via `HookRef`). |
 
@@ -416,7 +417,7 @@ Text in single quotes is as it is, so there is nothing to escape in C. The heade
 
 ## Built-in Services
 
-All state- and notification-bearing members are `State`s (with an explicit `MergeMode`); custom extension chains are `Hook`s.
+All state- and notification-bearing members are `State`s (with an explicit `MergeMode`); custom extension chains are `Hook`s. Of the states in the last column, those that are events (`MergeMode::Event`) are named in the table of payloads below; the others are values, which hold what the device shows or has been told until that changes.
 
 | Service | Key States & Hooks | Notification States |
 |---|---|---|
@@ -447,7 +448,7 @@ All state- and notification-bearing members are `State`s (with an explicit `Merg
 | `mai2/led` | *(provided by `game.mai2` while `led15070` is there; refs onto it)* `State`: of the board of each player, `1p` and `2p`: `led.<player>.gs`, what the game shows on the lights of the buttons and of the body, R, G, B and the speed of fading of each of its 32 lights; `led.<player>.fet` and `led.<player>.dc`, as the boards say them (`srs_sega::games::Mai2Led`) | |
 | `launch` | `State`: `places`, where it looks for programs, a folder per line: that of the game where the command line of srs or `[launch] game` names it with one, or else the folder of srs, and `bin` and `Package` in it. A program named without a folder is started from the first of them that has it, and whoever looks for the game or for what comes with it looks there. `game`, the game with its arguments when `[launch]` names none, as the plugin of the game says it; one that is in none of `places` is not started, and then what the hook `daemon` gives runs alone and srs ends with it; `game_devices`, the IDs of the devices that the game opens itself, one per line, for a game that leaves all else to amdaemon: its process gets these of srs and nothing more (no table of plugins, nothing of the platform), and none at all if the list is empty; not set, the game gets all of srs, as amdaemon does; `game_args`, more to start the game with, after what `game` says; `Hook`: `daemon`, run before the processes start, for a plugin that sets what to start first. `State`: `game_dlls`, `daemon_dlls`, more DLLs to load into the game or amdaemon, one path per line, merged with those of `[launch]`; only those of the kind of the process are loaded *(settings in `[launch]`; disable it to start the game some other way. A program that is packed with CrackProof runs as what it unpacks to: `launch` unpacks its file with the unpacker of Senbei (`third_party/senbei`) when it starts it and puts the result into the new process before that runs, moved to where the process has the program, so that the loader of the packer never runs and the file stays as it is. Nothing is written to disk)* | `launch.process.started`, `launch.process.exited`, `programs` |
 | `amdaemon` | Setting `path`, where amdaemon is; without it, it is in the first of `places` of `launch` that has it, which is where the game is, or else in the folder of srs. `State`: `files`, the JSON files of the game for it, one per line, in the order that the game has them read in (set by the plugin of the game; they are next to amdaemon); `change` (`MergeMode::Keyed`), changes to what they say, one per line, `key = <JSON>`, the plugin loaded last counting for a key; `settings`, what amdaemon is started with on the cabinet as it is now, as JSON, for whoever goes by what the files say, such as the plugin of a game for where its buttons are on the IO board (`input` and `output` in it). It follows the files named, the changes, the DIP switches and the region, and is not there without amdaemon, nor before anybody has said which files it reads. srs makes one file of the files that are for this cabinet and of the changes, tables key by key, each later one over the earlier ones, a list as a whole, and starts amdaemon with that file alone. A file is for the cabinet by its `condition`: `dipsw` by the DIP switches, `region` (`JPN`, `EXP`, `CHN`) by the state `region` of `keychip`. One with anything else in it, which srs cannot tell, is not used, and the log says so. A file that is not in `files`, such as a `config_hook.json`, is not read: what it would say goes into `change`. amdaemon reads several files nearly so, and differs in what no file of a known game does. Of a section that a file turns off (`enable: false`) it takes nothing else from that file, so a later file that only turns it on leaves it without what it needs, with which amdaemon does not start; to srs the rest of that file counts. A section in which a file does not say `enable` is on to it, also after a file that has turned it off; to srs it stays as it was. And the lists of `input`, `output`, `jvs` and `credit.coin_selector_AS6DB` it puts together in ways of their own. What no file has of a section, the plugin that turns it on has to say. Setting: `delivery`, `server` or `client`, which is DIP switch 1. It gives `launch` the command line and `devices` the card reader | — |
-| `mux.<device>` | `Hook`: `command`, `reply`; `State`: `snapshot` (`MergeMode::Latest`), `mirror.per_read` (`MergeMode::Keyed`), `refresh` (`MergeMode::Latest`). Use `command::Mux` or `srs_on_command` | `commands`, `commands.dropped` |
+| `mux.<device>` | `Hook`: `command`, `reply`; `State`: `snapshot` (`MergeMode::Latest`), `mirror.per_read` (`MergeMode::Keyed`), `refresh` (`MergeMode::Event`). Use `command::Mux` or `srs_on_command` | `commands`, `commands.dropped` |
 | *(commands)* | Some commands are asked by the frame parser, not by the game: `io4` `0x100` for each report (`Io4::POLL`), `slider` `0x01` for each report while the scan runs (`Slider::REPORT`) | — |
 | `frame.<device>` | `Hook`: `commands`, for one plugin alone; `State`: `snapshot` (`MergeMode::Latest`; `[1]` while the game side may use answers made ahead, `[0]` while it may not, which the mux says before it hands back an answer that is not to be used again), `snapshot.refresh` (`MergeMode::Latest`; set to have the answers made again, which says nothing about whether they may be used), `answer.<name>` (the answers that the frame parser has made ahead, which the game side uses by itself while it can; they are its own: the game asks srs whenever it cannot use them, and gets what the hooks of the mux make then, so another plugin that wants another answer takes part there and does not set these). Use `command::Frame` or `srs_claim_commands` | — |
 
@@ -526,9 +527,9 @@ The built-in `http` plugin exposes a read-only local JSON REST API and an RFC 64
 
 **WebSocket Messages (Client → Server JSON text frames):**
 
-- Subscribe (`ids` and/or `prefixes`; high-rate internal logs such as `mux.*.commands` are skipped by `prefixes` and only subscribed when explicitly named in `ids`; `replay: true` first delivers the current `value` + `sources` of the members that this message names, also of those subscribed to before):
+- Subscribe (`ids` and/or `prefixes`; high-rate internal logs such as `mux.*.commands` are skipped by `prefixes` and only subscribed when explicitly named in `ids`; the current `value` + `sources` of the members that this message names are delivered first, also of those subscribed to before, and an event has none):
   ```json
-  {"op":"subscribe","ids":["chuni.ir1"],"prefixes":["mai2."],"replay":true,"req":1}
+  {"op":"subscribe","ids":["chuni.ir1"],"prefixes":["mai2."],"req":1}
   ```
 - Unsubscribe:
   ```json
@@ -550,7 +551,7 @@ The built-in `http` plugin exposes a read-only local JSON REST API and an RFC 64
   ```json
   {"type":"hello","label":"ws:1","seq":14}
   ```
-- Live or replayed state update:
+- State update, of what there is when subscribing or of what is set later:
   ```json
   {"type":"state","id":"chuni.ir1","service":"chuni/io","member":"ir1","source":{"plugin_id":4,"plugin_name":"http","label":"my-pad"},"data":{"hex":"01","bytes":[1],"control_value":1},"value":{"hex":"01","bytes":[1],"control_value":1},"changed":true}
   ```
@@ -615,37 +616,37 @@ Defining a hook (`Export::hook` / `Export::exclusive_hook`, or `srs_add_hook`) r
 
 **Legacy IO DLL polling rate (`[legacy].poll_rate_hz`).** Because segatools IO DLLs (`mai2io`, `mu3io`, `chuniio`) expose only poll functions, `legacy` polls them at `[legacy].poll_rate_hz` (default `1000` Hz = 1 ms, range `60..=4000`, live-updatable): higher rates reduce sampling latency at the expense of extra CPU and `dllhost` IPC traffic, while lower rates save CPU while adding up to one interval of delay. Built-in `keyboard` uses an event-driven `WH_KEYBOARD_LL` / `WH_MOUSE_LL` message loop with zero idle CPU and falls back to 1 ms polling if hook installation fails, UIPI blocks a higher-integrity foreground window, or periodic `GetAsyncKeyState` cross-checking detects missed events.
 
-**Notification & Edge-Triggered States** *(formerly Events; subscribe with `State::subscribe`)*
+**Values that devices tell, and events** *(subscribe with `State::subscribe`)*
 
-| Name | Payload |
-|---|---|
-| `nfc.polling.changed` | `u8`: 1 = started |
-| `nfc.card.detected`, `nfc.card.read` | Source plugin ID `u32`, revision `u64`, card |
-| `nfc.card.removed`, `nfc.mode.normal` | None |
-| `nfc.led.changed` | R, G, B |
-| `nfc.led.thinca` | Request data of command `0x82` |
-| `io4` `coin`, `<game>` `coin` | The coin switch of chute 0, a button (`MergeMode::Or`): one byte, nonzero while it is closed. A coin is counted when it closes, and once however many sources hold it closed: a key that the keyboard and an IO DLL both read is one coin for each press |
-| `io4` `coin.add` | Coins that have been counted already, such as those of a real board: chute `u8` (0 or 1) and count `u16` (`Io4::insert_coin`) |
-| `io4.button.changed` | `[u16; 2]`: bits as the game sees them, so active-low ones are inverted |
-| `io4.coin.inserted` | chute `u8`, added `u16`, total `u16` |
-| `io4.gpio.changed`, `io4.pwm.changed`, `io4.unique.changed` | Report data after the opcode, up to 62 bytes |
-| `led15070` `<board>.fet` | 3 values |
-| `led15070` `<board>.dc` | R, G, B for each of 32 LEDs |
-| `led15070` `<board>.gs` | R, G, B, fade speed (0 = at once) for each of 32 LEDs |
-| `led15093` `<board>.lights` | R, G, B for each LED the game has sent, up to 66 |
-| `slider.lights` | B, R, G for each LED of the slider from the right, as the game sends them (96 bytes, of which 31 LEDs are used) |
-| `vfd.state.changed` | 24-byte state, see `VfdState` in [devices.rs](../crates/srs-sega/src/devices.rs) |
-| `vfd.text.written` | The same state, then the text in the encoding the state names |
-| `vfd.image.drawn` | x `u16`, first line `u8`, width `u16`, last line `u8`, pixels. **Big endian** |
-| `nusec.play_count.added` | added `u32`, total `u32` |
-| `srs` `exit` | Exit code `u32` |
-| `srs.hook.ready` | Nothing |
-| `srs.file.written` | The path of a file of `watched` that a process of the game has written to, as the game opened it once `paths` has been applied. Writes that follow each other closely may come as one |
-| `srs.settings.declared` | A list of `[key, default, comment]` for settings and `[table, comment]` for sections, with comments in the language of the config |
-| `srs.settings.unused` | The keys of the config that nothing uses, one per line: no plugin that srs has, running or not, has said anything about them. Set before `srs.settings.declared`. `auto` turns them off in `srs.toml` (`#~ key = value` at the end), and brings them back once something uses them |
-| `srs.settings.dropped` | The keys of the config that are to be removed from it, one per line: the plugin whose section they are in says that they can be nothing to it (`Ctx::unused_settings`). Set before `srs.settings.declared`. `auto` removes them from the file |
-| `launch.process.started` / `launch.process.exited` | `daemon`, `game` or `single`, a tab, then the ID of the process, a tab and its command line / the exit code in decimal |
-| `launch` `programs` | What `launch` starts, said before it starts it, and also when srs is only being set up: a line each, `daemon`, `game` or `single`, a tab and the command line. Whoever has to do with the programs that run, as `patch` does, goes by this |
-| `commands` of `mux.<device>` | Opcode, unit, address, status (`u32` each), flags `u8` (bit 0 = `answered`, bit 1 = `mirrored`), request length `u16`, request, reply. See `command::CommandRecord` |
+| Name | Kind | Payload |
+|---|---|---|
+| `nfc.polling.changed` | value | `u8`: 1 = started |
+| `nfc.card.detected`, `nfc.card.read` | event | Source plugin ID `u32`, revision `u64`, card |
+| `nfc.card.removed`, `nfc.mode.normal` | event | None |
+| `nfc.led.changed` | value | R, G, B |
+| `nfc.led.thinca` | value | Request data of command `0x82` |
+| `io4` `coin`, `<game>` `coin` | value | The coin switch of chute 0, a button (`MergeMode::Or`): one byte, nonzero while it is closed. A coin is counted when it closes, and once however many sources hold it closed: a key that the keyboard and an IO DLL both read is one coin for each press |
+| `io4` `coin.add` | event | Coins that have been counted already, such as those of a real board: chute `u8` (0 or 1) and count `u16` (`Io4::insert_coin`) |
+| `io4.button.changed` | value | `[u16; 2]`: bits as the game sees them, so active-low ones are inverted |
+| `io4.coin.inserted` | event | chute `u8`, added `u16`, total `u16` |
+| `io4.gpio.changed`, `io4.pwm.changed`, `io4.unique.changed` | value | Report data after the opcode, up to 62 bytes |
+| `led15070` `<board>.fet` | value | 3 values |
+| `led15070` `<board>.dc` | value | R, G, B for each of 32 LEDs |
+| `led15070` `<board>.gs` | value | R, G, B, fade speed (0 = at once) for each of 32 LEDs |
+| `led15093` `<board>.lights` | value | R, G, B for each LED the game has sent, up to 66 |
+| `slider.lights` | value | B, R, G for each LED of the slider from the right, as the game sends them (96 bytes, of which 31 LEDs are used) |
+| `vfd.state.changed` | value | 24-byte state, see `VfdState` in [devices.rs](../crates/srs-sega/src/devices.rs) |
+| `vfd.text.written` | event | The same state, then the text in the encoding the state names |
+| `vfd.image.drawn` | event | x `u16`, first line `u8`, width `u16`, last line `u8`, pixels. **Big endian** |
+| `nusec.play_count.added` | event | added `u32`, total `u32` |
+| `srs` `exit` | event | Exit code `u32` |
+| `srs.hook.ready` | event | Nothing |
+| `srs.file.written` | event | The path of a file of `watched` that a process of the game has written to, as the game opened it once `paths` has been applied. Writes that follow each other closely may come as one |
+| `srs.settings.declared` | value | A list of `[key, default, comment]` for settings and `[table, comment]` for sections, with comments in the language of the config |
+| `srs.settings.unused` | value | The keys of the config that nothing uses, one per line: no plugin that srs has, running or not, has said anything about them. Set before `srs.settings.declared`. `auto` turns them off in `srs.toml` (`#~ key = value` at the end), and brings them back once something uses them |
+| `srs.settings.dropped` | value | The keys of the config that are to be removed from it, one per line: the plugin whose section they are in says that they can be nothing to it (`Ctx::unused_settings`). Set before `srs.settings.declared`. `auto` removes them from the file |
+| `launch.process.started` / `launch.process.exited` | event | `daemon`, `game` or `single`, a tab, then the ID of the process, a tab and its command line / the exit code in decimal |
+| `launch` `programs` | value | What `launch` starts, said before it starts it, and also when srs is only being set up: a line each, `daemon`, `game` or `single`, a tab and the command line. Whoever has to do with the programs that run, as `patch` does, goes by this |
+| `commands` of `mux.<device>` | event | Opcode, unit, address, status (`u32` each), flags `u8` (bit 0 = `answered`, bit 1 = `mirrored`), request length `u16`, request, reply. See `command::CommandRecord` |
 
 **Values of settings**, as `srs.settings.declared` has them in a list of `[key, value, comment]`: `0x01` + `u8` for booleans, `0x02` + `i64` for numbers, `0x03` + UTF-8 for texts, and `0x04` + (`u32` length, value) per item for lists.

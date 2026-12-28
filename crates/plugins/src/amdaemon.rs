@@ -416,7 +416,7 @@ impl Plugin for Amdaemon {
             ctx.when_service(service, move |_, service| {
                 let state = service.state(name)?;
                 let tell = tell.clone();
-                state.subscribe(true, move |_| tell())?;
+                state.subscribe(move |_| tell())?;
                 Ok(state)
             })
         };
@@ -435,7 +435,7 @@ impl Plugin for Amdaemon {
         ctx.on_stop(move || *gone.lock().unwrap() = None);
         for state in [&said.files, &said.change] {
             let tell = tell.clone();
-            state.subscribe(false, move |_| tell())?;
+            state.subscribe(move |_| tell())?;
         }
         let with = (said.clone(), tell.clone());
         ctx.when(move |ctx, srs: Srs| {
@@ -447,7 +447,7 @@ impl Plugin for Amdaemon {
             let switches = switches.collect::<Result<Vec<State>>>()?;
             for switch in &switches {
                 let tell = tell.clone();
-                switch.subscribe(false, move |_| tell())?;
+                switch.subscribe(move |_| tell())?;
             }
             tell();
             Ok(switches)

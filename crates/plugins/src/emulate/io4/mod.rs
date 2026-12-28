@@ -120,7 +120,8 @@ impl Panel {
         let prev0 = self.last_switches[0].swap(sw0, Ordering::Relaxed);
         let prev1 = self.last_switches[1].swap(sw1, Ordering::Relaxed);
         let had = self.has_last_switches.swap(true, Ordering::Relaxed);
-        if had && (prev0 != sw0 || prev1 != sw1) && self.button_changed.has_subscribers() {
+        // What the game reads of the switches, for whoever asks at any time.
+        if !had || prev0 != sw0 || prev1 != sw1 {
             self.button_changed.set(&buf[29..33]);
         }
         cmd.reply(&buf[..len]);
@@ -184,7 +185,7 @@ impl Emulator for Io4Board {
 
         let frame_hook = iface.hook("frame")?;
         let button_changed = iface.state("io4.button.changed", MergeMode::Latest)?;
-        let coin_inserted = iface.state("io4.coin.inserted", MergeMode::Latest)?;
+        let coin_inserted = iface.state("io4.coin.inserted", MergeMode::Event)?;
         let gpio_changed = iface.state("io4.gpio.changed", MergeMode::Latest)?;
         let pwm_changed = iface.state("io4.pwm.changed", MergeMode::Latest)?;
         let unique_changed = iface.state("io4.unique.changed", MergeMode::Latest)?;
@@ -204,8 +205,11 @@ impl Emulator for Io4Board {
         // The coin switch of the first chute, as the board has one: whoever holds a coin key
         // closes it, and a coin is counted when it closes. Several that read the same key, such
         // as the keyboard and an IO DLL that reads it too, close one switch, and that is one coin.
-        let (closed, coin) = (AtomicBool::new(false), count.clone());
-        let coin_switch = iface.state("coin", MergeMode::Or)?.subscribe(false, move |u| {
+        // A switch that is closed already when the board starts has not closed just now.
+        let coin_switch = iface.state("coin", MergeMode::Or)?;
+        let held = coin_switch.value(|value| value.is_some_and(|v| v.iter().any(|&b| b != 0)));
+        let (closed, coin) = (AtomicBool::new(held), count.clone());
+        let coin_switch = coin_switch.subscribe(move |u| {
             let now = u.value.is_some_and(|value| value.iter().any(|&byte| byte != 0));
             if now && !closed.swap(now, Ordering::Relaxed) {
                 coin(0, 1);
@@ -216,12 +220,11 @@ impl Emulator for Io4Board {
         commands.refresh_after(&coin_switch)?;
         // Coins that somebody else has counted already, such as a real board: the chute (0 or
         // 1), and how many (`u16` LE).
-        let coins_added =
-            iface.state("coin.add", MergeMode::Latest)?.subscribe(false, move |u| {
-                if let Some(&[chute @ 0..=1, a, b]) = u.data {
-                    count(chute, u16::from_le_bytes([a, b]));
-                }
-            })?;
+        let coins_added = iface.state("coin.add", MergeMode::Event)?.subscribe(move |u| {
+            if let Some(&[chute @ 0..=1, a, b]) = u.data {
+                count(chute, u16::from_le_bytes([a, b]));
+            }
+        })?;
         commands.refresh_after(&coins_added)?;
         iface.describe(
             "coin",
@@ -308,21 +311,10 @@ impl Emulator for Io4Board {
             match cmd.opcode {
                 OP_POLL => panel.poll(cmd),
                 0x01..=0x03 => {}
-                0x04 => {
-                    if gpio_changed.has_subscribers() {
-                        gpio_changed.set(cmd.data);
-                    }
-                }
-                0x05 => {
-                    if pwm_changed.has_subscribers() {
-                        pwm_changed.set(cmd.data);
-                    }
-                }
-                0x41 => {
-                    if unique_changed.has_subscribers() {
-                        unique_changed.set(cmd.data);
-                    }
-                }
+                // What the board has been told last, for whoever asks at any time.
+                0x04 => _ = gpio_changed.set(cmd.data),
+                0x05 => _ = pwm_changed.set(cmd.data),
+                0x41 => _ = unique_changed.set(cmd.data),
                 IOCTL_HID_GET_MANUFACTURER_STRING => reply_utf16(cmd, MANUFACTURER),
                 IOCTL_HID_GET_PRODUCT_STRING => reply_utf16(cmd, PRODUCT),
                 _ => return Flow::Continue,
@@ -442,7 +434,7 @@ mod tests {
         // `Io4::insert_coin` errors when nobody is subscribed to `io4.coin.add`.
         let (_, mock_io4_ctx) = t.plugin_with("mock_io4", &["io4"], &[]);
         let mock = mock_io4_ctx.provide("io4").unwrap();
-        let _coin = mock.state("coin.add", MergeMode::Latest).unwrap();
+        let _coin = mock.state("coin.add", MergeMode::Event).unwrap();
         let (_, caller_ctx) = t.plugin_with("caller", &[], &["io4"]);
         let io4 = caller_ctx.service_as::<Io4>().unwrap();
         assert!(io4.insert_coin(0, 1).is_err());

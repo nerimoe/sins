@@ -146,8 +146,8 @@ impl Plugin for Real {
         let (again_kinds, again_attached) = (kinds.clone(), attached.clone());
         let again = move || sync(ctx, &devices, &again_kinds, &again_attached);
         let declared = again.clone();
-        devices.interface().state("declare")?.subscribe(false, move |_| declared())?;
-        kinds.subscribe(false, move |_| again())?;
+        devices.interface().state("declare")?.subscribe(move |_| declared())?;
+        kinds.subscribe(move |_| again())?;
         sync(ctx, &devices, &kinds, &attached);
         Ok(Self)
     }

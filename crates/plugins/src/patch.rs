@@ -568,7 +568,7 @@ impl Plugin for Patch {
         let programs = ctx.when_service("launch", move |_, launch| {
             let said = launch.state("programs")?;
             let wake = look.clone();
-            let heard = said.subscribe(true, move |_| _ = wake.send(Wake::Look))?;
+            let heard = said.subscribe(move |_| _ = wake.send(Wake::Look))?;
             Ok(Heard(said, Arc::new(heard)))
         })?;
         let (fetch, jobs) = mpsc::channel::<(String, String)>();

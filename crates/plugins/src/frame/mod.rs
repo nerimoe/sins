@@ -110,7 +110,7 @@ impl<P: Parser> Plugin for FrameParser<P> {
             }
         };
         take();
-        listed.subscribe(false, move |_| take())?;
+        listed.subscribe(move |_| take())?;
         Ok(Self(PhantomData))
     }
 }

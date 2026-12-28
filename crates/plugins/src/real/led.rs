@@ -486,7 +486,7 @@ impl<B: Boards> Plugin for RealLed<B> {
                     let shown = changed.clone();
                     let state = emulated.state(&format!("{unit}.{state}"));
                     let heard = state.and_then(|state| {
-                        state.subscribe(true, move |u| {
+                        state.subscribe(move |u| {
                             if let Some(data) = u.data {
                                 let _ = shown.send(Wake::Shown(unit, which, data.to_vec()));
                             }

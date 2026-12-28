@@ -448,7 +448,7 @@ impl Platform {
         };
         for proposed in &platform.proposed {
             let all = platform.clone();
-            proposed.subscribe(false, move |_| all.settle())?;
+            proposed.subscribe(move |_| all.settle())?;
         }
         Ok(platform)
     }
@@ -527,7 +527,7 @@ impl Srs {
         if let Some(bridge) = bridge.clone() {
             // What every plugin names, together.
             let all = ignored.clone();
-            ignored.subscribe(false, move |_| {
+            ignored.subscribe(move |_| {
                 let mut lines = Vec::new();
                 all.sources(|source| {
                     lines.extend(String::from_utf8_lossy(source.data).lines().map(String::from));
@@ -565,8 +565,8 @@ impl Srs {
         states.push(svc.state("game_version", MergeMode::Highest)?);
         // How games are to show, for the plugins of games: no game is told this as it is.
         states.push(svc.state("display", MergeMode::Keyed)?);
-        let hook_ready = svc.state("srs.hook.ready", MergeMode::Latest)?;
-        let file_written = svc.state("srs.file.written", MergeMode::Latest)?;
+        let hook_ready = svc.state("srs.hook.ready", MergeMode::Event)?;
+        let file_written = svc.state("srs.file.written", MergeMode::Event)?;
         let settings_declared = svc.state("srs.settings.declared", MergeMode::Latest)?;
         let settings_unused = svc.state("srs.settings.unused", MergeMode::Latest)?;
         let settings_dropped = svc.state("srs.settings.dropped", MergeMode::Latest)?;
@@ -576,7 +576,7 @@ impl Srs {
         for n in 1..=DIPSW {
             states.push(svc.state(&format!("dipsw.{n}"), MergeMode::Highest)?);
         }
-        svc.state("exit", MergeMode::Latest)?.subscribe(false, move |u| {
+        svc.state("exit", MergeMode::Event)?.subscribe(move |u| {
             let Some(data) = u.data else { return };
             let code = data.try_into().map_or(0, u32::from_le_bytes);
             match &core.exit {
@@ -646,7 +646,7 @@ mod tests {
     use bus::{Bus, Member};
 
     #[test]
-    fn hook_ready_sets_state_unconditionally_and_bridge_clears_on_stop() {
+    fn hook_ready_is_told_whoever_listens_and_bridge_clears_on_stop() {
         let dir = std::env::temp_dir().join(format!("srs_core_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let cfg = dir.join("srs.toml");
@@ -660,14 +660,21 @@ mod tests {
         ctx.instances.add([spec(bus::PluginOrder::builtin(0, 0), Arc::clone(&bridge))]);
         ctx.instances.configure_quietly(ctx);
 
-        // No subscriber is attached yet; hook_ready must still set the State unconditionally.
+        // Nobody listens yet, and nothing is kept of it for those that come later.
         bridge.hook_ready();
         let ready = match bus.service("srs").unwrap().member("srs.hook.ready").unwrap() {
             Member::State(s) => s,
             Member::Hook(_) => panic!("expected State"),
         };
         assert!(!ready.has_subscribers());
-        assert_eq!(ready.value_bytes().as_deref(), Some(&[][..]));
+        assert_eq!(ready.value_bytes(), None);
+        let watcher = bus.add_plugin("watcher", "watcher").unwrap();
+        let (told, heard) = std::sync::mpsc::channel();
+        let _sub = ready.subscribe(&watcher, Arc::new(move |_| _ = told.send(()))).unwrap();
+        watcher.flush();
+        assert!(heard.try_recv().is_err());
+        bridge.hook_ready();
+        heard.recv_timeout(std::time::Duration::from_secs(2)).unwrap();
 
         ctx.instances.stop_all(ctx);
         assert!(bridge.handles.lock().unwrap().is_none());

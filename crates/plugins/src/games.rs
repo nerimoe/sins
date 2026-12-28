@@ -967,14 +967,14 @@ fn describe(ctx: Ctx, cabinet: Cabinet) -> Result<()> {
                     _ => args.release(),
                 };
                 tell();
-                srs.state("display")?.subscribe(false, move |_| tell())
+                srs.state("display")?.subscribe(move |_| tell())
             })?;
         }
         Shows::D3d9 => {
             ctx.when(move |_, srs: Srs| {
                 let tell = move || _ = srs.set_d3d9_window(srs.display().ok().flatten().as_ref());
                 tell();
-                srs.state("display")?.subscribe(false, move |_| tell())
+                srs.state("display")?.subscribe(move |_| tell())
             })?;
         }
     }
@@ -1023,7 +1023,7 @@ impl Handles {
 fn follow<G: Game>(ctx: Ctx, io4: Io4, amdaemon: Amdaemon) -> Result<Wired> {
     let wired = Wired::default();
     let now = wired.clone();
-    amdaemon.0.state("settings")?.subscribe(true, move |settings| {
+    amdaemon.0.state("settings")?.subscribe(move |settings| {
         let settings = settings.value.and_then(|text| serde_json::from_slice::<Json>(text).ok());
         let wiring = settings.as_ref().map(Wiring::of);
         let mut now = now.lock().unwrap();
@@ -1221,7 +1221,7 @@ fn mai2_lamps(board: &Board, svc: &Export) -> Result<Vec<Subscription>> {
         .text("zh", "顶部灯", "1P 上方那盏灯的 R、G、B，然后是 2P 上方那盏。")
         .text("ja", "トップライト", "1P 上のライトの R、G、B、続いて 2P 上のライト。");
     svc.describe("led.billboard", &about)?;
-    outputs.push(board.io4.state("io4.unique.changed")?.subscribe(false, move |u| {
+    outputs.push(board.io4.state("io4.unique.changed")?.subscribe(move |u| {
         if let Some(&[_, _, r1, r2, g1, g2, b1, b2, ..]) = u.data {
             billboard.set(&[r1, g1, b1, r2, g2, b2]);
         }

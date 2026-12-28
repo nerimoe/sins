@@ -52,6 +52,8 @@ pub const MERGE_OR: u32 = 1;
 pub const MERGE_MAX: u32 = 2;
 pub const MERGE_LATEST: u32 = 3;
 pub const MERGE_KEYED: u32 = 4;
+/// An event: nothing is kept of what is set.
+pub const MERGE_EVENT: u32 = 5;
 
 /// Which kind of mirror answered, in a `DEVICE_MIRROR_EVENT`.
 pub const MIRROR_NONE: u32 = 0;
@@ -179,7 +181,6 @@ pub struct Api {
     pub state_sources: unsafe extern "C" fn(state: H, cb: Option<SourceFn>, user_data: *mut c_void),
     pub state_subscribe: unsafe extern "C" fn(
         state: H,
-        replay: i32,
         cb: Option<StateUpdateFn>,
         user_data: *mut c_void,
         drop_user_data: Option<DropFn>,
@@ -567,6 +568,7 @@ mod tests {
             ("MERGE_MAX", MERGE_MAX as i64, 2),
             ("MERGE_LATEST", MERGE_LATEST as i64, 3),
             ("MERGE_KEYED", MERGE_KEYED as i64, 4),
+            ("MERGE_EVENT", MERGE_EVENT as i64, 5),
             ("MIRROR_NONE", MIRROR_NONE as i64, 0),
             ("MIRROR_HID_READ", MIRROR_HID_READ as i64, 1),
             ("MIRROR_IOCTL", MIRROR_IOCTL as i64, 2),

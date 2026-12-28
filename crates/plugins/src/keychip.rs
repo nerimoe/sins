@@ -152,7 +152,7 @@ impl Plugin for Keychip {
         // The game may be another one from now on.
         for id in ["game_id", "platform_id"] {
             let (srs, settings, said) = (srs, Arc::clone(&settings), said.clone());
-            srs.interface.state(id)?.subscribe(false, move |_| {
+            srs.interface.state(id)?.subscribe(move |_| {
                 let _ = tell(&srs, &settings.lock().unwrap(), &said);
             })?;
         }

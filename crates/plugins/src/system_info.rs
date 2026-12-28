@@ -44,7 +44,7 @@ impl Plugin for SystemInfo {
     fn start(_ctx: Ctx, (): (), srs: Srs) -> Result<Self> {
         tell(&srs)?;
         let again = srs;
-        srs.interface.state("platform_id")?.subscribe(false, move |_| _ = tell(&again))?;
+        srs.interface.state("platform_id")?.subscribe(move |_| _ = tell(&again))?;
         Ok(Self)
     }
 }

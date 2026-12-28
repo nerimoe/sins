@@ -238,13 +238,14 @@ impl Nfc {
         self.interface.state("scan").map(Button)
     }
 
-    /// Fired on `START_POLLING` (`true`) and `STOP_POLLING` (`false`).
+    /// Whether the game looks for cards, now and whenever that changes: `START_POLLING` (`true`)
+    /// and `STOP_POLLING` (`false`).
     pub fn on_polling_changed(
         &self,
         f: impl Fn(bool) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.interface.state("nfc.polling.changed")?.subscribe(false, move |u| {
-            if let Some(&[on]) = u.data {
+        self.interface.state("nfc.polling.changed")?.subscribe(move |u| {
+            if let Some(&[on]) = u.value {
                 f(on != 0);
             }
         })
@@ -255,7 +256,7 @@ impl Nfc {
         &self,
         f: impl Fn(CardEvent) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.interface.state("nfc.card.read")?.subscribe(false, move |u| {
+        self.interface.state("nfc.card.read")?.subscribe(move |u| {
             if let Some(ev) = u.data.and_then(CardEvent::from_bytes) {
                 f(ev);
             }
@@ -267,7 +268,7 @@ impl Nfc {
         &self,
         f: impl Fn(CardEvent) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.interface.state("nfc.card.detected")?.subscribe(false, move |u| {
+        self.interface.state("nfc.card.detected")?.subscribe(move |u| {
             if let Some(ev) = u.data.and_then(CardEvent::from_bytes) {
                 f(ev);
             }
@@ -276,19 +277,20 @@ impl Nfc {
 
     /// Edge-triggered: fired when the card disappears from `CARD_DETECT`.
     pub fn on_card_removed(&self, f: impl Fn() + Send + Sync + 'static) -> Result<Subscription> {
-        self.interface.state("nfc.card.removed")?.subscribe(false, move |u| {
+        self.interface.state("nfc.card.removed")?.subscribe(move |u| {
             if u.data.is_some() {
                 f();
             }
         })
     }
 
+    /// The color that the reader shows, now and whenever the game sets another.
     pub fn on_led_changed(
         &self,
         f: impl Fn(u8, u8, u8) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.interface.state("nfc.led.changed")?.subscribe(false, move |u| {
-            if let Some(&[r, g, b]) = u.data {
+        self.interface.state("nfc.led.changed")?.subscribe(move |u| {
+            if let Some(&[r, g, b]) = u.value {
                 f(r, g, b);
             }
         })
@@ -390,23 +392,25 @@ impl Io4 {
         Ok(state)
     }
 
+    /// The outputs of the board as the game has set them last, now and whenever it sets them.
     pub fn on_gpio_changed(
         &self,
         f: impl Fn(&[u8]) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.interface.state("io4.gpio.changed")?.subscribe(false, move |u| {
-            if let Some(data) = u.data {
+        self.interface.state("io4.gpio.changed")?.subscribe(move |u| {
+            if let Some(data) = u.value {
                 f(data);
             }
         })
     }
 
+    /// The switches as the game reads them, now and whenever one changes.
     pub fn on_button_changed(
         &self,
         f: impl Fn([u16; 2]) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.interface.state("io4.button.changed")?.subscribe(false, move |u| {
-            if let Some(&[a, b, c, d]) = u.data {
+        self.interface.state("io4.button.changed")?.subscribe(move |u| {
+            if let Some(&[a, b, c, d]) = u.value {
                 f([u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d])]);
             }
         })
@@ -416,7 +420,7 @@ impl Io4 {
         &self,
         f: impl Fn(u8, u16, u16) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.interface.state("io4.coin.inserted")?.subscribe(false, move |u| {
+        self.interface.state("io4.coin.inserted")?.subscribe(move |u| {
             if let Some(&[chute, a, b, c, d]) = u.data {
                 f(chute, u16::from_le_bytes([a, b]), u16::from_le_bytes([c, d]));
             }
@@ -519,7 +523,7 @@ impl Vfd {
         &self,
         f: impl Fn(VfdState, &str) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.state("vfd.text.written")?.subscribe(false, move |u| {
+        self.state("vfd.text.written")?.subscribe(move |u| {
             if let Some((state, text)) = u.data.and_then(VfdState::split_from) {
                 f(state, &state.decode(text));
             }
@@ -531,8 +535,8 @@ impl Vfd {
         &self,
         f: impl Fn(VfdState) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.state("vfd.state.changed")?.subscribe(false, move |u| {
-            if let Some((state, _)) = u.data.and_then(VfdState::split_from) {
+        self.state("vfd.state.changed")?.subscribe(move |u| {
+            if let Some((state, _)) = u.value.and_then(VfdState::split_from) {
                 f(state);
             }
         })
@@ -552,8 +556,8 @@ impl Led15070 {
         board: u8,
         f: impl Fn(&[[u8; 4]]) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.state(&format!("{board}.gs"))?.subscribe(true, move |u| {
-            if let Some(leds) = u.data {
+        self.state(&format!("{board}.gs"))?.subscribe(move |u| {
+            if let Some(leds) = u.value {
                 f(leds.as_chunks().0);
             }
         })
@@ -569,8 +573,8 @@ impl Led15093 {
         board: u8,
         f: impl Fn(&[[u8; 3]]) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.state(&format!("{board}.lights"))?.subscribe(true, move |u| {
-            if let Some(leds) = u.data {
+        self.state(&format!("{board}.lights"))?.subscribe(move |u| {
+            if let Some(leds) = u.value {
                 f(leds.as_chunks().0);
             }
         })
@@ -598,14 +602,14 @@ impl Slider {
         self.state(&format!("cell.{cell}"))
     }
 
-    /// The slider shows new colors: B, R and G of each of its 31 LEDs, from the right, as the
-    /// game sends them.
+    /// The colors that the slider shows, now and whenever the game sends new ones: B, R and G of
+    /// each of its 31 LEDs, from the right, as the game sends them.
     pub fn on_lights(
         &self,
         f: impl Fn(&[[u8; 3]]) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.state("slider.lights")?.subscribe(false, move |u| {
-            if let Some(data) = u.data {
+        self.state("slider.lights")?.subscribe(move |u| {
+            if let Some(data) = u.value {
                 f(data.as_chunks().0);
             }
         })

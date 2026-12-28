@@ -315,7 +315,7 @@ impl Handlers {
         &self,
         f: impl Fn(CommandRecord<'_>) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.log.subscribe(false, move |u| {
+        self.log.subscribe(move |u| {
             let Some(data) = u.data else { return };
             if let Some(record) = CommandRecord::from_bytes(data) {
                 f(record);
@@ -609,7 +609,7 @@ impl Dispatcher {
     pub fn provide(ctx: Ctx, service: &str, names: &'static [(u32, &'static str)]) -> Result<Self> {
         let export = ctx.provide(service)?;
         let commands = export.exclusive_hook("commands")?;
-        let mirrored = export.state("mirror.commands", MergeMode::Latest)?;
+        let mirrored = export.state("mirror.commands", MergeMode::Event)?;
         let mirror_dropped = export.state("mirror.dropped", MergeMode::Latest)?;
         Ok(Self { ctx, export, commands, mirrored, mirror_dropped, names, wait: None })
     }
@@ -637,7 +637,7 @@ impl Dispatcher {
         let f = std::sync::Arc::new(f);
         let may = self.snapshot()?;
         let changed = f.clone();
-        let subscription = may.subscribe(false, move |u| {
+        let subscription = may.subscribe(move |u| {
             if let Some(data) = u.data {
                 changed(data.first().copied().unwrap_or(0) != 0);
             }
@@ -645,9 +645,9 @@ impl Dispatcher {
         let iface = self.export.as_interface();
         let again = self
             .export
-            .state(SNAPSHOT_REFRESH, MergeMode::Latest)
+            .state(SNAPSHOT_REFRESH, MergeMode::Event)
             .or_else(|_| iface.state(SNAPSHOT_REFRESH))?;
-        let refresh = again.subscribe(false, move |_| {
+        let refresh = again.subscribe(move |_| {
             f(may.value(|v| v.is_some_and(|v| v.first().is_some_and(|b| *b != 0))));
         })?;
         for answer in answers {

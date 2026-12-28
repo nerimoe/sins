@@ -136,7 +136,7 @@ class Bus {
     if (!state) {
       state = { value: null, event: null, sources: new Map(), listeners: new Set() };
       this.#states.set(id, state);
-      this.#send({ op: "subscribe", ids: [id], replay: true });
+      this.#send({ op: "subscribe", ids: [id] });
     }
     if (!state.listeners.has(f)) {
       state.listeners.add(f);
@@ -193,7 +193,7 @@ class Bus {
       this.#wait = 250;
       for (const state of this.#states.values()) this.#forget(state);
       const ids = [...this.#states.keys()];
-      if (ids.length) this.#send({ op: "subscribe", ids, replay: true });
+      if (ids.length) this.#send({ op: "subscribe", ids });
       this.#status(true);
       this.#fetchGraph();
     };
@@ -243,7 +243,7 @@ class Bus {
           this.#forget(state);
           if (!this.#members.has(id)) continue;
           this.#send({ op: "unsubscribe", ids: [id] });
-          this.#send({ op: "subscribe", ids: [id], replay: true });
+          this.#send({ op: "subscribe", ids: [id] });
         }
         for (const f of this.#graphListeners) f(graph);
         await new Promise((done) => setTimeout(done, 100));

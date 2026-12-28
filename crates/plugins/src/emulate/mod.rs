@@ -198,7 +198,7 @@ pub mod test {
                 interface
                     .state(member)
                     .unwrap()
-                    .subscribe(false, move |u| {
+                    .subscribe(move |u| {
                         if let Some(data) = u.data {
                             log.lock().unwrap().push((name.clone(), data.to_vec()));
                         }

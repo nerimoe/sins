@@ -194,7 +194,7 @@ fn what_srs_says_of_the_bus_is_written_as_the_sample_has_it() {
     let key = user.service("game").unwrap().state_as("btn\t1", "Key\\W").unwrap();
     key.set(&[1]);
     let used = user.service("raw").unwrap();
-    let _heard = used.state("switch.0.2").unwrap().subscribe(false, |_| {}).unwrap();
+    let _heard = used.state("switch.0.2").unwrap().subscribe(|_| {}).unwrap();
     used.hook("poll").unwrap().attach(|_| srs_plugin::Flow::Continue).unwrap();
     drop(pin);
 
@@ -273,6 +273,7 @@ fn the_numbers_of_the_bus_are_those_of_plugins() {
         (bus::MergeMode::Max, abi::MERGE_MAX),
         (bus::MergeMode::Latest, abi::MERGE_LATEST),
         (bus::MergeMode::Keyed, abi::MERGE_KEYED),
+        (bus::MergeMode::Event, abi::MERGE_EVENT),
     ];
     assert!(merges.iter().all(|(bus, plugins)| *bus as u32 == *plugins));
 }

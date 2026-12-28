@@ -242,7 +242,7 @@ impl Plugin for RealIo4 {
 
         let inputs: Arc<Mutex<Option<Inputs>>> = Arc::default();
         let turned = inputs.clone();
-        io4.interface.state("active_low")?.subscribe(false, move |_| {
+        io4.interface.state("active_low")?.subscribe(move |_| {
             if let Some(inputs) = turned.lock().unwrap().as_mut() {
                 inputs.turned();
             }
@@ -251,7 +251,7 @@ impl Plugin for RealIo4 {
         let outputs = Arc::new(Outputs::default());
         for (which, (state, _)) in OUTPUTS.into_iter().enumerate() {
             let outputs = outputs.clone();
-            io4.interface.state(state)?.subscribe(false, move |u| {
+            io4.interface.state(state)?.subscribe(move |u| {
                 if let Some(data) = u.data {
                     outputs.set(which, data);
                 }

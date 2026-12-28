@@ -18,7 +18,7 @@ pub const FUNCTIONS: [(&str, u64); 45] = [
     ("state_release", 0xdc4de30b12d92311),
     ("state_value", 0x37769ee24e94e526),
     ("state_sources", 0x322c38a544864681),
-    ("state_subscribe", 0xc9de4a477b7e09f1),
+    ("state_subscribe", 0x3b4a361ad8d47570),
     ("state_has_subscribers", 0x712dac1bf8fe409b),
     ("state_unsubscribe", 0x04949c6948da9eda),
     ("subscription_feeds", 0xf4c1b3edf3b38bcf),

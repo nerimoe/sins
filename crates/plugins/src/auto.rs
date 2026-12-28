@@ -77,13 +77,13 @@ impl Plugin for Auto {
             kept: Mutex::default(),
         });
         let told = writer.clone();
-        srs.state("srs.settings.declared")?.subscribe(true, move |u| {
+        srs.state("srs.settings.declared")?.subscribe(move |u| {
             if let Some(data) = u.data {
                 told.declared(Some(data));
             }
         })?;
         // A folder that has no config gets one when a game is known to be there.
-        srs.state("game")?.subscribe(true, move |_| writer.declared(None))?;
+        srs.state("game")?.subscribe(move |_| writer.declared(None))?;
         Ok(Self)
     }
 
@@ -1143,7 +1143,6 @@ mod tests {
             .unwrap()
             .subscribe(
                 &watcher,
-                false,
                 std::sync::Arc::new(move |_| {
                     let _ = tx.send(());
                 }),

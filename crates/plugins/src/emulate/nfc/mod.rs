@@ -420,8 +420,8 @@ impl Emulator for NfcReader {
                 ),
         )?;
         let polling_changed = svc.state("nfc.polling.changed", MergeMode::Latest)?;
-        let card_detected = svc.state("nfc.card.detected", MergeMode::Latest)?;
-        let card_removed = svc.state("nfc.card.removed", MergeMode::Latest)?;
+        let card_detected = svc.state("nfc.card.detected", MergeMode::Event)?;
+        let card_removed = svc.state("nfc.card.removed", MergeMode::Event)?;
         for st in [&cards, &scan, &polling_changed, &card_detected, &card_removed] {
             commands.refresh_on(st)?;
         }
@@ -447,10 +447,10 @@ impl Emulator for NfcReader {
             polling_changed,
             card_detected,
             card_removed,
-            card_read: svc.state("nfc.card.read", MergeMode::Latest)?,
+            card_read: svc.state("nfc.card.read", MergeMode::Event)?,
             led_changed: svc.state("nfc.led.changed", MergeMode::Latest)?,
             led_thinca: svc.state("nfc.led.thinca", MergeMode::Latest)?,
-            to_normal_mode: svc.state("nfc.mode.normal", MergeMode::Latest)?,
+            to_normal_mode: svc.state("nfc.mode.normal", MergeMode::Event)?,
         };
         handle_state(commands, reader, Reader::handle)?;
         snapshots.publish();
@@ -515,6 +515,12 @@ mod tests {
         assert_eq!(run(&rig, 0, 0x42, &[]), Some((0, vec![0])));
 
         let events = rig.recorded(&log);
+        // Whoever comes now hears what is so, and nothing of what has happened.
+        let late = rig.record(
+            "nfc",
+            &["nfc.polling.changed", "nfc.card.detected", "nfc.card.removed", "nfc.card.read"],
+        );
+        assert_eq!(rig.recorded(&late), [("nfc.polling.changed".to_string(), vec![1])]);
         let names: Vec<_> = events.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(
             names,

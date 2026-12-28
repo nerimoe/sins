@@ -422,8 +422,8 @@ fn run<P: Plugin>(ctx: Ctx, game: Game) -> Result<()> {
         let (wanted, written_id) = (srs.state("platform.game")?, srs.state("platform.game_id")?);
         let again = told.clone();
         let changes = [
-            wanted.subscribe(false, move |_| told.settle())?,
-            written_id.subscribe(false, move |_| again.settle())?,
+            wanted.subscribe(move |_| told.settle())?,
+            written_id.subscribe(move |_| again.settle())?,
         ];
         with.taking.lock().unwrap().srs = Some(OfSrs {
             wanted,

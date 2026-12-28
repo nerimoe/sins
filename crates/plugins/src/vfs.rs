@@ -257,7 +257,7 @@ impl Plugin for Vfs {
         let at_start = shared.clone();
         srs.on_handshake(move || at_start.make_folders())?;
         let again = shared.clone();
-        srs.interface.state("game_id")?.subscribe(false, move |_| _ = again.tell_functions())?;
+        srs.interface.state("game_id")?.subscribe(move |_| _ = again.tell_functions())?;
         Ok(Self(shared))
     }
 

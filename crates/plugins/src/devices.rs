@@ -332,7 +332,7 @@ impl Plugin for DeviceTable {
         table.lock().unwrap().offer();
         // The plugin of the game may declare its devices at any time.
         let (declared, known) = (declare.clone(), table.clone());
-        declare.subscribe(false, move |_| {
+        declare.subscribe(move |_| {
             describe(ctx, &declared);
             known.lock().unwrap().offer();
         })?;

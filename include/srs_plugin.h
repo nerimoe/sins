@@ -64,6 +64,8 @@
 #define SRS_MERGE_MAX     2
 #define SRS_MERGE_LATEST  3
 #define SRS_MERGE_KEYED   4
+/* An event: nothing is kept of what is set, so the state has no value and no sources */
+#define SRS_MERGE_EVENT   5
 
 /* Single-chain hook flow & outcome flags */
 #define SRS_HOOK_CONTINUE 0
@@ -233,7 +235,7 @@ struct srs_api {
     int32_t (*state_value)(srs_state *, srs_value_fn, void *user_data);
     void (*state_sources)(srs_state *, srs_source_fn, void *user_data);
     srs_subscription *(*state_subscribe)(
-            srs_state *, int32_t replay, srs_state_update_fn, void *user_data,
+            srs_state *, srs_state_update_fn, void *user_data,
             srs_drop_fn drop_user_data);
     int32_t (*state_has_subscribers)(srs_state *);
     void (*state_unsubscribe)(srs_subscription *);
@@ -381,15 +383,17 @@ static inline void srs_state_sources(srs_state *state, srs_source_fn callback, v
     srs_plugin_api->state_sources(state, callback, user_data);
 }
 
-/* Subscribes to asynchronous updates on `state` (`replay != 0` first replays existing sources).
+/* Subscribes to asynchronous updates on `state`: first what there is now, one update per source
+   that has set something, then every set and release. An event (SRS_MERGE_EVENT) keeps nothing,
+   so of one those are heard that happen from then on.
    `drop_user_data` (optional, may be NULL) is called once when the subscription ends
    (`srs_state_unsubscribe` or plugin stop), after no callback can still run. */
 static inline srs_subscription *srs_state_subscribe(
-        srs_state *state, int replay, srs_state_update_fn callback, void *user_data,
+        srs_state *state, srs_state_update_fn callback, void *user_data,
         srs_drop_fn drop_user_data)
 {
     return srs_plugin_api->state_subscribe(
-            state, replay != 0, callback, user_data, drop_user_data);
+            state, callback, user_data, drop_user_data);
 }
 
 static inline int srs_state_has_subscribers(srs_state *state)
@@ -1274,7 +1278,7 @@ static inline HRESULT srs_device_mirror(
     X(state_release, 0xdc4de30b12d92311ULL) \
     X(state_value, 0x37769ee24e94e526ULL) \
     X(state_sources, 0x322c38a544864681ULL) \
-    X(state_subscribe, 0xc9de4a477b7e09f1ULL) \
+    X(state_subscribe, 0x3b4a361ad8d47570ULL) \
     X(state_has_subscribers, 0x712dac1bf8fe409bULL) \
     X(state_unsubscribe, 0x04949c6948da9edaULL) \
     X(subscription_feeds, 0xf4c1b3edf3b38bcfULL) \

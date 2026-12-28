@@ -114,7 +114,7 @@ impl Srs {
         f: impl Fn(Vec<Updatable>) + Send + Sync + 'static,
     ) -> Result<Subscription> {
         let srs = *self;
-        self.interface.state("srs.plugins.updatable")?.subscribe(true, move |_| {
+        self.interface.state("srs.plugins.updatable")?.subscribe(move |_| {
             f(srs.updatable().unwrap_or_default());
         })
     }
@@ -138,7 +138,7 @@ impl Srs {
 
     /// Fired when a process with the hook has read its settings.
     pub fn on_hook_ready(&self, f: impl Fn() + Send + Sync + 'static) -> Result<Subscription> {
-        self.interface.state("srs.hook.ready")?.subscribe(false, move |u| {
+        self.interface.state("srs.hook.ready")?.subscribe(move |u| {
             if u.data.is_some() {
                 f();
             }
@@ -246,7 +246,7 @@ impl Srs {
         &self,
         f: impl Fn(&str) + Send + Sync + 'static,
     ) -> Result<Subscription> {
-        self.interface.state("srs.file.written")?.subscribe(false, move |u| {
+        self.interface.state("srs.file.written")?.subscribe(move |u| {
             if let Some(path) = u.data.and_then(|data| std::str::from_utf8(data).ok()) {
                 f(path);
             }

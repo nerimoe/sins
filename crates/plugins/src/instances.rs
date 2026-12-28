@@ -1825,7 +1825,7 @@ mod tests {
             add(c, None, |reg| {
                 reg.name(name).provides(name);
                 reg.on_init(move |ctx| {
-                    ctx.provide(name)?.state("event", srs_plugin::MergeMode::Latest).map(|_| ())
+                    ctx.provide(name)?.state("event", srs_plugin::MergeMode::Event).map(|_| ())
                 });
             });
         }
@@ -1840,7 +1840,7 @@ mod tests {
                         events.lock().unwrap().push(format!("+{what}"));
                         let gone = events.clone();
                         ctx.on_stop(move || gone.lock().unwrap().push(format!("-{what}")));
-                        svc.state("event")?.subscribe(false, |_| {})?;
+                        svc.state("event")?.subscribe(|_| {})?;
                         Ok(())
                     }
                 };
@@ -1931,7 +1931,7 @@ mod tests {
         c.instances.settle(c);
         let (svc, commands) = rx.recv().unwrap();
         let (hook, event) =
-            (svc.hook("hook").unwrap(), svc.state("event", srs_plugin::MergeMode::Latest).unwrap());
+            (svc.hook("hook").unwrap(), svc.state("event", srs_plugin::MergeMode::Event).unwrap());
         let state = svc.state("state", srs_plugin::MergeMode::Highest).unwrap();
         t.bus.test_device_with("dev", bus::Transport::Ioctl { path: "x".into() });
 
@@ -1969,7 +1969,7 @@ mod tests {
                     hook_state.set(&[3]);
                     Flow::Stop
                 })?;
-                svc.state("event")?.subscribe(false, move |u| {
+                svc.state("event")?.subscribe(move |u| {
                     if u.data.is_some() {
                         seen();
                     }

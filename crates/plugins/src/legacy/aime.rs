@@ -143,7 +143,7 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
     if io.has("vfd_set_text") || io.has("vfd_set_state") {
         ctx.when_service("vfd", move |_, vfd| {
             let text_io = io.clone();
-            vfd.state("vfd.text.written")?.subscribe(false, move |u| {
+            vfd.state("vfd.text.written")?.subscribe(move |u| {
                 let Some(data) = u.data else { return };
                 if let Some((state, text)) = VfdState::split_from(data) {
                     let args = &mut [
@@ -155,7 +155,7 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
                 }
             })?;
             let io = io.clone();
-            vfd.state("vfd.state.changed")?.subscribe(false, move |u| {
+            vfd.state("vfd.state.changed")?.subscribe(move |u| {
                 let Some(data) = u.data else { return };
                 if let Some((state, _)) = VfdState::split_from(data) {
                     io.call("vfd_set_state", &mut [Arg::In(state.as_bytes())]);

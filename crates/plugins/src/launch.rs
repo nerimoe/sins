@@ -322,8 +322,8 @@ impl Plugin for Launch {
     fn start(ctx: Ctx, settings: Settings, srs: Srs) -> Result<Self> {
         let svc = ctx.provide("launch")?;
         let states = (
-            svc.state("launch.process.started", MergeMode::Latest)?,
-            svc.state("launch.process.exited", MergeMode::Latest)?,
+            svc.state("launch.process.started", MergeMode::Event)?,
+            svc.state("launch.process.exited", MergeMode::Event)?,
         );
         let programs = svc.state("programs", MergeMode::Latest)?;
         // Nothing, until it knows: it says so from the start, not only once its thread gets to it.
