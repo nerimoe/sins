@@ -15,6 +15,8 @@ const IOCTL_HID_GET_PRODUCT_STRING: u32 = (0x0B << 16) | (111 << 2) | 2;
 /// See [`builtin::Io4::POLL`].
 const OP_POLL: u32 = builtin::Io4::POLL;
 
+/// What the group of the switches of the board is called.
+const SWITCHES: &[(&str, &str)] = &[("en", "Switches"), ("zh", "开关引脚"), ("ja", "スイッチ")];
 const MANUFACTURER: &str = "SEGA";
 const PRODUCT: &str = concat!(
     "I/O CONTROL BD;",
@@ -170,7 +172,7 @@ impl Emulator for Io4Board {
                     &Control::button()
                         .advanced()
                         .group("switches")
-                        .group_texts(&[("en", "Switches"), ("zh", "开关引脚"), ("ja", "スイッチ")])
+                        .group_texts(SWITCHES)
                         .order((group * 16 + bit) as u16)
                         .text("en", &format!("Switch {group}.{bit}"), ""),
                 )?;
@@ -223,14 +225,16 @@ impl Emulator for Io4Board {
         commands.refresh_after(&coins_added)?;
         iface.describe(
             "coin",
+            // The board counts the coins of a switch of its own, which is one of its switches
+            // here: what it is on a cabinet is for `cabinet/io` to say.
             &Control::button()
                 .advanced()
-                .group("cabinet")
-                .group_texts(&[("en", "Cabinet"), ("zh", "机台"), ("ja", "筐体")])
-                .order(2)
-                .text("en", "Insert coin", "")
-                .text("zh", "投币", "")
-                .text("ja", "コイン投入", ""),
+                .group("switches")
+                .group_texts(SWITCHES)
+                .order(32)
+                .text("en", "Coin switch", "")
+                .text("zh", "投币开关", "")
+                .text("ja", "コインスイッチ", ""),
         )?;
 
         let mut adcs = Vec::with_capacity(8);
