@@ -260,16 +260,11 @@ impl Game {
     }
 }
 
-/// The service that a plugin of a game has while the game is its own: what is started as the
-/// plugin runs while it is there.
-fn gate(plugin: &str) -> String {
-    format!("{plugin}.on")
-}
-
 /// Tells srs about the plugin of a game, see [`crate::plugin::register`].
 pub(crate) fn register<P: Plugin>(reg: &mut Registrar<'_>, game: Game) {
-    // It opens and takes back this one itself.
-    reg.provides(format!("{}.*", P::NAME));
+    // The service of the game, which is there while the game is the plugin's own: what the
+    // plugin does, and what others do for this game only, runs while it is there.
+    reg.provides(game.family);
     // Its settings count from the start, and are in the config once the game is its own.
     for mut setting in P::Config::describe() {
         setting.about.level = Level::Hidden;
@@ -300,8 +295,8 @@ struct OfLaunch {
 struct Taking<P> {
     srs: Option<OfSrs>,
     launch: Option<OfLaunch>,
-    /// Open while the game is its own.
-    gate: Option<Export>,
+    /// The service of the game, open while the game is its own.
+    game: Option<Export>,
     /// What it tells of the game, and for which folder and places.
     seen: Option<(Option<PathBuf>, Vec<PathBuf>, Seen)>,
     /// What it has said of the game in the log last.
@@ -328,23 +323,28 @@ impl<P: Plugin> Part<P> {
         let places = taking.launch.as_ref().map(|l| l.places.clone()).unwrap_or_default();
         let dir = self.game.find(&places);
         let wanted = taking.srs.as_ref().map(|srs| text(&srs.wanted));
-        let ours = match wanted.as_deref() {
+        let wanted = match wanted.as_deref() {
             // Without `srs` there is nobody to ask.
             None => false,
             Some("") => dir.is_some(),
             Some(family) => family == self.game.family,
         };
-        match (ours, taking.gate.take()) {
+        match (wanted, taking.game.take()) {
             (true, None) => {
                 let _ = self.ctx.describe_settings(&P::Config::describe());
-                taking.gate = self.ctx.provide(&gate(P::NAME)).ok();
+                taking.game = self.ctx.provide(self.game.family).ok();
+                // Another plugin has the game.
+                if taking.game.is_none() {
+                    let _ = self.ctx.describe_settings(&[]);
+                }
             }
             (false, Some(open)) => {
                 let _ = open.withdraw();
                 let _ = self.ctx.describe_settings(&[]);
             }
-            (_, gate) => taking.gate = gate,
+            (_, game) => taking.game = game,
         }
+        let ours = taking.game.is_some();
         if !ours {
             (taking.seen, taking.logged) = (None, None);
         } else if taking.logged.is_none()
@@ -396,7 +396,7 @@ fn run<P: Plugin>(ctx: Ctx, game: Game) -> Result<()> {
         taking: Mutex::new(Taking {
             srs: None,
             launch: None,
-            gate: None,
+            game: None,
             seen: None,
             logged: None,
             running: None,
@@ -406,7 +406,7 @@ fn run<P: Plugin>(ctx: Ctx, game: Game) -> Result<()> {
     let last = part.clone();
     ctx.on_stop(move || {
         let mut taking = last.taking.lock().unwrap();
-        (taking.srs, taking.launch, taking.gate) = (None, None, None);
+        (taking.srs, taking.launch, taking.game) = (None, None, None);
         drop(taking.running.take());
     });
 
@@ -451,9 +451,8 @@ fn run<P: Plugin>(ctx: Ctx, game: Game) -> Result<()> {
     })?;
 
     // What the plugin itself does, while the game is its own.
-    let mut names = vec![gate(P::NAME)];
-    names.extend(P::Uses::names().iter().map(|name| name.to_string()));
-    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut names = vec![game.family];
+    names.extend(P::Uses::names());
     let with = part.clone();
     ctx.when_names(&names, move |ctx| {
         let gone = with.clone();

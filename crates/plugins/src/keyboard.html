@@ -114,7 +114,11 @@ const sign = (key) => SIGNS[key] ?? key;
 const short = (key) => SIGNS[key] ?? SHORT[key] ?? key.replace(/^Numpad/, "N");
 const nameOf = (id) => say(bus.member(id)?.control?.texts) || id;
 const kindOf = (id) => bus.member(id)?.control?.kind;
-const serviceOf = (id) => bus.member(id)?.service ?? id.split(".")[0];
+// The services that have the controls of a cabinet that is drawn, each with that drawing: a game
+// has them in one service for each device that they are on.
+let games = new Map();
+/** What a control is listed under: its cabinet, or else its service. */
+const under = (m) => games.get(m.service)?.id ?? m.service;
 /** What the control is another name of, and that of what, to where the value is. */
 function leads(id) {
   const way = [];
@@ -192,7 +196,8 @@ function give(id, key) {
   // What is the default anyway is not written.
   const value = key === preset(id) ? null : key;
   if (value !== null || one?.set) set({ [id]: value });
-  const others = key ? bindable().filter((m) => m.id !== id && m.service === serviceOf(id) && bound(m.id) === key) : [];
+  const here = bus.member(id);
+  const others = key && here ? bindable().filter((m) => m.id !== id && under(m) === under(here) && bound(m.id) === key) : [];
   if (others.length) tell(`${sign(key)} ${t("also")} ${others.map((m) => nameOf(m.id)).join(", ")}`, "warn");
   else tell(t("saved"));
 }
@@ -322,8 +327,9 @@ function build(panels) {
     if (width && height) root.setAttribute("viewBox", `${x - 6} ${y - 6} ${width + 12} ${height + 12}`);
   }
 
-  const games = new Set(panels.flatMap((p) => p.shapes.map((s) => s.control?.split(".")[0]).filter(Boolean)));
-  const title = (service) => say(panels.find((p) => p.shapes.some((s) => s.control?.startsWith(`${service}.`)))?.texts);
+  games = new Map(panels.flatMap((p) => p.shapes.map((s) => [bus.member(s.control)?.service, p])).filter(([service]) => service));
+  const drawn = new Set([...games.values()].map((p) => p.id));
+  const title = (name) => (drawn.has(name) ? say(panels.find((p) => p.id === name).texts) : "");
   const row = (m) => {
     const cap = el("button", { type: "button", class: "cap" });
     const spot = { ids: [m.id], node: cap, write: (keys) => { cap.textContent = keys.map(sign).join(" ") || "–"; } };
@@ -335,7 +341,7 @@ function build(panels) {
       el("span", { class: "what", title: m.id }, el("span", { class: "name" }, nameOf(m.id)), to ? el("span", { class: "to", title: to }, to) : ""),
       cap);
   };
-  // The controls of a service in the groups that it has them in, each in its order.
+  // The controls of a cabinet or of a service in the groups that it has them in, each in its order.
   const group = (service, some) => {
     some.sort((a, b) => a.control.order - b.control.order || a.id.localeCompare(b.id));
     const groups = [...new Set(some.map((m) => m.control.group))];
@@ -349,9 +355,9 @@ function build(panels) {
     ];
   };
   const first = (m) => (games.has(m.service) || m.service === "nfc") && m.control.level === "normal";
-  const by = (some) => [...new Set(some.map((m) => m.service))]
-    .sort((a, b) => games.has(b) - games.has(a) || a.localeCompare(b))
-    .flatMap((service) => group(service, some.filter((m) => m.service === service)));
+  const by = (some) => [...new Set(some.map(under))]
+    .sort((a, b) => drawn.has(b) - drawn.has(a) || a.localeCompare(b))
+    .flatMap((name) => group(name, some.filter((m) => under(m) === name)));
   const rest = members.filter((m) => !first(m));
   const open = $("more")?.open;
   $("lists").replaceChildren(

@@ -8,7 +8,8 @@ export!(TestGame);
 
 impl Plugin for TestGame {
     const NAME: &'static str = "test_game";
-    const PROVIDES: &'static [&'static str] = &["new_game"];
+    // Next to the service of the game itself (`new_game`), which comes with `GAME`.
+    const PROVIDES: &'static [&'static str] = &["new_game.pad"];
     const GAME: Option<Game> = Some(Game {
         family: "new_game",
         ids: &["SDXX", "SDXY"],
@@ -22,7 +23,7 @@ impl Plugin for TestGame {
     type Uses = ();
 
     fn start(ctx: Ctx, (): (), (): ()) -> Result<Self> {
-        let svc = ctx.provide("new_game")?;
+        let svc = ctx.provide("new_game.pad")?;
         svc.state("here", MergeMode::Highest)?.set(b"yes");
         Ok(Self)
     }

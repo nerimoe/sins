@@ -40,7 +40,7 @@ pub fn mai2() -> String {
                 "path": arc(center, [140.0, 178.0], middle - 18.0, middle + 18.0),
                 "middle": [center[0] + 159.0 * sin, center[1] - 159.0 * cos],
                 "label": (button + 1).to_string(),
-                "control": format!("mai2.p{}_button{}", player + 1, button + 1),
+                "control": format!("mai2.io4.p{}_button{}", player + 1, button + 1),
                 "light": {
                     "state": "led15070.led15070.gs.updated",
                     "when": [0, player],
@@ -52,7 +52,7 @@ pub fn mai2() -> String {
             "rect": [center[0] - 45.0, 385, 90, 26],
             "round": 6,
             "label": "SELECT",
-            "control": format!("mai2.p{}_select", player + 1),
+            "control": format!("mai2.io4.p{}_select", player + 1),
         }));
     }
     panel("mai2", ["maimai DX", "舞萌 DX", "maimai でらっくす"], [800, 420], shapes)
@@ -67,7 +67,7 @@ pub fn mu3() -> String {
                 "rect": [x + n * 90, 190, 80, 60],
                 "round": 8,
                 "label": (n + 1).to_string(),
-                "control": format!("mu3.{side}{}", n + 1),
+                "control": format!("mu3.io4.{side}{}", n + 1),
             }));
         }
     }
@@ -75,14 +75,14 @@ pub fn mu3() -> String {
         shapes.push(json!({
             "rect": [wall, 60, 40, 200],
             "round": 6,
-            "control": format!("mu3.{side}_side"),
+            "control": format!("mu3.io4.{side}_side"),
         }));
         shapes.push(json!({
             "circle": [menu, 140, 20],
-            "control": format!("mu3.{side}_menu"),
+            "control": format!("mu3.io4.{side}_menu"),
         }));
     }
-    shapes.push(json!({ "rect": [200, 80, 400, 30], "round": 15, "control": "mu3.lever" }));
+    shapes.push(json!({ "rect": [200, 80, 400, 30], "round": 15, "control": "mu3.io4.lever" }));
     panel("mu3", ["O.N.G.E.K.I.", "音击", "オンゲキ"], [800, 280], shapes)
 }
 
@@ -93,7 +93,7 @@ fn beams(service: &str, x: u32, width: u32, bottom: u32) -> impl Iterator<Item =
             "rect": [x, bottom - 16 - n * 22, width, 14],
             "round": 7,
             "label": (n + 1).to_string(),
-            "control": format!("{service}.ir{}", n + 1),
+            "control": format!("{service}.io4.ir{}", n + 1),
         })
     })
 }

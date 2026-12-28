@@ -33,7 +33,7 @@ srs.exe 总线 (bus)，以下每一行都是平级的插件，彼此只通过服
 内核 `bus` 保持完全的语义无关，只围绕 **Member / Ref / Connection / Value** 四要素组织服务成员，并只提供 **`State`** 与 **`Hook`** 两种原语（原 `Event` 已并入 `State` 并移除）：
 
 1. **`Member`**（`State` / `Hook`）：挂载在服务的 `Interface` 上，可附带由服务提供方写入的不透明描述字节（`descriptor`）；总线原样存储与返回，不解析其内容。SDK 使用紧凑二进制 `Control`（`SRSC\x01`）在描述字节中编码控件类型（`Button` / `Pressure` / `Axis` / `Analog`）、可见层级（`Normal` / `Advanced` / `Hidden`）、分组、排序与多语言文本。
-2. **`Ref`**：把本服务的 `State` 成员指向另一个服务的 `State`（替代旧的回调转发与代码编解码），由创建者附带内核执行的**声明式 `RefTransform`**：`Identity`（透传）、`BitRemap`（按位重映射表；内置插件目前不用，按键一律逐键写）、`IntConvert`（带偏移与反转的 `i16` ↔ `u16` 整数转换，用于 `mu3.lever` ↔ `io4.adc.0`）。写入时 `encode`，读取、`sources`、`value` 与订阅更新时 `decode`，始终保留原始调用方身份、优先级与连接标签。
+2. **`Ref`**：把本服务的 `State` 成员指向另一个服务的 `State`（替代旧的回调转发与代码编解码），由创建者附带内核执行的**声明式 `RefTransform`**：`Identity`（透传）、`BitRemap`（按位重映射表；内置插件目前不用，按键一律逐键写）、`IntConvert`（带偏移与反转的 `i16` ↔ `u16` 整数转换，用于 `mu3.io4.lever` ↔ `io4.adc.0`）。写入时 `encode`，读取、`sources`、`value` 与订阅更新时 `decode`，始终保留原始调用方身份、优先级与连接标签。
 3. **`Connection`**：插件通过 `Interface::state_as(member, label)` 获取带标签句柄时立即登记在总线上，记录 `(plugin, via service.member, label)`，丢弃最后一份克隆即自动关闭连接并撤回其源。`Interface::state(member)` 则是插件自己在该成员上的共享句柄：多次获取都是同一个句柄，仅在首次 `set()` 时惰性连接（只读或订阅不建立连接），也不因句柄 `drop` 关闭，直到插件或 `when` 作用域停止；`release()` 撤回当前源并通知订阅者但保持句柄可用。
 4. **`Sources` 与同步 `Value`**：`State` 在内核中按连接保存各源 `(plugin_id, plugin_name, label, data, rev, changed_rev)`（`changed_rev` 记录该源数据最后真正变化的版本），并按服务提供方在创建 `State` 时选定（随后固定）的 **`MergeMode`** 在内核内同步计算并缓存合并结果 `value`：
    - **`Highest`**（默认）：按 `PluginOrder` 取最高优先级、同插件取最新连接；用于配置与fallback。
@@ -53,7 +53,7 @@ srs.exe 总线 (bus)，以下每一行都是平级的插件，彼此只通过服
 
 总线可以让一个 `State` 不采用某个来源：规则是“状态名 + 插件名 + 可选的标签”（`Bus::set_ignored`）。被规则命中的连接照常可以 `set`，值也留着，但对合并结果、订阅者、`sources()` 和镜像应答都如同它已经 `release`；规则撤掉时如同它刚刚 `set`。总线只做这一件事，不知道状态是什么，也不知道为什么不要这个来源。
 
-- **按最终状态生效**：规则里的名字是引用时，命中的是它指向的那个状态，所以来源不论用哪个名字写入都算（`chusan.test` 与 `io4.test` 是同一个）。规则写的名字还不存在时，等它出现的那一刻起生效。
+- **按最终状态生效**：规则里的名字是引用时，命中的是它指向的那个状态，所以来源不论用哪个名字写入都算（`chusan.io4.test` 与 `io4.test` 是同一个）。规则写的名字还不存在时，等它出现的那一刻起生效。
 - **规则是一张表**：`srs` 服务的 `ignored` 状态，每行 `<状态> <插件> [<标签>]`，所有插件写的行合在一起、立即生效；`[srs] ignore` 是玩家写的那一份。
 - **看得见**：`srs.exe --describe` 在被命中的来源后标 `(ignored)`，日志在命中和恢复时各记一行。
 - **粒度是状态**：每个按键、`test`、`service`、`coin` 各是单独的状态，`legacy` 也逐键写（`srs_sega::Buttons`），所以任何来源的任何一个键都可以单独不采用。
@@ -166,7 +166,7 @@ srs.exe 总线 (bus)，以下每一行都是平级的插件，彼此只通过服
 | **`frame.*`（8 个）** | `provides = ["frame.<dev>"]`, `uses = ["devices", "raw.<dev>"]` | 申请 `raw.<dev>` 列出的这一类全部设备，在字节与命令之间转换。机台没有这一类设备、或玩家把它们都留给了游戏时，`raw.<dev>` 不存在，本插件连同其上的 `mux.*`、`emulate.*` 和所有依赖该设备服务的插件都不运行。`nusec`、`hwmon` 没有帧，原样转发 |
 | **`mux.*`（8 个）** | `provides = ["mux.<dev>"]`, `uses = ["frame.<dev>"]` | 同一份实现，把命令分给任意多个插件 |
 | **`emulate.*`（8 个）** | `provides = ["<dev>"]`, `uses = ["mux.<dev>"]` | 内置处理器，管理 `[emulate.<dev>.*]` 配置并提供简单抽象 |
-| **`game.*`（4 个）** | `provides = ["<game>", "game.<game>.*"]` | `game.mai2`、`game.mu3`、`game.chusan`、`game.chuni`：机台知识。四个都在运行，各自判断游戏是不是自己的，不是就待命（公共部分在 `srs_plugin::game`，第三方游戏插件用 `Plugin::GAME` 得到同样的行为）：`[srs.platform] game` 写了游戏族时，那一族的插件干活，其余不干，谁都不看文件；没写时，在 `launch` 的 `places` 里找到自己 exe 的那个干活。干活期间它打开自己的服务 `game.<game>.on`，其余的事都在依赖这个服务的部分里做，所以不再干活时全部自动收回；它向 `srs` 提议游戏族、ID（游戏自己的文件 → `amfs` 里的 ICF → 默认 ID，最后一种是猜的，日志说明）、平台和版本，向 `launch` 给出 exe 名和参数，自己的设置也只在这时写进配置。用哪个游戏插件和游戏 ID 互不决定，插件不因为 ID 不在自己的列表里而拒绝。干活时：给机台的输入起名字（硬件地址 → 名字），包括 `test`、`service`、脉冲 `coin`、摇杆、滑条的列，不碰键盘；把灯板、滑条等设备声明给 `devices`，DIP 开关交给 `srs`，给 amdaemon 的文件清单和改动交给 `amdaemon`，游戏本体要不要 hook 交给 `launch`。`[game.chusan] cabinet = "sp" / "cvt"` 决定其中的差别 |
+| **`game.*`（4 个）** | `provides = ["<game>", "<game>.*"]` | `game.mai2`、`game.mu3`、`game.chusan`、`game.chuni`：机台知识。四个都在运行，各自判断游戏是不是自己的，不是就待命（公共部分在 `srs_plugin::game`，第三方游戏插件用 `Plugin::GAME` 得到同样的行为）：`[srs.platform] game` 写了游戏族时，那一族的插件干活，其余不干，谁都不看文件；没写时，在 `launch` 的 `places` 里找到自己 exe 的那个干活。干活期间它打开以游戏族命名的服务（`mai2`、`chusan` 等，没有成员，存在即表示“游戏是这个”），其余的事都在依赖这个服务的部分里做，所以不再干活时全部自动收回，只为某个游戏工作的其他插件也依赖它；它向 `srs` 提议游戏族、ID（游戏自己的文件 → `amfs` 里的 ICF → 默认 ID，最后一种是猜的，日志说明）、平台和版本，向 `launch` 给出 exe 名和参数，自己的设置也只在这时写进配置。用哪个游戏插件和游戏 ID 互不决定，插件不因为 ID 不在自己的列表里而拒绝。干活时：给机台的输入起名字（硬件地址 → 名字），包括 `test`、`service`、脉冲 `coin`、摇杆、滑条的列，不碰键盘，按所在设备各成一个服务（`<game>.io4`、`chusan.slider`），该设备的模拟在时才有；把灯板、滑条等设备声明给 `devices`，DIP 开关交给 `srs`，给 amdaemon 的文件清单和改动交给 `amdaemon`，游戏本体要不要 hook 交给 `launch`。`[game.chusan] cabinet = "sp" / "cvt"` 决定其中的差别 |
 | **`keyboard`** | `RESIDENT`，按需 `when_service` | 单一内置键盘/鼠标映射插件，根据 `[keyboard]` 与 `Graph` 中的已描述控件动态建立绑定，使用带按键标签的连接写入 `State` |
 | **`http`** | `provides = ["http"]` | 仅基于公共 SDK 与 `std::net` 实现的只读 HTTP + RFC 6455 WebSocket API：提供只读 `/api/graph`、`/api/states`，以及唯一实时/输入通道 `GET /api/ws`；按客户端请求按需引用计数订阅状态（无客户端时零订阅，`prefixes` 默认不匹配 `mux.*.commands` 等高频内部日志以保住共享内存快照快路径），仅允许向已描述控件发送输入并在断开或心跳超时时立即释放该连接打开的全部输入；自己不处理的请求（含其他 `/api/*`）经 `Hook("request")` 交给别的插件，并注明是否来自本机（`x-srs-peer`）。默认仅允许 loopback 地址，绑定非回环地址需显式开启 `allow_remote`；无 CORS，WebSocket 握手同样严格校验 `Origin`、`Sec-Fetch-Site` 与 `Host`（`Host` 须指本机：`localhost`、地址（未开 `allow_remote` 时仅回环地址）或 `[http] names` 中的名称，开了 `allow_remote` 也挡住 DNS 重绑定）；`http` 停止后连接线程不再调用它（等正在进行的调用结束，并关闭套接字） |
 | **`webui`** | `provides = ["webui"]`, `uses = ["http"]` | 网页外壳：把各插件在状态 `pages` 里声明的页面各放进一个标签页（独立 iframe），并提供公共的 `/ui/srs.css`、`/ui/srs.js`。它不认识任何页面，第三方插件用同一条路（`srs_plugin::web`）。`srs.exe --setup`（状态 `srs.setup`）时打开浏览器，`launch` 则不启动游戏 |
@@ -220,7 +220,7 @@ dipsw 和一个 io4 按键在总线看来是同一种东西：某个插件以自
     led_right led15093.1 serial 21 115200
     slider serial 1 115200
   declare = nfc serial 4 115200  <- amdaemon
-[mai2]  (game.mai2)
+[mai2.io4]  (game.mai2)
   p1_button1 -> io4.switch.0.2
   coin -> io4.coin
 [srs]  (srs)
@@ -248,12 +248,12 @@ dipsw 和一个 io4 按键在总线看来是同一种东西：某个插件以自
 
 | 映射 | 是什么 | 归谁 |
 | :--- | :--- | :--- |
-| 硬件地址 → 名字与控件描述 | 机台知识，固定不变：`chusan.ir1` 是 `io4.switch.0.13` | 游戏插件，用 `Export::control` 一步定义引用、声明式 `RefTransform` 与 `Control` 描述 |
-| 名字 → 按键 | 玩家的意图 | 单一 `keyboard` 插件的配置 `[keyboard]`（如 `chusan.ir1 = "4"`、`io4.switch.0.2 = "Space"`、`nfc.scan = "Enter"`） |
+| 硬件地址 → 名字与控件描述 | 机台知识，固定不变：`chusan.io4.ir1` 是 `io4.switch.0.13` | 游戏插件，用 `Export::control` 一步定义引用、声明式 `RefTransform` 与 `Control` 描述 |
+| 名字 → 按键 | 玩家的意图 | 单一 `keyboard` 插件的配置 `[keyboard]`（如 `chusan.io4.ir1 = "4"`、`io4.switch.0.2 = "Space"`、`nfc.scan = "Enter"`） |
 | 输入设备本身 | 键盘、鼠标、手柄、网页面板、手台 | 各自独立的插件，通过 `Graph` 发现控件并打开带标签的 `Interface::state_as` 连接 |
 
 - `emulate.io4`、`emulate.slider` 将硬件引脚/滑条列描述为 `Advanced` 控件；`emulate.nfc` 提供 `Normal` 级别的 `scan` 状态供 `card_file` 触发，彻底不再直接读键盘。
-- 游戏插件用 `control` 在单一真值表上声明玩家按键（`Normal` 级别，含多语言、分组、顺序）、`test`/`service`/`coin`（作为到 `io4` 的透明 `Ref`）、`mu3.lever`（双向 `IntConvert` `Axis`）以及 `chusan.slider.1..16.up`/`.down`（滑条每列的上下两格）；`touch` 保留为无描述的内部引用供 `legacy/*` 使用。按键没有整块位图入口：一次读出多个键的来源（`legacy/*`）用 `srs_sega::Buttons` 逐键写，只写变了的键。
+- 游戏插件用 `control` 在单一真值表上声明玩家按键（`Normal` 级别，含多语言、分组、顺序）、`test`/`service`/`coin`（作为到 `io4` 的透明 `Ref`）、`mu3.io4.lever`（双向 `IntConvert` `Axis`）以及 `chusan.slider.1..16.up`/`.down`（滑条每列的上下两格）；`touch` 保留为无描述的内部引用供 `legacy/*` 使用。按键没有整块位图入口：一次读出多个键的来源（`legacy/*`）用 `srs_sega::Buttons` 逐键写，只写变了的键。
 - 单一 `keyboard` 插件通过 `Ctx::graph()` 发现活跃控件，为需要的服务动态挂载 `ctx.when_service`，并在专用线程上用一个不可见窗口接收 Raw Input（`WM_INPUT`：键盘常开，绑定 `Mouse` 时才加上鼠标；无论谁在前台都收得到）。按键的状态只来自这些事件：每个事件说明哪个键按下或松开，鼠标事件说明移动了多少（会报绝对位置的设备，如远程桌面，则按它报的位置）。不安装钩子，不向系统查询按键状态，也没有定时器和轮询；Windows 在通知按键变化的那一刻，查询到的仍是变化之前的状态，两者并用会把一次按键算成两次。事件按不可变快照即时写入 `State`；服务或拓扑变更时重建并释放消失的连接，保证不卡键。
 - 只能依赖轮询的旧式 segatools IO DLL（`legacy`）支持通过 `[legacy].poll_rate_hz`（默认 `1000` Hz，范围 `60..=4000`）配置并热更新轮询频率：更高频率缩短采样延迟但提高 CPU 与 `dllhost` IPC 开销，更低频率省 CPU 但增加最多一个周期延迟。
 

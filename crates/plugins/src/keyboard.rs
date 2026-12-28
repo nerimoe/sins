@@ -4,7 +4,7 @@
 //! Configuration lives in `[keyboard]`:
 //! - `enable = true`
 //! - `<service>.<member> = "<key>"` (or `"Mouse"` for `Axis`, `""` to disable), e.g.
-//!   `mai2.p1_button1 = "W"`, `io4.switch.0.2 = "Space"`, `chusan.slider.1.up = "S"`,
+//!   `mai2.io4.p1_button1 = "W"`, `io4.switch.0.2 = "Space"`, `chusan.slider.1.up = "S"`,
 //!   `nfc.scan = "Enter"` (TOML `[keyboard.mai2]\np1_button1 = "W"` flattens identically).
 //!
 //! Default presets cover all built-in game services (`mai2`, `mu3`, `chusan`, `chuni`) and
@@ -57,52 +57,52 @@ const UNMATCHED_SETTLE_DELAY: Duration = Duration::from_millis(250);
 const PRESETS: &[(&str, &str)] = &[
     ("nfc.scan", "Enter"),
     // maimai DX (`mai2`)
-    ("mai2.test", "F1"),
-    ("mai2.service", "F2"),
-    ("mai2.coin", "F3"),
-    ("mai2.p1_button1", "W"),
-    ("mai2.p1_button2", "E"),
-    ("mai2.p1_button3", "D"),
-    ("mai2.p1_button4", "C"),
-    ("mai2.p1_button5", "X"),
-    ("mai2.p1_button6", "Z"),
-    ("mai2.p1_button7", "A"),
-    ("mai2.p1_button8", "Q"),
-    ("mai2.p1_select", "3"),
-    ("mai2.p2_button1", "Numpad8"),
-    ("mai2.p2_button2", "Numpad9"),
-    ("mai2.p2_button3", "Numpad6"),
-    ("mai2.p2_button4", "Numpad3"),
-    ("mai2.p2_button5", "Numpad2"),
-    ("mai2.p2_button6", "Numpad1"),
-    ("mai2.p2_button7", "Numpad4"),
-    ("mai2.p2_button8", "Numpad7"),
-    ("mai2.p2_select", "NumpadMultiply"),
+    ("mai2.io4.test", "F1"),
+    ("mai2.io4.service", "F2"),
+    ("mai2.io4.coin", "F3"),
+    ("mai2.io4.p1_button1", "W"),
+    ("mai2.io4.p1_button2", "E"),
+    ("mai2.io4.p1_button3", "D"),
+    ("mai2.io4.p1_button4", "C"),
+    ("mai2.io4.p1_button5", "X"),
+    ("mai2.io4.p1_button6", "Z"),
+    ("mai2.io4.p1_button7", "A"),
+    ("mai2.io4.p1_button8", "Q"),
+    ("mai2.io4.p1_select", "3"),
+    ("mai2.io4.p2_button1", "Numpad8"),
+    ("mai2.io4.p2_button2", "Numpad9"),
+    ("mai2.io4.p2_button3", "Numpad6"),
+    ("mai2.io4.p2_button4", "Numpad3"),
+    ("mai2.io4.p2_button5", "Numpad2"),
+    ("mai2.io4.p2_button6", "Numpad1"),
+    ("mai2.io4.p2_button7", "Numpad4"),
+    ("mai2.io4.p2_button8", "Numpad7"),
+    ("mai2.io4.p2_select", "NumpadMultiply"),
     // O.N.G.E.K.I. (`mu3`)
-    ("mu3.test", "F1"),
-    ("mu3.service", "F2"),
-    ("mu3.coin", "F3"),
-    ("mu3.left1", "A"),
-    ("mu3.left2", "S"),
-    ("mu3.left3", "D"),
-    ("mu3.right1", "J"),
-    ("mu3.right2", "K"),
-    ("mu3.right3", "L"),
-    ("mu3.left_side", "Q"),
-    ("mu3.right_side", "E"),
-    ("mu3.left_menu", "U"),
-    ("mu3.right_menu", "O"),
-    ("mu3.lever", "Mouse"),
+    ("mu3.io4.test", "F1"),
+    ("mu3.io4.service", "F2"),
+    ("mu3.io4.coin", "F3"),
+    ("mu3.io4.left1", "A"),
+    ("mu3.io4.left2", "S"),
+    ("mu3.io4.left3", "D"),
+    ("mu3.io4.right1", "J"),
+    ("mu3.io4.right2", "K"),
+    ("mu3.io4.right3", "L"),
+    ("mu3.io4.left_side", "Q"),
+    ("mu3.io4.right_side", "E"),
+    ("mu3.io4.left_menu", "U"),
+    ("mu3.io4.right_menu", "O"),
+    ("mu3.io4.lever", "Mouse"),
     // CHUNITHM NEW+ (`chusan`)
-    ("chusan.test", "F1"),
-    ("chusan.service", "F2"),
-    ("chusan.coin", "F3"),
-    ("chusan.ir1", "4"),
-    ("chusan.ir2", "5"),
-    ("chusan.ir3", "6"),
-    ("chusan.ir4", "7"),
-    ("chusan.ir5", "8"),
-    ("chusan.ir6", "9"),
+    ("chusan.io4.test", "F1"),
+    ("chusan.io4.service", "F2"),
+    ("chusan.io4.coin", "F3"),
+    ("chusan.io4.ir1", "4"),
+    ("chusan.io4.ir2", "5"),
+    ("chusan.io4.ir3", "6"),
+    ("chusan.io4.ir4", "7"),
+    ("chusan.io4.ir5", "8"),
+    ("chusan.io4.ir6", "9"),
     // As segatools has them: a key for two columns of the slider, both cells of each.
     ("chusan.slider.1.up", "S"),
     ("chusan.slider.1.down", "S"),
@@ -137,15 +137,15 @@ const PRESETS: &[(&str, &str)] = &[
     ("chusan.slider.16.up", "L"),
     ("chusan.slider.16.down", "L"),
     // Legacy CHUNITHM (`chuni`)
-    ("chuni.test", "F1"),
-    ("chuni.service", "F2"),
-    ("chuni.coin", "F3"),
-    ("chuni.ir1", "4"),
-    ("chuni.ir2", "5"),
-    ("chuni.ir3", "6"),
-    ("chuni.ir4", "7"),
-    ("chuni.ir5", "8"),
-    ("chuni.ir6", "9"),
+    ("chuni.io4.test", "F1"),
+    ("chuni.io4.service", "F2"),
+    ("chuni.io4.coin", "F3"),
+    ("chuni.io4.ir1", "4"),
+    ("chuni.io4.ir2", "5"),
+    ("chuni.io4.ir3", "6"),
+    ("chuni.io4.ir4", "7"),
+    ("chuni.io4.ir5", "8"),
+    ("chuni.io4.ir6", "9"),
 ];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1413,9 +1413,9 @@ mod tests {
             });
         });
         let game_spec = builtin_spec(|reg| {
-            reg.name("mock.game").provides("chusan").uses("io4").on_init(|ctx| {
+            reg.name("mock.game").provides("chusan.io4").uses("io4").on_init(|ctx| {
                 let io4 = ctx.service("io4")?;
-                let exp = ctx.provide("chusan")?;
+                let exp = ctx.provide("chusan.io4")?;
                 exp.control(
                     "test",
                     io4.target("test"),
@@ -1449,9 +1449,9 @@ mod tests {
             .connections()
             .iter()
             .any(|c| c.via_service == "io4" && c.via_member == "switch.0.2" && c.label == "Space"));
-        assert!(!bus.connections().iter().any(|c| c.via_service == "chusan"));
+        assert!(!bus.connections().iter().any(|c| c.via_service == "chusan.io4"));
 
-        // Dynamically add game service; settle and verify keyboard binds chusan.test + chusan.coin!
+        // Dynamically add game service; settle and verify keyboard binds chusan.io4.test + chusan.io4.coin!
         context.instances.add([game_spec]);
         context.instances.configure_quietly(context);
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
@@ -1460,10 +1460,10 @@ mod tests {
             let conns = bus.connections();
             if conns
                 .iter()
-                .any(|c| c.via_service == "chusan" && c.via_member == "test" && c.label == "F1")
-                && conns
-                    .iter()
-                    .any(|c| c.via_service == "chusan" && c.via_member == "coin" && c.label == "F3")
+                .any(|c| c.via_service == "chusan.io4" && c.via_member == "test" && c.label == "F1")
+                && conns.iter().any(|c| {
+                    c.via_service == "chusan.io4" && c.via_member == "coin" && c.label == "F3"
+                })
             {
                 break;
             }
@@ -1472,10 +1472,10 @@ mod tests {
         let conns = bus.connections();
         assert!(conns
             .iter()
-            .any(|c| c.via_service == "chusan" && c.via_member == "test" && c.label == "F1"));
+            .any(|c| c.via_service == "chusan.io4" && c.via_member == "test" && c.label == "F1"));
         assert!(conns
             .iter()
-            .any(|c| c.via_service == "chusan" && c.via_member == "coin" && c.label == "F3"));
+            .any(|c| c.via_service == "chusan.io4" && c.via_member == "coin" && c.label == "F3"));
 
         // Disable mock.game; verify chusan connections disappear cleanly while io4.switch.0.2 stays!
         context.set_doc(Arc::new(TomlDoc::parse(
@@ -1485,13 +1485,13 @@ mod tests {
         let deadline = std::time::Instant::now() + Duration::from_secs(2);
         while std::time::Instant::now() < deadline {
             context.instances.settle(context);
-            if !bus.connections().iter().any(|c| c.via_service == "chusan") {
+            if !bus.connections().iter().any(|c| c.via_service == "chusan.io4") {
                 break;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
         let conns = bus.connections();
-        assert!(!conns.iter().any(|c| c.via_service == "chusan"));
+        assert!(!conns.iter().any(|c| c.via_service == "chusan.io4"));
         assert!(conns
             .iter()
             .any(|c| c.via_service == "io4" && c.via_member == "switch.0.2" && c.label == "Space"));
@@ -1601,9 +1601,9 @@ mod tests {
             });
         });
         let game_spec = builtin_spec(|reg| {
-            reg.name("mock.game").provides("chusan").uses("io4").on_init(|ctx| {
+            reg.name("mock.game").provides("chusan.io4").uses("io4").on_init(|ctx| {
                 let io4 = ctx.service("io4")?;
-                let exp = ctx.provide("chusan")?;
+                let exp = ctx.provide("chusan.io4")?;
                 exp.control(
                     "coin",
                     io4.target("coin"),
@@ -1646,7 +1646,7 @@ mod tests {
             if bus
                 .connections()
                 .iter()
-                .any(|c| c.via_service == "chusan" && c.via_member == "coin" && c.label == "F3")
+                .any(|c| c.via_service == "chusan.io4" && c.via_member == "coin" && c.label == "F3")
             {
                 break;
             }
@@ -1658,7 +1658,7 @@ mod tests {
         let conn = bus
             .connections()
             .into_iter()
-            .find(|c| c.via_service == "chusan" && c.via_member == "coin" && c.label == "F3")
+            .find(|c| c.via_service == "chusan.io4" && c.via_member == "coin" && c.label == "F3")
             .expect("F3 coin publisher connection");
         assert_eq!(conn.plugin_id, kbd_plugin.id as u32);
 

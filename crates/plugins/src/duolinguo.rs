@@ -1,6 +1,6 @@
 //! Built-in `duolinguo`: finds duolinguo, a mod for CHUNITHM that segatools users inject with the
 //! game, in the plugins folder, and has `launch` load it into the game. It is not loaded into srs,
-//! and is used only with that game (`game.chusan`).
+//! and is used only with that game (while its service, `chusan`, is there).
 //!
 //! It is known by its name, which its builds have in them, whatever the file is called, and by
 //! having no exports, as it does all it does when it is loaded.

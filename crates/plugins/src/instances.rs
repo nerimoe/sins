@@ -1568,7 +1568,7 @@ mod tests {
             }
             // The plugin of that game takes part, and the others do not.
             for other in ["mai2", "mu3", "chusan", "chuni"] {
-                let part = context.bus.service(&format!("game.{other}.on")).is_some();
+                let part = context.bus.service(other).is_some();
                 assert_eq!(part, other == game, "{other} for {game}");
             }
             // They stand by, and nothing else that runs does.
