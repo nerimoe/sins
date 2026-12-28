@@ -57,6 +57,9 @@ trait Game {
     /// What the game calls the TEST and the SERVICE switch, and among the inputs of which
     /// player, or else of `system`.
     const SWITCHES: [(Option<usize>, &'static str); 2] = [(None, "test"), (None, "service")];
+    /// The output that the game holds on while it takes coins, which opens the way of the coins
+    /// on a cabinet.
+    const COIN_BLOCK: Output = ("coin_block", 0);
     /// Whether there is a slider, like that of CHUNITHM.
     const SLIDER: bool = false;
     /// The light boards whose lights plugins may want to show too, with the states of theirs that
@@ -197,6 +200,9 @@ macro_rules! game {
     (@flag SWITCHES = $switches:expr) => {
         const SWITCHES: [(Option<usize>, &'static str); 2] = $switches;
     };
+    (@flag COIN_BLOCK = $output:expr) => {
+        const COIN_BLOCK: Output = $output;
+    };
     (@flag $flag:ident) => {
         const $flag: bool = true;
     };
@@ -327,7 +333,8 @@ game!(
     LAMPS = mu3_lamps,
     // It has no names for them either: the first switch of the board itself, and one among
     // those of the player.
-    SWITCHES = [(None, "switch_system_00"), (Some(0), "switch_player_0_06")]
+    SWITCHES = [(None, "switch_system_00"), (Some(0), "switch_player_0_06")],
+    COIN_BLOCK = ("switch_20_23", 1)
 );
 game!(
     ChusanGame,
@@ -788,9 +795,15 @@ const CHUNI_WIRING: &str = r#"{"input": {
 struct Wiring {
     /// Each with the list that it is in, that of a player or else `system`, and its name.
     inputs: Vec<(Option<usize>, String, Input)>,
-    /// The number of each among the outputs of the board, by its name.
-    outputs: Vec<(String, u8)>,
+    /// The number of the first among the outputs of the board that each name is for, and how
+    /// many it is for.
+    outputs: Vec<(String, u8, u8)>,
 }
+
+/// An output of the board as the game has it: what its files call it, and which it is among
+/// those that this name is for. They name most outputs one by one, and those of O.N.G.E.K.I.
+/// several at once (`switch_00_15`).
+type Output = (&'static str, u8);
 
 /// Where an input is on the IO board.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -851,10 +864,12 @@ impl Wiring {
         for (_, relations) in lists("output") {
             for relation in relations.iter().filter(|relation| first(relation)) {
                 let general = relation.get("type").and_then(Json::as_str) == Some("usb_general");
-                let index = number(relation, "index").unwrap_or(0);
-                if let (true, Some(id), Ok(index)) = (general, named(relation), u8::try_from(index))
+                let index = u8::try_from(number(relation, "index").unwrap_or(0));
+                let count = u8::try_from(number(relation, "count").unwrap_or(1));
+                if let (true, Some(id), Ok(index), Ok(count)) =
+                    (general, named(relation), index, count)
                 {
-                    wiring.outputs.push((id, index));
+                    wiring.outputs.push((id, index, count));
                 }
             }
         }
@@ -867,9 +882,10 @@ impl Wiring {
         found.map(|(.., input)| *input)
     }
 
-    /// The number of the output that the game calls `id`.
-    fn output(&self, id: &str) -> Option<u8> {
-        self.outputs.iter().find(|(name, _)| name == id).map(|(_, index)| *index)
+    /// The number of `output` among the outputs of the board.
+    fn output(&self, (id, nth): Output) -> Option<u8> {
+        let &(_, index, count) = self.outputs.iter().find(|(name, ..)| name == id)?;
+        index.checked_add(nth).filter(|_| nth < count)
     }
 
     /// Which switches of `specs` are low while pressed, as `io4` takes it.
@@ -1095,12 +1111,13 @@ impl Board<'_> {
         member
     }
 
-    /// The number of the output that the game calls `id`, which `name` is to tell. `None` as
+    /// The number of `output` among the outputs of the board, which `name` is to tell. `None` as
     /// with [`Self::input`].
-    fn output(&self, name: &str, id: &str) -> Option<u8> {
-        let index = self.wiring.output(id);
-        if index.is_none() {
-            self.missing.borrow_mut().push(format!("{name} ({id})"));
+    fn output(&self, name: &str, output: Output) -> Option<u8> {
+        let index = self.wiring.output(output);
+        let missing = format!("{name} ({})", output.0);
+        if index.is_none() && !self.missing.borrow().contains(&missing) {
+            self.missing.borrow_mut().push(missing);
         }
         index
     }
@@ -1112,12 +1129,24 @@ const GROUP_LIGHTS: GroupTexts = &[("en", "Lights"), ("zh", "灯光"), ("ja", "�
 /// of the cabinet: `led.buttons`, R, G and B of each, the three left ones first, 255 for a color
 /// that is on and 0 for one that is off.
 ///
-/// The files of the game name these outputs as one, the first sixteen of the board, so which of
-/// them is which light is not in them.
+/// The files of the game name these outputs several at once, so which of them is which light is
+/// not in them: the game has a table of its own for that, which is this one. Without one of them
+/// on the board as it is wired, there is no such state.
 fn mu3_lamps(board: &Board, svc: &Export) -> Result<Vec<Subscription>> {
-    // The output that is the red, the green and the blue of each button, counted from the
-    // highest bit of the first byte that the game sets.
-    const AT: [u8; 18] = [0, 3, 1, 4, 2, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+    const LOW: &str = "switch_00_15";
+    const HIGH: &str = "switch_20_23";
+    // The red, the green and the blue of each button.
+    #[rustfmt::skip]
+    const LIGHTS: [Output; 18] = [
+        (LOW, 7), (LOW, 4), (LOW, 6),
+        (LOW, 3), (LOW, 5), (LOW, 2),
+        (LOW, 1), (LOW, 0), (LOW, 15),
+        (LOW, 14), (LOW, 13), (LOW, 12),
+        (LOW, 11), (LOW, 10), (LOW, 9),
+        (LOW, 8), (HIGH, 3), (HIGH, 2),
+    ];
+    let at = LIGHTS.map(|light| board.output("mu3.led.buttons", light));
+    let Some(at) = at.into_iter().collect::<Option<Vec<u8>>>() else { return Ok(Vec::new()) };
     let buttons = svc.state("led.buttons", MergeMode::Latest)?;
     let about = Control::colors().group("lights").group_texts(GROUP_LIGHTS);
     let about = about
@@ -1125,10 +1154,9 @@ fn mu3_lamps(board: &Board, svc: &Export) -> Result<Vec<Subscription>> {
         .text("zh", "按键灯", "每个按键的 R、G、B，先是左边三个。")
         .text("ja", "ボタンのライト", "各ボタンの R、G、B。左の 3 つが先です。");
     svc.describe("led.buttons", &about)?;
-    let set = board.io4.on_gpio_changed(move |data| {
-        let &[a, b, c, ..] = data else { return };
-        let set = u32::from_be_bytes([a, b, c, 0]);
-        buttons.set(&AT.map(|at| if set & (0x8000_0000 >> at) != 0 { 255 } else { 0 }));
+    let set = board.io4.on_gpio_changed(move |set| {
+        let lights = at.iter().map(|&at| if is_on(set, at) { 255 } else { 0 });
+        buttons.set(&lights.collect::<Vec<u8>>());
     })?;
     Ok(vec![set])
 }
@@ -1166,7 +1194,7 @@ fn mai2_lamps(board: &Board, svc: &Export) -> Result<Vec<Subscription>> {
     ];
     let mut outputs = Vec::new();
     for (order, (name, id, [en, zh, ja])) in LAMPS.into_iter().enumerate() {
-        outputs.extend(lamp(board, svc, "mai2", name, id, |about| {
+        outputs.extend(lamp(board, svc, "mai2", name, ((id, 0), true), |about| {
             let about = about.group("lights").group_texts(GROUP_LIGHTS).order(order as u16);
             about.text("en", en, "").text("zh", zh, "").text("ja", ja, "")
         })?);
@@ -1186,21 +1214,22 @@ fn mai2_lamps(board: &Board, svc: &Export) -> Result<Vec<Subscription>> {
     Ok(outputs)
 }
 
-/// Has the state `name` of `svc`, whose members are known under `known`, say whether the output
-/// of the board that the game calls `id` is on: a byte, 1 while it is. Without that output on
-/// the board as it is wired, there is no such state.
+/// Has the state `name` of `svc`, whose members are known under `known`, say whether `output` of
+/// the board is `on`: a byte, 1 while it is. Without that output on the board as it is wired,
+/// there is no such state.
 fn lamp(
     board: &Board,
     svc: &Export,
     known: &str,
     name: &str,
-    id: &str,
+    (output, on): (Output, bool),
     about: impl FnOnce(Control) -> Control,
 ) -> Result<Option<Subscription>> {
-    let Some(index) = board.output(&format!("{known}.{name}"), id) else { return Ok(None) };
+    let Some(index) = board.output(&format!("{known}.{name}"), output) else { return Ok(None) };
     let state = svc.state(name, MergeMode::Latest)?;
     svc.describe(name, &about(Control::lamp()))?;
-    board.io4.on_gpio_changed(move |set| _ = state.set(&[is_on(set, index).into()])).map(Some)
+    let told = move |set: &[u8]| _ = state.set(&[(is_on(set, index) == on).into()]);
+    board.io4.on_gpio_changed(told).map(Some)
 }
 
 /// The controls of the cabinet that are on its IO board, which is `io4` here and wired as said.
@@ -1295,17 +1324,25 @@ fn fill<G: Game>(
             "",
         ),
     )?;
-    // What the game sets while it takes no coins, which is one more of them than it has room
-    // for: on a cabinet this holds the coins back.
-    outputs.extend(lamp(board, &cabinet, "cabinet", "coin.block", "coin_block", |about| {
-        about
-            .group("cabinet")
-            .group_texts(GROUP_CABINET)
-            .order(base + 3)
-            .text("en", "Coin lock", "On while the game takes no coins.")
-            .text("zh", "投币锁", "游戏不收币时为开。")
-            .text("ja", "コインブロッカー", "ゲームがコインを受け付けない間はオンです。")
-    })?);
+    // The game holds an output on while it takes coins, which on a cabinet opens their way, and
+    // lets go of it while it takes none: before it is ready, and with no room for more than one
+    // more coin. The cabinet holds the coins back while that output is off.
+    outputs.extend(lamp(
+        board,
+        &cabinet,
+        "cabinet",
+        "coin.block",
+        (G::COIN_BLOCK, false),
+        |about| {
+            about
+                .group("cabinet")
+                .group_texts(GROUP_CABINET)
+                .order(base + 3)
+                .text("en", "Coin lock", "On while the game takes no coins.")
+                .text("zh", "投币锁", "游戏不收币时为开。")
+                .text("ja", "コインブロッカー", "ゲームがコインを受け付けない間はオンです。")
+        },
+    )?);
 
     let lever = G::LEVER.and_then(|lever| board.input(&own("lever"), Some(0), lever));
     let lever_default = match lever {
@@ -1726,10 +1763,16 @@ mod tests {
         assert_eq!(member(Some(0), "test"), None);
         assert_eq!(member(Some(2), "button_01"), None);
         assert_eq!(
-            (wiring.output("coin_block"), wiring.output("camera_led_circle")),
+            (wiring.output(("coin_block", 0)), wiring.output(("camera_led_circle", 0))),
             (Some(6), Some(15))
         );
-        assert_eq!(wiring.output("none"), None);
+        assert_eq!((wiring.output(("none", 0)), wiring.output(("coin_block", 1))), (None, None));
+        // A name that is for several outputs: each of them counts on from the first.
+        let several = Wiring::of(&serde_json::from_str(files::MU3).unwrap());
+        let output = |id, nth| several.output((id, nth));
+        assert_eq!((output("switch_00_15", 0), output("switch_00_15", 15)), (Some(0), Some(15)));
+        assert_eq!((output("switch_20_23", 1), output("switch_20_23", 3)), (Some(21), Some(23)));
+        assert_eq!((output("switch_00_15", 16), output("switch_20_23", 4)), (None, None));
         // The lowest bit of the first byte is the first output.
         assert!(is_on(&[0x40, 0], 6) && !is_on(&[0x40, 0], 7) && is_on(&[0, 0x80], 15));
         assert!(!is_on(&[0xFF], 8));
@@ -1749,7 +1792,7 @@ mod tests {
         let member = |id| wiring.input(Some(0), id).and_then(Input::member);
         assert_eq!([member("a"), member("b"), member("d")], [None, None, None]);
         assert_eq!(member("c").as_deref(), Some("adc.3"));
-        assert_eq!(wiring.output("e"), None);
+        assert_eq!(wiring.output(("e", 0)), None);
         assert_eq!(Wiring::of(&serde_json::json!({})), Wiring::default());
     }
 
@@ -1868,32 +1911,31 @@ mod tests {
         assert_eq!(lights[5], [on[1], on[1], on[0]]);
     }
 
-    /// What the game sets while it takes no coins is an output of the board that its files have
-    /// a name for, and not the same one in every game.
+    /// What the game holds on while it takes coins is an output of the board that its files have
+    /// a name for, and not the same one in every game: the cabinet holds the coins back while it
+    /// is off.
     #[test]
     fn the_cabinet_tells_whether_the_game_takes_coins() {
-        fn check<G: Plugin + Game>(set: [u8; 2]) {
+        fn check<G: Plugin + Game>(set: [u8; 3]) {
             let (t, board, _g) = setup::<G>();
             let (_, user) = t.plugin_with("lock", &[], &["cabinet/io"]);
             let cabinet = user.service_as::<srs_sega::games::Cabinet>().unwrap();
             let (told, seen) = std::sync::mpsc::channel();
             let _block = cabinet.on_coin_block(move |blocked| _ = told.send(blocked)).unwrap();
             let next = || seen.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
-            assert_eq!(board.write_report(&[0x10, 0x04, set[0], set[1]]), 0);
-            assert!(next(), "{}", G::NAME);
-            assert_eq!(board.write_report(&[0x10, 0x04, !set[0], !set[1]]), 0);
+            let [a, b, c] = set;
+            assert_eq!(board.write_report(&[0x10, 0x04, a, b, c]), 0);
             assert!(!next(), "{}", G::NAME);
+            assert_eq!(board.write_report(&[0x10, 0x04, !a, !b, !c]), 0);
+            assert!(next(), "{}", G::NAME);
             let (_, viewer) = t.plugin("viewer");
             let about = viewer.graph().find("cabinet.coin.block").unwrap().control().unwrap();
             assert_eq!((about.kind, about.group.as_str()), (ControlKind::Lamp, "cabinet"));
         }
-        check::<Mai2Game>([0x40, 0]);
-        check::<ChusanGame>([0x80, 0]);
-        // The files of O.N.G.E.K.I. name no such output, so its cabinet tells none.
-        let (t, _board, _g) = setup::<Mu3Game>();
-        let (_, viewer) = t.plugin("viewer");
-        assert!(viewer.graph().find("cabinet.coin.block").is_none());
-        assert!(viewer.graph().find("cabinet.coin").is_some());
+        check::<Mai2Game>([0x40, 0, 0]);
+        check::<ChusanGame>([0x80, 0, 0]);
+        // The files of O.N.G.E.K.I. name it together with three more.
+        check::<Mu3Game>([0, 0, 0x20]);
     }
 
     /// What every cabinet has is there by one name, whatever the game.
