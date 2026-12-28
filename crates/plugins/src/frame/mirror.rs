@@ -69,10 +69,17 @@ impl Mirrors {
         }
     }
 
-    /// Whether an answer may be set now: the mux may have said no a moment ago.
+    /// Whether an answer may be set now. The mux may have said no a moment ago, which whoever
+    /// follows it hears later than whoever asks here: then there are no answers from now on, as
+    /// when it is heard. An answer that was made for one read alone has the mux say no before
+    /// it comes back, so the game side has no older one left to use after it.
     fn may_set(&self, enabled: bool) -> bool {
         let said = |state: &State| state.value(|v| v.is_none_or(|v| v.first() != Some(&0)));
-        enabled && self.said.get().is_none_or(said)
+        let may = enabled && self.said.get().is_none_or(said);
+        if enabled && !may {
+            self.release_all();
+        }
+        may
     }
 
     /// Does nothing while the game side may not use the answers.

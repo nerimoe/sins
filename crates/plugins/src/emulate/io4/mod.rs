@@ -863,6 +863,15 @@ mod tests {
         drop(opt_out);
         wait_snapshot(&sink, |s| s.is_some_and(|b| b[..3] == [1, 0xCA, 0xFE]));
         assert!(per_read_state.value(|v| v.is_none_or(|b| b.is_empty())));
+        // A read that is answered for itself alone leaves the game side no older answer to use
+        // after it: there is none when that answer comes back, whether the frame parser has
+        // heard by then that every read is to be asked or not.
+        let opt_out = Mux::<Io4>::new(mux_iface).unwrap().require_per_read("again").unwrap();
+        let mut alone = [0u8; 64];
+        assert_eq!(raw.on_read(&mut alone), Ok(64));
+        assert!(sink.0.lock().unwrap().1.iter().all(Option::is_none));
+        drop(opt_out);
+        wait_snapshot(&sink, |s| s.is_some_and(|b| b[..3] == [1, 0xCA, 0xFE]));
         assert!(t.bus.remove_plugin(&p_pr));
 
         drop(raw);

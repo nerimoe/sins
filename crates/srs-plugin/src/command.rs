@@ -614,7 +614,10 @@ impl Dispatcher {
         Ok(Self { ctx, export, commands, mirrored, mirror_dropped, names, wait: None })
     }
 
-    /// Creates a response state `answer.<name>` on this `frame.<dev>` service.
+    /// Creates a response state `answer.<name>` on this `frame.<dev>` service: an answer made
+    /// ahead, which the game side uses by itself while it can and asks for while it cannot. It
+    /// is that of the frame parser alone, as both have to give the same: who wants the game to
+    /// get another answer takes part in what answers are made by, the hooks of the mux.
     pub fn answer_state(&self, name: &str) -> Result<State> {
         self.export.state(&format!("answer.{name}"), MergeMode::Highest)
     }

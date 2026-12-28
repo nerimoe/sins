@@ -820,40 +820,28 @@ fn fake_game_wait_for_kill() {
 fn fake_game_io4_mirror_and_fallback() {
     let io4 = open_device(r"$io4\vid_0ca3");
 
-    // 1. External plugin (`test_plugin`) overrides `frame.io4.answer.poll` directly and is
-    //    mirrored into the game process' shared-memory page.
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-        let r = poll_io4(&io4);
-        if r[34] == 0x5A {
-            break;
-        }
-        assert!(Instant::now() < deadline, "never saw mirrored answer.poll override: {r:02x?}");
-    }
-
-    // 2. Disable `test_plugin` live: `MergeMode::Highest` falls back to `frame.io4`'s answer.
+    // 1. The reports are those of `emulate.io4`, with the switches as `game.mai2` says they read.
     let edit = |from: &str, to: &str| {
         let text = std::fs::read_to_string("srs.toml").unwrap();
         assert!(text.contains(from), "{from}");
         std::fs::write("srs.toml", text.replace(from, to)).unwrap();
     };
-    edit("io4_answer_byte = 90", "io4_answer_byte = 0\nenable = false");
     let deadline = Instant::now() + Duration::from_secs(5);
     loop {
         let r = poll_io4(&io4);
-        if r[34] == 0 && r[33] == 0x02 && u16::from_le_bytes([r[29], r[30]]) == 0xF80D {
+        if r[33] == 0x02 && u16::from_le_bytes([r[29], r[30]]) == 0xF80D {
             break;
         }
-        assert!(Instant::now() < deadline, "never fell back to emulate.io4 answer: {r:02x?}");
+        assert!(Instant::now() < deadline, "never saw the report of emulate.io4: {r:02x?}");
     }
 
-    // 3. Write OUT report and verify `write_gen` invalidation + refresh consistency.
+    // 2. Write OUT report and verify `write_gen` invalidation + refresh consistency.
     let r3 = poll_io4(&io4);
     assert_eq!(r3[33], 0x02, "unexpected r3: {r3:02x?}");
     write_bytes(&io4, &[0x10, 0x01]);
     assert_eq!(poll_io4(&io4)[33], 0x30);
 
-    // 4. Disable `emulate.io4` live so `answer.poll` is withdrawn: game still gets valid reports
+    // 3. Disable `emulate.io4` live so `answer.poll` is withdrawn: game still gets valid reports
     //    via IPC fallback without stalling, and re-enabling restores `game.mai2` + mirrored answer.
     edit("[emulate.io4]\nenable = true", "[emulate.io4]\nenable = false");
     let begin = Instant::now();
@@ -917,8 +905,18 @@ fn fake_game_io4_mux_chain_and_per_read_opt_out() {
         }
         assert!(Instant::now() < deadline, "per-read opt-out never activated");
     };
-    let next = poll_io4(&io4)[37];
-    assert!(next > first, "expected incrementing counter per read: first={first}, next={next}");
+    // Every read is answered for itself from here on: none comes without the count, which goes
+    // on. A read may get the report of the one before it again, which the game side has at hand
+    // while srs.exe takes long.
+    let deadline = Instant::now() + Duration::from_secs(5);
+    loop {
+        let next = poll_io4(&io4)[37];
+        assert!(next >= first, "expected a count with every read: first={first}, next={next}");
+        if next > first {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the count stays at {first}");
+    }
 
     // 3. Clearing opt-out restores fast mirrored answer with r[37] == 0.
     edit("io4_per_read = \"counter per poll\"", "io4_per_read = \"\"");
@@ -2045,16 +2043,11 @@ fn amdaemon_runs_alone_where_the_game_is_named_and_not_there() {
 }
 
 #[test]
-fn io4_mirror_state_overrides_and_falls_back_over_ipc() {
+fn io4_mirror_follows_writes_and_falls_back_over_ipc() {
     let dir = TestDir::new("io4_mirror");
-    dir.install_test_plugin();
     let amdaemon = dir.install_amdaemon();
-    dir.write_config(&format!(
-        "{BASE_CONFIG}\n{amdaemon}[emulate.io4]\nenable = true\n\n[test_plugin]\nio4_answer_byte = 90\n"
-    ));
+    dir.write_config(&format!("{BASE_CONFIG}\n{amdaemon}[emulate.io4]\nenable = true\n"));
     let log = dir.run("fake_game_io4_mirror_and_fallback");
-    assert!(log.contains("test_plugin has stopped"), "{log}");
-    assert!(log.contains("test_plugin: cleaned up"), "{log}");
     assert!(log.contains("emulate.io4 has stopped"), "{log}");
 }
 
