@@ -132,7 +132,7 @@ pub fn chusan() -> String {
     let (left, width) = (24, 47);
     // B, R and G of 31 LEDs from the right: a column, what is between it and the next, and so on.
     let slider =
-        |led: u32| json!({ "state": "slider.slider.lights", "at": led * 3, "order": "brg" });
+        |led: u32| json!({ "state": "chuni.slider.lights", "at": led * 3, "order": "brg" });
     for column in 1..=16u32 {
         let from_right = 16 - column;
         for (part, y, cell) in [("up", 295, 0), ("down", 357, 1)] {
@@ -141,7 +141,7 @@ pub fn chusan() -> String {
                 "round": 3,
                 "control": format!("chuni.slider.{column}.{part}"),
                 // Those who set all cells at once press it too, and they count from the right.
-                "shows": [{ "id": "slider.touch", "at": from_right * 2 + cell }],
+                "shows": [{ "id": "chuni.slider.touch", "at": from_right * 2 + cell }],
                 "light": slider(from_right * 2),
             });
             if part == "up" {

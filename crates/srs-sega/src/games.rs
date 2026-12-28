@@ -8,7 +8,7 @@
 //! of the cabinet whichever device it is: `mai2.test`, `chuni.slider.1.up`. Both CHUNITHMs have
 //! one cabinet, and so one name for its controls.
 
-use srs_plugin::{Import, Interface, Result, State};
+use srs_plugin::{Import, Interface, Result, State, Subscription};
 
 use crate::devices::Button;
 
@@ -174,7 +174,8 @@ impl Mu3 {
 /// The AIR sensors of both CHUNITHMs.
 const IRS: [&str; 6] = ["ir1", "ir2", "ir3", "ir4", "ir5", "ir6"];
 
-/// The slider of the CHUNITHM cabinet as its control (`Service("chuni/slider")`).
+/// The slider of the CHUNITHM cabinet (`Service("chuni/slider")`): its cells as the cabinet has
+/// them, in 16 columns of an upper and a lower one, and the lights that the game has on it.
 #[derive(Clone, Copy)]
 pub struct ChuniSlider {
     pub interface: Interface,
@@ -188,9 +189,22 @@ impl Import for ChuniSlider {
 }
 
 impl ChuniSlider {
-    /// All of its cells, as [`crate::Slider::touch`].
+    /// All of its cells (`slider.touch`), as [`crate::Slider::touch`].
     pub fn touch(&self) -> Result<State> {
-        self.interface.state("touch")
+        self.interface.state("slider.touch")
+    }
+
+    /// The game shows new colors on it (`slider.lights`): B, R and G of each of its 31 lights,
+    /// from the right, the keys and the dividers between them in turn, as the game sends them.
+    pub fn on_lights(
+        &self,
+        f: impl Fn(&[[u8; 3]]) + Send + Sync + 'static,
+    ) -> Result<Subscription> {
+        self.interface.state("slider.lights")?.subscribe(false, move |u| {
+            if let Some(data) = u.data {
+                f(data.as_chunks().0);
+            }
+        })
     }
 
     /// The upper cell of column `1..=16` from the left (`slider.<n>.up`), as

@@ -654,7 +654,9 @@ fn on_io4<G: Game>(ctx: Ctx, io4: Io4) -> Result<Handles> {
 /// The controls of the cabinet that are on its slider.
 fn on_slider<G: Game>(ctx: Ctx, slider: Slider) -> Result<()> {
     let svc = ctx.provide(&format!("{}/slider", G::CONTROLS))?;
-    svc.reference("touch", slider.target("touch"), RefTransform::Identity)?;
+    // All of its cells at once, and the lights that the game has on it.
+    svc.reference("slider.touch", slider.target("touch"), RefTransform::Identity)?;
+    svc.reference("slider.lights", slider.target("slider.lights"), RefTransform::Identity)?;
     // The upper and the lower cell of each column, from the left.
     let parts = [(".up", ", upper", " 上", " 上"), (".down", ", lower", " 下", " 下")];
     for column in 1..=SLIDER_COLUMNS {
@@ -908,7 +910,7 @@ mod tests {
         assert_eq!(graph.find("chuni.coin").unwrap().kind, srs_plugin::graph::MemberKind::State);
         assert_eq!(graph.find("chuni.coin").unwrap().control().unwrap().kind, ControlKind::Button);
         assert!(graph.find("chuni.buttons").is_none());
-        assert!(graph.find("chuni.touch").unwrap().control().is_none());
+        assert!(graph.find("chuni.slider.touch").unwrap().control().is_none());
     }
 
     #[test]
@@ -977,7 +979,7 @@ mod tests {
     }
 
     #[test]
-    fn chusan_touch_is_that_of_the_slider() {
+    fn the_slider_of_the_cabinet_is_that_of_the_device_with_its_cells_and_its_lights() {
         use crate::frame::slider::{frames, request, Slider as Frame};
         use srs_plugin::device::RawDevice;
 
@@ -1002,6 +1004,15 @@ mod tests {
         let n = slider.on_read(&mut out).unwrap();
         cells[30..32].fill(128);
         assert_eq!(frames(&out[..n])[0].1, cells);
+
+        // What the game shows on it is there by the name of the cabinet.
+        let (told, seen) = std::sync::mpsc::channel();
+        let _lights = chusan.on_lights(move |leds| _ = told.send(leds.to_vec())).unwrap();
+        let mut colors = vec![0x28];
+        colors.extend((0..96).map(|i| i as u8));
+        slider.process(&request(0x02, &colors));
+        let leds = seen.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
+        assert_eq!((leds.len(), leds[0], leds[31]), (32, [0, 1, 2], [93, 94, 95]));
     }
 
     #[test]

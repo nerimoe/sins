@@ -4,8 +4,8 @@ use std::sync::{Arc, Mutex};
 
 use dllhost::Arg;
 use srs_plugin::{Ctx, Result};
-use srs_sega::games::Chuni;
-use srs_sega::{Button, Led15093, Slider, SLIDER_CELLS};
+use srs_sega::games::{Chuni, ChuniSlider};
+use srs_sega::{Button, Led15093, SLIDER_CELLS};
 
 use super::Io;
 
@@ -45,8 +45,8 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
 
     if io.has("slider_start") && io.init("slider_init").is_ok() {
         let io = io.clone();
-        ctx.when(move |_, slider: Slider| {
-            let touch = slider.state_as("touch", "chuniio")?;
+        ctx.when(move |_, slider: ChuniSlider| {
+            let touch = slider.interface.state_as("slider.touch", "chuniio")?;
             let last = Mutex::new([0u8; SLIDER_CELLS]);
             io.on_callback(Arc::new(move |cells| {
                 let Ok(cells) = <[u8; SLIDER_CELLS]>::try_from(cells) else { return };

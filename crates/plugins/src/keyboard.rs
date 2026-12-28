@@ -1212,6 +1212,7 @@ mod tests {
                 reg.name("mock.slider").provides("slider").on_init(|ctx| {
                     let exp = ctx.provide("slider")?;
                     let mut keep = vec![exp.state("touch", MergeMode::Max)?];
+                    keep.push(exp.state("slider.lights", MergeMode::Latest)?);
                     for c in 1..=16 {
                         for part in [".up", ".down"] {
                             let name = format!("column.{c}{part}");
