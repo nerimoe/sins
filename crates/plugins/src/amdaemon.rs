@@ -28,7 +28,7 @@
 //! - State `settings`: what amdaemon is started with on the cabinet as it is now, as JSON, for
 //!   whoever goes by what the files say: which switch of the IO board is which button, where the
 //!   card reader is. It follows what the plugins say, the DIP switches and the region, and is
-//!   not there without amdaemon.
+//!   not there without amdaemon, nor before anybody has said which files it reads.
 //! - It tells `launch` how to start amdaemon, through its hook `daemon`, as the files are then.
 //! - When a game connects, it tells `devices` where the card reader is and how fast, as the files
 //!   say for this cabinet.
@@ -373,10 +373,13 @@ impl Said {
         Some(all)
     }
 
-    /// Says what amdaemon is started with now, as `settings`.
+    /// Says what amdaemon is started with now, as `settings`: once somebody has said which files
+    /// it reads. What it comes to before that is of no file, and nothing to go by for those who
+    /// read in it how the cabinet is made, though it is what amdaemon would be started with.
     fn tell(&self) {
         let srs = *self.srs.lock().unwrap();
-        match srs.and_then(|srs| self.settings(&srs)) {
+        let known = srs.filter(|_| !self.files().is_empty());
+        match known.and_then(|srs| self.settings(&srs)) {
             Some(settings) => _ = self.settings.set(settings.to_string().as_bytes()),
             None => self.settings.release(),
         }
