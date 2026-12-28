@@ -252,7 +252,7 @@ impl Plugin for RealIo4 {
         for (which, (state, _)) in OUTPUTS.into_iter().enumerate() {
             let outputs = outputs.clone();
             io4.interface.state(state)?.subscribe(move |u| {
-                if let Some(data) = u.data {
+                if let Some(data) = u.value {
                     outputs.set(which, data);
                 }
             })?;

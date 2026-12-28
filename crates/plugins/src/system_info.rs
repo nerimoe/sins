@@ -42,9 +42,9 @@ impl Plugin for SystemInfo {
     type Uses = Srs;
 
     fn start(_ctx: Ctx, (): (), srs: Srs) -> Result<Self> {
-        tell(&srs)?;
         let again = srs;
         srs.interface.state("platform_id")?.subscribe(move |_| _ = tell(&again))?;
+        tell(&srs)?;
         Ok(Self)
     }
 }

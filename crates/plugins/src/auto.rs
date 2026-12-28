@@ -78,7 +78,7 @@ impl Plugin for Auto {
         });
         let told = writer.clone();
         srs.state("srs.settings.declared")?.subscribe(move |u| {
-            if let Some(data) = u.data {
+            if let Some(data) = u.value {
                 told.declared(Some(data));
             }
         })?;

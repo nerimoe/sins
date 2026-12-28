@@ -966,15 +966,19 @@ fn describe(ctx: Ctx, cabinet: Cabinet) -> Result<()> {
                     }
                     _ => args.release(),
                 };
+                // Heard first and told then, so that nothing falls in between.
+                let again = tell.clone();
+                let heard = srs.state("display")?.subscribe(move |_| again())?;
                 tell();
-                srs.state("display")?.subscribe(move |_| tell())
+                Ok(heard)
             })?;
         }
         Shows::D3d9 => {
             ctx.when(move |_, srs: Srs| {
                 let tell = move || _ = srs.set_d3d9_window(srs.display().ok().flatten().as_ref());
+                let heard = srs.state("display")?.subscribe(move |_| tell())?;
                 tell();
-                srs.state("display")?.subscribe(move |_| tell())
+                Ok(heard)
             })?;
         }
     }
@@ -1222,7 +1226,7 @@ fn mai2_lamps(board: &Board, svc: &Export) -> Result<Vec<Subscription>> {
         .text("ja", "トップライト", "1P 上のライトの R、G、B、続いて 2P 上のライト。");
     svc.describe("led.billboard", &about)?;
     outputs.push(board.io4.state("io4.unique.changed")?.subscribe(move |u| {
-        if let Some(&[_, _, r1, r2, g1, g2, b1, b2, ..]) = u.data {
+        if let Some(&[_, _, r1, r2, g1, g2, b1, b2, ..]) = u.value {
             billboard.set(&[r1, g1, b1, r2, g2, b2]);
         }
     })?);

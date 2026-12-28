@@ -326,16 +326,17 @@ impl Plugin for DeviceTable {
         let (declare_, named, told) = (declare.clone(), config.0, BTreeSet::new());
         let table = Table { ctx, declare: declare_, named, told, offered: BTreeMap::new() };
         let table = Arc::new(Mutex::new(table));
-        // As any plugin would, see `Devices::declare`.
-        let common = common().into_iter().map(|(id, t)| Declared::new(id, t).line());
-        declare.set(common.collect::<Vec<_>>().join("\n").as_bytes());
-        table.lock().unwrap().offer();
-        // The plugin of the game may declare its devices at any time.
+        // The plugin of the game may declare its devices at any time: heard from before this
+        // looks itself, so that nothing falls in between.
         let (declared, known) = (declare.clone(), table.clone());
         declare.subscribe(move |_| {
             describe(ctx, &declared);
             known.lock().unwrap().offer();
         })?;
+        // As any plugin would, see `Devices::declare`.
+        let common = common().into_iter().map(|(id, t)| Declared::new(id, t).line());
+        declare.set(common.collect::<Vec<_>>().join("\n").as_bytes());
+        table.lock().unwrap().offer();
         describe(ctx, &declare);
         let before_game = table.clone();
         // What the user has turned on or off since counts from here on: for this game. Whoever

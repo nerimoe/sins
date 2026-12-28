@@ -637,17 +637,12 @@ impl Dispatcher {
         let f = std::sync::Arc::new(f);
         let may = self.snapshot()?;
         let changed = f.clone();
+        // What the state says now, and nothing while nobody says anything: a mux that is gone
+        // makes no answers again, so the game side may not use those that there are.
         let subscription = may.subscribe(move |u| {
-            if let Some(data) = u.data {
-                changed(data.first().copied().unwrap_or(0) != 0);
-            }
+            changed(u.value.is_some_and(|v| v.first().is_some_and(|&may| may != 0)));
         })?;
-        let iface = self.export.as_interface();
-        let again = self
-            .export
-            .state(SNAPSHOT_REFRESH, MergeMode::Event)
-            .or_else(|_| iface.state(SNAPSHOT_REFRESH))?;
-        let refresh = again.subscribe(move |_| {
+        let refresh = self.snapshot_refresh()?.subscribe(move |_| {
             f(may.value(|v| v.is_some_and(|v| v.first().is_some_and(|b| *b != 0))));
         })?;
         for answer in answers {
@@ -655,6 +650,15 @@ impl Dispatcher {
             refresh.feeds(answer)?;
         }
         Ok(())
+    }
+
+    /// Where the mux asks for the answers to be made again. There from the start, as
+    /// [`Self::snapshot`] is: the mux forwards to it from when it allows answers, whether there
+    /// is a device to make them for by then or not.
+    pub fn snapshot_refresh(&self) -> Result<State> {
+        let iface = self.export.as_interface();
+        let made = self.export.state(SNAPSHOT_REFRESH, MergeMode::Event);
+        made.or_else(|_| iface.state(SNAPSHOT_REFRESH))
     }
 
     /// What the mux says of fast device snapshots: `[1]` while the game side may use answers made

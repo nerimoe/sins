@@ -83,8 +83,9 @@ impl<P: Parser> Plugin for FrameParser<P> {
 
     fn start(ctx: Ctx, (): (), kind: P::Kind) -> Result<Self> {
         let commands = Dispatcher::provide(ctx, P::PLUGIN, P::COMMANDS)?;
-        // The mux says here whether answers may be kept, before there is a device to keep them.
-        let _ = commands.snapshot()?;
+        // The mux says here whether answers may be kept, and asks for them to be made again,
+        // before there is a device to keep them.
+        let _ = (commands.snapshot()?, commands.snapshot_refresh()?);
         // Those of this kind that srs handles, of which more may come at any time: each is taken
         // once.
         let service = kind.interface();
@@ -109,8 +110,10 @@ impl<P: Parser> Plugin for FrameParser<P> {
                 }
             }
         };
+        let take = Arc::new(take);
+        let again = take.clone();
+        listed.subscribe(move |_| again())?;
         take();
-        listed.subscribe(move |_| take())?;
         Ok(Self(PhantomData))
     }
 }

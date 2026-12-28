@@ -146,7 +146,7 @@ impl Plugin for Netenv {
         ctx.when_service("keychip", move |_, keychip| {
             let shared = with.clone();
             keychip.state("subnet")?.subscribe(move |u| {
-                let subnet = u.data.and_then(|d| <[u8; 4]>::try_from(d).ok()).map(Ipv4Addr::from);
+                let subnet = u.value.and_then(|d| <[u8; 4]>::try_from(d).ok()).map(Ipv4Addr::from);
                 shared.change(|known| known.keychip = subnet);
             })?;
             Ok(Keychip(with.clone()))

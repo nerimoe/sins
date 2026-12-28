@@ -58,7 +58,7 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
                     let io = io.clone();
                     let state = boards.interface.state(&format!("led.{of}.{what}"))?;
                     state.subscribe(move |u| {
-                        if let Some(colors) = u.data {
+                        if let Some(colors) = u.value {
                             io.call(function, &mut [Arg::Int(board as _), Arg::In(colors)]);
                         }
                     })?;

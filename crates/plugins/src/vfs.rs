@@ -253,11 +253,11 @@ impl Plugin for Vfs {
 
     fn start(ctx: Ctx, settings: Settings, srs: Srs) -> Result<Self> {
         let shared = Shared { ctx, srs, folders: Arc::default(), warned: Arc::default() };
+        let again = shared.clone();
+        srs.interface.state("game_id")?.subscribe(move |_| _ = again.tell_functions())?;
         shared.tell(&settings)?;
         let at_start = shared.clone();
         srs.on_handshake(move || at_start.make_folders())?;
-        let again = shared.clone();
-        srs.interface.state("game_id")?.subscribe(move |_| _ = again.tell_functions())?;
         Ok(Self(shared))
     }
 

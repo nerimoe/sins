@@ -156,7 +156,7 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
             })?;
             let io = io.clone();
             vfd.state("vfd.state.changed")?.subscribe(move |u| {
-                let Some(data) = u.data else { return };
+                let Some(data) = u.value else { return };
                 if let Some((state, _)) = VfdState::split_from(data) {
                     io.call("vfd_set_state", &mut [Arg::In(state.as_bytes())]);
                 }

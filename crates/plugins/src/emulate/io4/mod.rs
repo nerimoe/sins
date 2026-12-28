@@ -207,7 +207,7 @@ impl Emulator for Io4Board {
         // as the keyboard and an IO DLL that reads it too, close one switch, and that is one coin.
         // A switch that is closed already when the board starts has not closed just now.
         let coin_switch = iface.state("coin", MergeMode::Or)?;
-        let held = coin_switch.value(|value| value.is_some_and(|v| v.iter().any(|&b| b != 0)));
+        let held = coin_switch.value(|v| v.is_some_and(|v| v.iter().any(|&b| b != 0)));
         let (closed, coin) = (AtomicBool::new(held), count.clone());
         let coin_switch = coin_switch.subscribe(move |u| {
             let now = u.value.is_some_and(|value| value.iter().any(|&byte| byte != 0));
@@ -285,13 +285,17 @@ impl Emulator for Io4Board {
         let watch_hook = frame_hook;
         let watch_cmds = commands.clone();
         // Whoever handles frames may come and go at any time: the answers are made again then.
-        let seen_hook = AtomicU64::new(watch_hook.rev());
-        ctx.on_topology(move |_| {
+        let seen_hook = Arc::new(AtomicU64::new(watch_hook.rev()));
+        let look = move || {
             let now = watch_hook.rev();
             if seen_hook.swap(now, Ordering::AcqRel) != now {
                 let _ = watch_cmds.refresh();
             }
-        })?;
+        };
+        let again = look.clone();
+        ctx.on_topology(move |_| again())?;
+        // Somebody may have come between the look above and being told from here on.
+        look();
 
         let panel = Panel {
             bits,
@@ -842,8 +846,12 @@ mod tests {
         assert!(t.bus.remove_plugin(&p_pr));
 
         drop(raw);
-        assert!(t.bus.remove_plugin(&ext_emu));
+        // Without the mux nobody makes the answers again, so the game side has none to use,
+        // though whoever answers is still there and has not taken back what it asked for.
+        wait_snapshot(&sink, |s| s.is_some());
         assert!(t.bus.remove_plugin(&mux_plugin));
+        wait_snapshot(&sink, |s| s.is_none());
+        assert!(t.bus.remove_plugin(&ext_emu));
         assert!(t.bus.remove_plugin(&frame_plugin));
     }
 

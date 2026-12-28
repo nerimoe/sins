@@ -70,9 +70,9 @@ pub fn serve_mux_waiting(
     let watching = mux.clone();
     ctx.on_topology(move |_| watching.handlers_changed())?;
     let snap_mux = mux.clone();
+    // What the state says now: once nobody asks for answers made ahead, there are none.
     svc.state("snapshot", MergeMode::Latest)?.subscribe(move |u| {
-        let Some(data) = u.data else { return };
-        let want = data.first().copied().unwrap_or(0) != 0;
+        let want = u.value.is_some_and(|v| v.first().is_some_and(|&want| want != 0));
         snap_mux.snapshot_requested.store(want, Ordering::Release);
         if want {
             snap_mux.watch_handlers();

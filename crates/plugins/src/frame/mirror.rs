@@ -69,12 +69,13 @@ impl Mirrors {
         }
     }
 
-    /// Whether an answer may be set now. The mux may have said no a moment ago, which whoever
-    /// follows it hears later than whoever asks here: then there are no answers from now on, as
-    /// when it is heard. An answer that was made for one read alone has the mux say no before
-    /// it comes back, so the game side has no older one left to use after it.
+    /// Whether an answer may be set now. The mux may have said no a moment ago, or have gone,
+    /// which whoever follows it hears later than whoever asks here: then there are no answers
+    /// from now on, as when it is heard. An answer that was made for one read alone has the mux
+    /// say no before it comes back, so the game side has no older one left to use after it.
     fn may_set(&self, enabled: bool) -> bool {
-        let said = |state: &State| state.value(|v| v.is_none_or(|v| v.first() != Some(&0)));
+        let yes = |v: &[u8]| v.first().is_some_and(|&may| may != 0);
+        let said = |state: &State| state.value(|v| v.is_some_and(yes));
         let may = enabled && self.said.get().is_none_or(said);
         if enabled && !may {
             self.release_all();
@@ -156,13 +157,8 @@ pub(super) trait Mirrored: RawDevice {
 /// Makes `device` follow whether the game side may use its mirrors.
 pub(super) fn follow<D: Mirrored>(commands: &Dispatcher, device: &Arc<D>) -> Result<()> {
     let answers: Vec<&State> = device.mirrors().answers.iter().map(|(_, state)| state).collect();
-    let said = commands.snapshot()?;
-    let _ = device.mirrors().said.set(said.clone());
-    // A device that comes after the mux has spoken hears nothing of what it said.
-    if said.value(|said| said.is_some_and(|said| said.first().is_some_and(|&may| may != 0))) {
-        device.mirrors().allow(true);
-        device.sync_mirrors();
-    }
+    let _ = device.mirrors().said.set(commands.snapshot()?);
+    // With what the mux says now, for a device that comes after it has spoken.
     let device = Arc::downgrade(device);
     commands.on_snapshot(&answers, move |enabled| {
         if let Some(device) = device.upgrade() {

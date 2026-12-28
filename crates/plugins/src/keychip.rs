@@ -147,22 +147,24 @@ impl Plugin for Keychip {
             subnet: keychip.state("subnet", MergeMode::Highest)?,
             region: keychip.state("region", MergeMode::Highest)?,
         };
-        tell(&srs, &settings, &said)?;
         let settings = Arc::new(Mutex::new(settings));
-        // The game may be another one from now on.
+        // The game may be another one from now on. Whoever tells has the settings to itself
+        // meanwhile, so what is told last is told with the settings that are the last.
         for id in ["game_id", "platform_id"] {
             let (srs, settings, said) = (srs, Arc::clone(&settings), said.clone());
             srs.interface.state(id)?.subscribe(move |_| {
                 let _ = tell(&srs, &settings.lock().unwrap(), &said);
             })?;
         }
+        tell(&srs, &settings.lock().unwrap(), &said)?;
         Ok(Self { srs, settings, said })
     }
 
     /// Games read the registry as they start; the next one reads these.
     fn update(&mut self, _ctx: Ctx, settings: Settings) -> Result<Update> {
+        let mut kept = self.settings.lock().unwrap();
         tell(&self.srs, &settings, &self.said)?;
-        *self.settings.lock().unwrap() = settings;
+        *kept = settings;
         Ok(Update::Applied)
     }
 }
