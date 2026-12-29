@@ -555,7 +555,7 @@ impl Instances {
 
     fn settle_locked(&self, context: &'static Context) {
         // Commands of the game can wait for this.
-        let changing = context.bus.changing();
+        let changing = context.changing();
         loop {
             // What plugins have opened and taken back up to here is what this round goes by.
             let seen = self.offered.load(Ordering::Acquire);
@@ -618,11 +618,11 @@ impl Instances {
                 }
             }
         }
-        // Before the others are told: what a plugin describes from here on, it tells itself, see
-        // `describe_settings`.
-        drop(changing);
         self.report(context);
-        context.notify_settled();
+        // Which plugins run is part of what they say of their settings: told once nothing
+        // starts or stops any more, which is now unless whoever called has more to do.
+        context.said();
+        drop(changing);
     }
 
     fn running_as(&self, plugin: &Arc<Plugin>) -> Option<usize> {
@@ -755,14 +755,22 @@ impl Instances {
     }
 
     fn ask_loaders(&self, context: &'static Context) {
-        let files = std::mem::take(&mut *self.unknown.lock().unwrap());
+        // The list stays whole meanwhile: whoever follows the folder goes by it.
+        let files = self.unknown.lock().unwrap().clone();
         for file in files {
-            match self.offer(context, file) {
+            let path = file.path().to_path_buf();
+            let made = self.offer(context, file);
+            let mut unknown = self.unknown.lock().unwrap();
+            // It may have changed meanwhile and is looked at anew: this was of the old one.
+            let Some(at) = unknown.iter().position(|file| file.path() == path) else { continue };
+            match made {
                 Offered::Made(spec, loader) => {
-                    _ = self.add_unit(*spec, Some(Parent::Loader(loader)))
+                    unknown.remove(at);
+                    drop(unknown);
+                    self.add_unit(*spec, Some(Parent::Loader(loader)));
                 }
-                Offered::Left(file) => self.unknown.lock().unwrap().push(*file),
-                Offered::Nothing => {}
+                Offered::Left(file) => unknown[at] = *file,
+                Offered::Nothing => _ = unknown.remove(at),
             }
         }
     }
@@ -857,7 +865,7 @@ impl Instances {
     /// failed to stop (`State::Stuck`).
     pub fn quarantine(&self, context: &'static Context, plugin: &Arc<Plugin>) {
         let _busy = self.busy();
-        let _changing = context.bus.changing();
+        let _changing = context.changing();
         let Some(mut id) = self.running_as(plugin) else {
             return;
         };
@@ -926,7 +934,7 @@ impl Instances {
     /// [`Self::configure`] for a config that may still change, so mistakes in it don't matter yet.
     pub fn configure_quietly(&self, context: &'static Context) {
         let _busy = self.busy();
-        let _changing = context.bus.changing();
+        let _changing = context.changing();
         self.configure_copies(context);
         let ids: Vec<usize> = {
             let units = self.units.lock().unwrap();
@@ -972,7 +980,7 @@ impl Instances {
     fn update(&self, id: usize, live: &Live, values: config::Values) -> bool {
         live.set_values(values);
         let Some(plugin) = self.with(id, |u| u.run.clone()) else { return false };
-        let applied = plugin.enter().is_some_and(|_entered| live.update());
+        let applied = live.update();
         if applied {
             dprintf!("Plugins: {} has new settings\n", plugin.name);
         }
@@ -1271,7 +1279,7 @@ impl Instances {
     /// the loader runs as which has made it, if it is not srs itself.
     fn replace(&self, context: &'static Context, path: &Path, new: Spec, loader: Option<usize>) {
         let _busy = self.busy();
-        let _changing = context.bus.changing();
+        let _changing = context.changing();
         let ids: Vec<usize> = {
             let units = self.units.lock().unwrap();
             let from = |u: &&Unit| u.spec.source.as_ref().is_some_and(|s| s.path == path);
@@ -1375,16 +1383,16 @@ fn follow(dir: PathBuf, mut changed: impl FnMut() -> bool + Send + 'static) {
 
 /// Follows changes of the config and of the plugins folder, which had `files` when srs looked at
 /// it, on threads of their own, as long as srs runs. Windows tells when files change.
-pub fn watch(context: &'static Context, path: PathBuf, folder: PathBuf, files: Vec<PathBuf>) {
+pub fn watch(context: &'static Context, path: PathBuf, folder: PathBuf, seen: loader::Seen) {
     let path = std::path::absolute(&path).unwrap_or(path);
-    let mut last = loader::stamp(&path);
     if let Some(dir) = path.parent().map(Path::to_path_buf) {
         // The stamp of the config as it was a moment ago, while it may still be written, and how
         // often it could not be read as it is now.
         let (mut written, mut failed) = (None, 0);
         follow(dir, move || {
             let now = loader::stamp(&path);
-            if now == last {
+            // What the settings were read from, whoever read them.
+            if now == context.config_read() {
                 written = None;
                 return false;
             }
@@ -1400,11 +1408,14 @@ pub fn watch(context: &'static Context, path: PathBuf, folder: PathBuf, files: V
                 failed += 1;
                 return true;
             }
-            (last, written) = (now, None);
+            written = None;
             match read {
                 Some(true) => context.instances.configure(context),
                 Some(false) => {}
-                None => dprintf!("Config: {} cannot be read\n", path.display()),
+                None => {
+                    dprintf!("Config: {} cannot be read\n", path.display());
+                    context.set_config_read(now);
+                }
             }
             false
         });
@@ -1424,16 +1435,11 @@ pub fn watch(context: &'static Context, path: PathBuf, folder: PathBuf, files: V
     });
     // Files of which plugins have been made, which may be replaced, and files that come into the
     // folder.
-    let mut known: BTreeMap<PathBuf, loader::Stamp> = BTreeMap::new();
-    // Those that were no use as they were: they may have been half written.
-    let mut useless: BTreeSet<PathBuf> = BTreeSet::new();
+    // Each as it was when srs looked at it, not as it is by now.
+    let loader::Seen { files: mut known, mut useless } = seen;
     // Files that have changed, as they were a moment ago, while they may still be written.
     let mut written: BTreeMap<PathBuf, loader::Stamp> = BTreeMap::new();
-    let mut count = files.len();
-    for file in files {
-        let stamp = loader::stamp(&file);
-        known.insert(file, stamp);
-    }
+    let mut count = known.len();
     let dir = folder.clone();
     follow(dir, move || {
         // Whether `file`, which is `now`, has been so for a while.
@@ -2823,6 +2829,108 @@ mod tests {
         assert_eq!(c.instances.running(), ["handled", "loader"]);
         let unknown = [("c.dll".to_string(), "it is not a plugin".to_string())];
         assert_eq!(c.instances.unknown_files(), unknown);
+        c.instances.stop_all(c);
+    }
+
+    /// Whoever follows the plugins folder goes by the files that nobody knows: they are all
+    /// there while the loaders are asked about them.
+    #[test]
+    fn the_files_that_nobody_knows_are_all_there_while_loaders_are_asked() {
+        let c = context();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let saw = seen.clone();
+        add(c, None, move |reg| {
+            reg.name("loader").on_init(move |ctx| {
+                let saw = saw.clone();
+                ctx.add_loader(move |_, _| {
+                    saw.lock().unwrap().push(c.instances.unknown_paths().len());
+                    false
+                })
+            });
+        });
+        c.instances.add_unknown(vec![
+            Unknown::for_test("a.dll", vec!["one".into()]),
+            Unknown::for_test("b.dll", vec!["other".into()]),
+        ]);
+        c.instances.settle(c);
+        assert_eq!(*seen.lock().unwrap(), [2, 2]);
+        assert_eq!(c.instances.unknown_paths().len(), 2);
+        c.instances.stop_all(c);
+    }
+
+    /// What a part of a plugin that runs while a service is there has said of the settings of
+    /// the plugin goes with that part: it is not asked about new settings once it has stopped,
+    /// and what it has described is not in the config any more.
+    #[test]
+    fn what_a_part_of_a_plugin_says_of_its_settings_goes_with_it() {
+        let c = context();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let count = asked.clone();
+        add_simple(c, "base", None, "svc", "");
+        add(c, None, move |reg| {
+            reg.name("p").setting(&srs_plugin::settings::Setting::new("flag", Some(false)));
+            reg.on_init(move |ctx| {
+                let count = count.clone();
+                ctx.when_service("svc", move |ctx, _| {
+                    let count = count.clone();
+                    ctx.describe_settings(&[srs_plugin::settings::Setting::new(
+                        "found",
+                        Some(true),
+                    )])?;
+                    ctx.on_update(move || {
+                        count.fetch_add(1, Ordering::SeqCst);
+                        Ok(Update::Applied)
+                    })
+                })?;
+                Ok(())
+            });
+        });
+        let configure = |text: &str| {
+            c.set_doc(Arc::new(winhook::toml::TomlDoc::parse(text)));
+            c.instances.configure(c);
+        };
+        let found = || {
+            let found =
+                |d: &Declared| matches!(d, Declared::Setting { key, .. } if key == "p.found");
+            c.instances.declared("en").iter().any(found)
+        };
+        c.instances.settle(c);
+        assert!(found());
+        configure("[p]\nflag = true\n");
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+
+        configure("[base]\nenable = false\n[p]\nflag = true\n");
+        assert!(!found());
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        // Nobody takes them now, so the plugin starts again with them.
+        configure("[base]\nenable = false\n");
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert_eq!(c.instances.running(), ["p"]);
+        c.instances.stop_all(c);
+    }
+
+    /// What plugins say of their settings is told once no plugin starts or stops any more, with
+    /// all that was said until then: not in between, and not without what came last.
+    #[test]
+    fn what_plugins_say_of_their_settings_is_told_once_they_have_all_started() {
+        let c = context();
+        let told = Arc::new(AtomicUsize::new(0));
+        let count = told.clone();
+        c.set_on_settled(move |_| _ = count.fetch_add(1, Ordering::SeqCst));
+        add_simple(c, "base", None, "svc", "");
+        let more = c.changing();
+        c.instances.settle(c);
+        assert_eq!(told.load(Ordering::SeqCst), 0);
+        // As a plugin that describes its settings on a thread of its own.
+        c.said();
+        assert_eq!(told.load(Ordering::SeqCst), 0);
+        drop(more);
+        assert_eq!(told.load(Ordering::SeqCst), 1);
+        // Nothing new, nothing to tell.
+        drop(c.changing());
+        assert_eq!(told.load(Ordering::SeqCst), 1);
+        c.said();
+        assert_eq!(told.load(Ordering::SeqCst), 2);
         c.instances.stop_all(c);
     }
 

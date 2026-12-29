@@ -250,7 +250,11 @@ pub fn load(path: &Path) -> Option<TomlDoc> {
 /// file could not be read just now, as while somebody else has it to itself.
 pub fn reload(context: &Context, path: &Path) -> Option<bool> {
     let old = context.doc();
+    // As it is before it is read: what is written after that is another file to whoever
+    // follows it.
+    let stamp = crate::loader::stamp(path);
     let new = load(path)?;
+    context.set_config_read(stamp);
     let keys: BTreeSet<&str> =
         old.keys_with_prefix("").into_iter().chain(new.keys_with_prefix("")).collect();
     // Whether that matters is up to the plugins: `[srs.*]` are those of `srs`.

@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::ffi::{c_char, c_void, CStr};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::Duration;
 
@@ -53,6 +54,23 @@ pub struct Context {
     pub loaders: Mutex<Vec<Loader>>,
     pub instances: Instances,
     on_settled: Mutex<Option<OnSettled>>,
+    /// Whether what plugins say of their settings may be other than what was told last.
+    untold: AtomicBool,
+    /// Held while it is told, so that what is told last is what was looked at last.
+    telling: Mutex<()>,
+    /// The file of the settings as it was when they were read from it last.
+    config_read: Mutex<crate::loader::Stamp>,
+}
+
+/// Plugins start or stop while this is there, see [`Bus::changing`]. What they say of their
+/// settings meanwhile is told once the last of these is gone.
+pub struct Changing<'a>(Option<bus::Changing<'a>>, &'a Context);
+
+impl Drop for Changing<'_> {
+    fn drop(&mut self) {
+        drop(self.0.take());
+        self.1.tell_said();
+    }
 }
 
 impl Context {
@@ -64,17 +82,48 @@ impl Context {
             loaders: Mutex::default(),
             instances: Instances::default(),
             on_settled: Mutex::default(),
+            untold: AtomicBool::new(false),
+            telling: Mutex::default(),
+            config_read: Mutex::default(),
         }
+    }
+
+    pub fn changing(&self) -> Changing<'_> {
+        Changing(Some(self.bus.changing()), self)
+    }
+
+    /// The file of the settings as it was when they were read from it last.
+    pub fn config_read(&self) -> crate::loader::Stamp {
+        *self.config_read.lock().unwrap()
+    }
+
+    /// The settings are as the file had them when it was `stamp`.
+    pub fn set_config_read(&self, stamp: crate::loader::Stamp) {
+        *self.config_read.lock().unwrap() = stamp;
     }
 
     pub fn set_on_settled(&self, f: impl Fn(&Context) + Send + Sync + 'static) {
         *self.on_settled.lock().unwrap() = Some(Arc::new(f));
     }
 
-    pub(crate) fn notify_settled(&self) {
-        let cb = self.on_settled.lock().unwrap().clone();
-        if let Some(cb) = cb {
-            cb(self);
+    /// What plugins say of their settings, or which of them run, has changed. Whoever follows
+    /// that is told once no plugin starts or stops any more, with all that was said until then.
+    pub(crate) fn said(&self) {
+        self.untold.store(true, Ordering::SeqCst);
+        self.tell_said();
+    }
+
+    fn tell_said(&self) {
+        if self.bus.is_changing() {
+            // Whoever has that in hand tells, see `Changing`.
+            return;
+        }
+        let _one = self.telling.lock().unwrap();
+        if self.untold.swap(false, Ordering::SeqCst) {
+            let cb = self.on_settled.lock().unwrap().clone();
+            if let Some(cb) = cb {
+                cb(self);
+            }
         }
     }
 
@@ -87,15 +136,22 @@ impl Context {
     }
 }
 
+/// What a part of a plugin, which is the plugin itself or what it runs while services are there
+/// (`when`), has said of the settings of the plugin. It goes with the part.
+struct Part {
+    plugin: Arc<Plugin>,
+    update: Option<(UpdateFn, UserData)>,
+    /// The settings that it has described while it runs, see `describe_settings`.
+    described: Arc<[Setting]>,
+    /// The settings that it has no use for, see `unused_settings`: those to turn off, and those
+    /// to remove.
+    refused: Arc<(Vec<String>, Vec<String>)>,
+}
+
 /// What an instance of a plugin and the host exchange while it runs.
 pub struct Live {
     values: RwLock<Arc<Values>>,
-    update: Mutex<Option<(UpdateFn, UserData)>>,
-    /// The settings that it has described while it runs, see `describe_settings`.
-    described: Mutex<Arc<[Setting]>>,
-    /// The settings that it has no use for, see `unused_settings`: those to turn off, and those
-    /// to remove.
-    refused: Mutex<Arc<(Vec<String>, Vec<String>)>>,
+    parts: Mutex<Vec<Part>>,
     /// The services that it has open now, each with whether it is there for others: one that
     /// it has opened in a call that has not returned yet is not, as it may still be filling it.
     offered: Mutex<std::collections::BTreeMap<String, bool>>,
@@ -130,19 +186,57 @@ impl Live {
     pub fn new(values: Values) -> Self {
         Self {
             values: RwLock::new(Arc::new(values)),
-            update: Mutex::default(),
-            described: Mutex::new(Arc::new([])),
-            refused: Mutex::default(),
+            parts: Mutex::default(),
             offered: Mutex::default(),
         }
     }
 
-    pub fn described(&self) -> Arc<[Setting]> {
-        self.described.lock().unwrap().clone()
+    /// What the part `plugin` of it has said so far, for it to say more. `None` if it has
+    /// stopped.
+    fn part<T>(
+        self: &Arc<Self>,
+        plugin: &Arc<Plugin>,
+        say: impl FnOnce(&mut Part) -> T,
+    ) -> Option<T> {
+        let is = |part: &Part| Arc::ptr_eq(&part.plugin, plugin);
+        let new = {
+            let mut parts = self.parts.lock().unwrap();
+            let new = !parts.iter().any(is);
+            if new {
+                parts.push(Part {
+                    plugin: plugin.clone(),
+                    update: None,
+                    described: Arc::new([]),
+                    refused: Arc::default(),
+                });
+            }
+            new
+        };
+        if new {
+            let (live, gone) = (Arc::downgrade(self), Arc::downgrade(plugin));
+            plugin.own(move || {
+                if let Some(live) = live.upgrade() {
+                    let mut parts = live.parts.lock().unwrap();
+                    parts.retain(|part| !std::ptr::eq(Arc::as_ptr(&part.plugin), gone.as_ptr()));
+                }
+            });
+        }
+        self.parts.lock().unwrap().iter_mut().find(|part| is(part)).map(say)
     }
 
+    /// The settings that it has described while it runs, see `describe_settings`.
+    pub fn described(&self) -> Arc<[Setting]> {
+        let parts = self.parts.lock().unwrap();
+        parts.iter().flat_map(|part| part.described.iter().cloned()).collect()
+    }
+
+    /// The settings that it has no use for, see `unused_settings`: those to turn off, and those
+    /// to remove.
     pub fn refused(&self) -> Arc<(Vec<String>, Vec<String>)> {
-        self.refused.lock().unwrap().clone()
+        let parts = self.parts.lock().unwrap();
+        let aside = parts.iter().flat_map(|part| part.refused.0.iter().cloned()).collect();
+        let dropped = parts.iter().flat_map(|part| part.refused.1.iter().cloned()).collect();
+        Arc::new((aside, dropped))
     }
 
     pub fn values(&self) -> Values {
@@ -153,10 +247,18 @@ impl Live {
         *self.values.write().unwrap() = Arc::new(values);
     }
 
-    /// Tells the plugin that there are new values. False if it has to start again.
+    /// Tells the plugin that there are new values: each part of it that wants to hear of them,
+    /// as a call into that part. False if it has to start again, which is so if no part does.
     pub fn update(&self) -> bool {
-        let update = *self.update.lock().unwrap();
-        update.is_some_and(|(cb, user_data)| unsafe { cb(user_data.get()) } == S_OK)
+        let asked: Vec<_> = {
+            let parts = self.parts.lock().unwrap();
+            parts.iter().filter_map(|part| Some((part.plugin.clone(), part.update?))).collect()
+        };
+        let takes = |(plugin, (cb, user_data)): &(Arc<Plugin>, (UpdateFn, UserData))| {
+            // A part that stops has nothing to take them with, and nothing to say against them.
+            plugin.enter().is_none_or(|_entered| unsafe { cb(user_data.get()) } == S_OK)
+        };
+        !asked.is_empty() && asked.iter().all(takes)
     }
 }
 
@@ -1283,12 +1385,11 @@ unsafe extern "C" fn describe_settings(ctx: *mut Handle, about: *const c_char) -
             return E_INVALIDARG;
         }
     };
-    *ctx.inner.live.described.lock().unwrap() = described.into();
-    // Whoever writes the config hears of them as of a plugin that has started. While plugins
-    // start, they are told when that is done, with all that was described until then.
-    if !ctx.inner.context.bus.is_changing() {
-        ctx.inner.context.notify_settled();
+    if ctx.inner.live.part(ctx.plugin, |part| part.described = described.into()).is_none() {
+        return E_HANDLE;
     }
+    // Whoever writes the config hears of them as of a plugin that has started.
+    ctx.inner.context.said();
     S_OK
 }
 
@@ -1309,10 +1410,15 @@ unsafe extern "C" fn unused_settings(
         }
     }
     let refused = Arc::new((keys(aside, aside_count), keys(dropped, dropped_count)));
-    let same = std::mem::replace(&mut *ctx.inner.live.refused.lock().unwrap(), refused.clone());
+    let now = refused.clone();
+    let Some(before) =
+        ctx.inner.live.part(ctx.plugin, |part| std::mem::replace(&mut part.refused, now))
+    else {
+        return E_HANDLE;
+    };
     // As what it describes: whoever writes the config hears of it.
-    if same != refused && !ctx.inner.context.bus.is_changing() {
-        ctx.inner.context.notify_settled();
+    if before != refused {
+        ctx.inner.context.said();
     }
     S_OK
 }
@@ -1323,8 +1429,11 @@ unsafe extern "C" fn on_update(
     user_data: *mut c_void,
 ) -> HRESULT {
     let ctx = live!(CtxObject, ctx, E_HANDLE);
-    *ctx.inner.live.update.lock().unwrap() = cb.map(|cb| (cb, UserData(user_data)));
-    S_OK
+    let update = cb.map(|cb| (cb, UserData(user_data)));
+    match ctx.inner.live.part(ctx.plugin, |part| part.update = update) {
+        Some(()) => S_OK,
+        None => E_HANDLE,
+    }
 }
 
 unsafe extern "C" fn is_stopping(handle: *mut Handle) -> i32 {

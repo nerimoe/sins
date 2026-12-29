@@ -1,3 +1,4 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::{c_void, CStr, CString};
 use std::os::windows::ffi::OsStrExt;
 use std::path::{Path, PathBuf};
@@ -208,8 +209,11 @@ pub fn deferred(path: &Path, stamp: Stamp) -> bool {
 
 /// A file of the plugins folder. srs makes plugins of the DLLs that are made for it ([`own`]),
 /// and loaders are asked about all others.
+#[derive(Clone)]
 pub struct Unknown {
     path: PathBuf,
+    /// The file as it was when it was looked at: once it is another, it is looked at anew.
+    stamp: Stamp,
     exports: Vec<String>,
     order: PluginOrder,
     /// For a plugin DLL of srs that srs does not load, why not.
@@ -225,7 +229,8 @@ impl Unknown {
     #[cfg(test)]
     pub fn for_test(path: impl Into<PathBuf>, exports: Vec<String>) -> Self {
         let order = PluginOrder::external(0, 0);
-        Self { path: path.into(), exports, order, why: None, said: None, asked: Vec::new() }
+        let (path, stamp) = (path.into(), None);
+        Self { path, stamp, exports, order, why: None, said: None, asked: Vec::new() }
     }
 
     /// A plugin of srs that no loader takes, which says this of itself in its file.
@@ -434,7 +439,7 @@ pub(crate) fn made_of(
     file: &Unknown,
     ask: impl FnOnce(*mut Handle) -> Result<bool, String>,
 ) -> Made {
-    let stamp = stamp(&file.path);
+    let stamp = file.stamp;
     let mut state = Registered::default();
     match ask((&raw mut state).cast()) {
         Ok(true) => {}
@@ -465,6 +470,10 @@ pub fn load_hosted(loader: &Loader, file: &Unknown) -> Made {
         return Made::Left(None);
     };
     made_of(file, |reg| {
+        // As every call into a plugin: not once it stops, and it does not stop meanwhile.
+        let Some(_entered) = loader.plugin.enter() else {
+            return Ok(false);
+        };
         let hr = unsafe { (loader.callback)(loader.user_data.get(), said.as_ptr(), reg) };
         Ok(hr == S_OK)
     })
@@ -543,6 +552,8 @@ pub fn files(dir: &Path) -> Vec<PathBuf> {
 /// why it is nothing that can be used. `order` is its place among the files, which the plugins
 /// from it have among plugins.
 pub fn look(path: PathBuf, order: PluginOrder) -> std::result::Result<Unknown, String> {
+    // Before it is read: what is written after that is another file to whoever compares.
+    let stamp = stamp(&path);
     let is_dll = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll"));
     let bytes = if is_dll { std::fs::read(&path).unwrap_or_default() } else { Vec::new() };
     let exports = match is_dll {
@@ -553,21 +564,33 @@ pub fn look(path: PathBuf, order: PluginOrder) -> std::result::Result<Unknown, S
         false => Vec::new(),
     };
     let said = said(&bytes);
-    Ok(Unknown { path, exports, order, why: None, said, asked: Vec::new() })
+    Ok(Unknown { path, stamp, exports, order, why: None, said, asked: Vec::new() })
+}
+
+/// The files of the plugins folder as they were when srs looked at them, and those among them
+/// that were no use as they were, which may have been half written.
+#[derive(Default)]
+pub struct Seen {
+    pub files: BTreeMap<PathBuf, Stamp>,
+    pub useless: BTreeSet<PathBuf>,
 }
 
 /// Looks at everything in the plugins folder, which has `files`: the plugins that srs makes of
 /// them itself, and the files that loaders may know.
-fn scan(files: &[PathBuf]) -> (Vec<Spec>, Vec<Unknown>) {
-    let (mut plugins, mut unknown) = (Vec::new(), Vec::new());
+fn scan(files: &[PathBuf]) -> (Vec<Spec>, Vec<Unknown>, Seen) {
+    let (mut plugins, mut unknown, mut seen) = (Vec::new(), Vec::new(), Seen::default());
     for (position, path) in files.iter().enumerate() {
+        seen.files.insert(path.clone(), stamp(path));
         match look(path.clone(), PluginOrder::external(0, position)).map(own) {
             Ok(Ok(plugin)) => plugins.push(plugin),
             Ok(Err(file)) => unknown.push(*file),
-            Err(why) => dprintf!("Plugins: {} is not used: {why}\n", file_name(path)),
+            Err(why) => {
+                dprintf!("Plugins: {} is not used: {why}\n", file_name(path));
+                seen.useless.insert(path.clone());
+            }
         }
     }
-    (plugins, unknown)
+    (plugins, unknown, seen)
 }
 
 /// The plugins that are part of srs, in no particular order: what starts when is only a matter of the
@@ -639,9 +662,9 @@ impl Host {
         host
     }
 
+    /// A file that cannot be read now is read when it can be, as one that has changed.
     fn read(&self) {
-        let doc = config::load(self.config).unwrap_or_default();
-        self.context.set_doc(Arc::new(doc));
+        let _ = config::reload(self.context, self.config);
     }
 
     /// The settings as they are now.
@@ -691,13 +714,12 @@ impl Host {
     pub fn start(&self) {
         let context = self.context;
         // Whoever waits for plugins, such as the game, waits for all of them.
-        let _changing = context.bus.changing();
+        let _changing = context.changing();
         let folder = self.bridge.plugins_dir(&self.doc().get_str("srs.plugins", ""));
         let folder = std::path::absolute(&folder).unwrap_or(folder);
         dprintf!("Plugins: looking in {}\n", folder.display());
         // As it is before any plugin runs: what comes later is taken when it comes.
-        let files = files(&folder);
-        let (mut plugins, unknown) = scan(&files);
+        let (mut plugins, unknown, seen) = scan(&files(&folder));
         for (position, register) in builtin().enumerate() {
             let spec = if position == 0 {
                 core::spec(PluginOrder::builtin(0, position), Arc::clone(self.bridge))
@@ -712,15 +734,13 @@ impl Host {
         plugins.push(webui::settings_page(PluginOrder::builtin(0, position), move |request| {
             manage::answer(context, config, request)
         }));
-        let stamp = || std::fs::metadata(self.config).and_then(|m| m.modified()).ok();
-        let before = stamp();
         context.instances.add(plugins);
         context.instances.add_unknown(unknown);
         context.instances.configure_quietly(context);
         // Plugins may write the file as they start, such as `auto`, also for what they hear of
         // each other then. Nothing runs the game yet, so everything may change.
         context.instances.quiesce(context);
-        if stamp() != before {
+        if stamp(self.config) != context.config_read() {
             self.read();
             context.instances.configure_quietly(context);
         }
@@ -733,7 +753,7 @@ impl Host {
         }
 
         context.bus.log_handlers();
-        instances::watch(context, self.config.to_path_buf(), folder, files);
+        instances::watch(context, self.config.to_path_buf(), folder, seen);
     }
 
     /// Lets plugins clean up before srs exits.
