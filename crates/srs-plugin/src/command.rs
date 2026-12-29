@@ -783,24 +783,15 @@ impl Dispatcher {
         let mut raw = raw_command(unit, addr, opcode, data, out, status, reply);
         raw.prebuild = 1;
         run(&self.commands, NOBODY, &mut raw);
-        let mut answer = Answer {
+        // Nobody is waited for: an answer that nobody makes ahead is none, which is so too when
+        // whoever could make it says that this one is not to be made ahead. The mux asks for
+        // them again when whoever has a say in them has changed.
+        Answer {
             answered: raw.handled != 0,
             status: raw.status,
             reply: raw.reply != 0,
             len: raw.out_len.min(out.len()),
-        };
-        if !answer.answered && self.ctx.wait_for_changes(TIMEOUT) {
-            raw = raw_command(unit, addr, opcode, data, out, status, reply);
-            raw.prebuild = 1;
-            run(&self.commands, NOBODY, &mut raw);
-            answer = Answer {
-                answered: raw.handled != 0,
-                status: raw.status,
-                reply: raw.reply != 0,
-                len: raw.out_len.min(out.len()),
-            };
         }
-        answer
     }
 
     /// The same, for the board at `addr` on the line, as the protocol says.

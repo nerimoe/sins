@@ -16,7 +16,7 @@ use srs_plugin::Result as PluginResult;
 use srs_sega as builtin;
 use winhook::dprintf;
 
-use super::mirror::{follow, Mirrored, Mirrors};
+use super::mirror::{follow, Making, Mirrored, Mirrors};
 
 const FRAME_SYNC: u8 = 0xFF;
 
@@ -202,7 +202,7 @@ impl Slider {
                 continue;
             };
             let mut out = [0u8; MAX_REPLY];
-            let _ = self.commands.dispatch_mirror_build(
+            let answer = self.commands.dispatch_mirror_build(
                 0,
                 0,
                 opcode as u32,
@@ -211,6 +211,9 @@ impl Slider {
                 0,
                 answers(opcode),
             );
+            // Once it is done, as a command that the game waited for: whoever follows what was
+            // done has what it has set before it.
+            self.mirrors.record(0, 0, opcode as u32, payload, &[], answer.status);
         }
         S_OK
     }
@@ -221,10 +224,10 @@ impl Mirrored for Slider {
         &self.mirrors
     }
 
-    fn publish(&self) {
-        self.mirrors.set("set_led", &[]);
+    fn publish(&self, making: &Making) {
+        self.mirrors.set(making, "set_led", &[]);
         if !self.scan_active.load(Ordering::Acquire) {
-            self.mirrors.release("scan");
+            self.mirrors.none(making, "scan");
             return;
         }
         let mut out = [0u8; MAX_REPLY];
@@ -232,18 +235,16 @@ impl Mirrored for Slider {
             self.commands.dispatch_mirror_build(0, 0, OP_REPORT as u32, &[], &mut out, 0, true);
         if ans.answered && ans.reply {
             let body = frame_body(&mut [0u8; 259], OP_REPORT, &out[..ans.len]).to_vec();
-            self.mirrors.set("scan", &body);
+            self.mirrors.set(making, "scan", &body);
         } else {
-            self.mirrors.release("scan");
+            self.mirrors.none(making, "scan");
         }
     }
 
+    /// What the game side has answered ahead of what is written here afterwards is recorded
+    /// when that is done, see `on_write_behind`.
     fn recorded(&self, event: &MirrorEvent<'_>) {
-        if event.write_behind {
-            if let Some((opcode, payload)) = split(event.req) {
-                self.mirrors.record(0, 0, opcode as u32, payload, &[], 0);
-            }
-        } else if event.slot_name == "scan" {
+        if !event.write_behind && event.slot_name == "scan" {
             let payload = event.reply.get(3..).unwrap_or(&[]);
             self.mirrors.record(0, 0, OP_REPORT as u32, &[], payload, 0);
         }

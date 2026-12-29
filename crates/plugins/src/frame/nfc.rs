@@ -10,7 +10,7 @@ use srs_plugin::Result as PluginResult;
 use srs_sega as builtin;
 use winhook::dprintf;
 
-use super::mirror::{follow, Mirrored, Mirrors};
+use super::mirror::{follow, Making, Mirrored, Mirrors};
 use super::sg;
 
 const ADDR_NFC: u8 = 0x00;
@@ -155,7 +155,14 @@ impl Reader {
         } else {
             self.commands.dispatch_at(0, addr32, opcode, payload, &mut out, status, preset_reply)
         };
-        if prebuild || !answer.reply {
+        if prebuild {
+            // Written here after the game side has answered it: recorded once it is done, as a
+            // command that the game waited for, so whoever follows what was done has what it
+            // has set before it.
+            self.mirrors.record(0, addr32, opcode, payload, &out[..answer.len], answer.status);
+            return None;
+        }
+        if !answer.reply {
             return None;
         }
         let (status, slice) = if answer.answered {
@@ -188,11 +195,11 @@ impl Mirrored for Reader {
         &self.mirrors
     }
 
-    fn publish(&self) {
+    fn publish(&self, making: &Making) {
         let m = &self.mirrors;
-        m.set("led_set", &sg::reply_body(ADDR_LED, 0, OP_LED_SET as u8, STATUS_OK, &[]));
-        m.set("led_rgb", &[]);
-        m.set("led_thinca", &[]);
+        m.set(making, "led_set", &sg::reply_body(ADDR_LED, 0, OP_LED_SET as u8, STATUS_OK, &[]));
+        m.set(making, "led_rgb", &[]);
+        m.set(making, "led_thinca", &[]);
         let mut out = [0u8; MAX_REPLY];
         let answer = self.commands.dispatch_mirror_build(
             0,
@@ -205,20 +212,17 @@ impl Mirrored for Reader {
         );
         if answer.answered && answer.status == 0 && out[..answer.len] == [0] {
             let idle = sg::reply_body(ADDR_NFC, 0, OP_CARD_DETECT as u8, STATUS_OK, &[0]);
-            m.set("card_detect", &idle);
+            m.set(making, "card_detect", &idle);
         } else {
-            m.release("card_detect");
+            m.none(making, "card_detect");
         }
     }
 
     fn recorded(&self, event: &MirrorEvent<'_>) {
         let status = event.reply.get(4).copied().unwrap_or(STATUS_OK) as u32;
         let reply = event.reply.get(6..).unwrap_or(&[]);
-        if event.write_behind {
-            if let Some((addr, _, code, payload)) = sg::split(event.req) {
-                self.mirrors.record(0, addr as u32, code as u32, payload, reply, status);
-            }
-        } else if event.slot_name == "card_detect" {
+        // What is written here afterwards is recorded when that is done, see `run_frame`.
+        if !event.write_behind && event.slot_name == "card_detect" {
             self.mirrors.record(0, ADDR_NFC as u32, OP_CARD_DETECT, &[], reply, status);
         }
     }

@@ -485,14 +485,16 @@ impl Multiplexer {
             let mut raw = raw_command(unit, addr, opcode, &data, &mut out, status, reply);
             raw.prebuild = u32::from(prebuild);
             self.run(&worker, &mut raw, prebuild);
-            // Whoever is going to answer it may just be starting.
+            // Whoever is going to answer it may just be starting: the game waits for that. An
+            // answer made ahead does not: there is none then, and they are made again when
+            // whoever has a say in them has changed, see `handlers_changed`.
             let special = matches!(raw.opcode, OP_OPEN | OP_CLOSE);
             let still_wanted = || {
                 let job = worker.job.lock().unwrap();
                 job.phase != Phase::Abandoned && !job.closed
             };
-            if raw.handled == 0 && !special && still_wanted() && self.ctx.wait_for_changes(TIMEOUT)
-            {
+            let waits = raw.handled == 0 && !special && !prebuild && still_wanted();
+            if waits && self.ctx.wait_for_changes(TIMEOUT) {
                 self.run(&worker, &mut raw, prebuild);
             }
             if !prebuild {

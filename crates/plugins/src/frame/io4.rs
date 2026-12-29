@@ -1,5 +1,5 @@
 use std::sync::atomic::{AtomicU8, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use srs_plugin::command::Dispatcher;
 use srs_plugin::device::{Device, MirrorEvent, MirrorKind, MirrorSpec, RawDevice};
@@ -8,7 +8,7 @@ use windows_sys::core::HRESULT;
 use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, E_FAIL, S_OK};
 use winhook::{dprintf, hr_from_win32};
 
-use super::mirror::{follow, Mirrored, Mirrors};
+use super::mirror::{follow, Making, Mirrored, Mirrors};
 
 const IOCTL_HID_GET_MANUFACTURER_STRING: u32 = (0x0B << 16) | (110 << 2) | 2;
 const IOCTL_HID_GET_PRODUCT_STRING: u32 = (0x0B << 16) | (111 << 2) | 2;
@@ -39,19 +39,13 @@ pub struct Board {
     commands: Dispatcher,
     mirrors: Mirrors,
     system_status: AtomicU8,
-    poll_buf: Mutex<[u8; REPORT_LEN]>,
 }
 
 impl Board {
     #[cfg(test)]
     pub fn new(commands: Dispatcher) -> Self {
         let mirrors = Mirrors::new(&commands, "", &["poll"]).expect("answer.poll state");
-        Self {
-            commands,
-            mirrors,
-            system_status: AtomicU8::new(0x02),
-            poll_buf: Mutex::new([0u8; REPORT_LEN]),
-        }
+        Self { commands, mirrors, system_status: AtomicU8::new(0x02) }
     }
 
     pub fn attach(commands: Dispatcher, device: Device) -> srs_plugin::Result<Arc<Self>> {
@@ -61,7 +55,6 @@ impl Board {
             commands: commands.clone(),
             mirrors,
             system_status: AtomicU8::new(0x02),
-            poll_buf: Mutex::new([0u8; REPORT_LEN]),
         });
         follow(&commands, &board)?;
         Ok(board)
@@ -69,12 +62,6 @@ impl Board {
 
     fn clear_snapshot(&self) {
         self.mirrors.release_all();
-    }
-
-    fn publish_snapshot_bytes(&self, report: &[u8]) {
-        if self.mirrors.enabled() {
-            self.mirrors.set("poll", report);
-        }
     }
 
     #[cfg(test)]
@@ -146,11 +133,11 @@ impl Mirrored for Board {
         &self.mirrors
     }
 
-    fn publish(&self) {
-        let mut buf = self.poll_buf.lock().unwrap();
-        match self.poll_slice_preview(&mut buf[..]) {
-            Ok(true) => self.mirrors.set("poll", &buf[..REPORT_LEN]),
-            _ => self.clear_snapshot(),
+    fn publish(&self, making: &Making) {
+        let mut buf = [0u8; REPORT_LEN];
+        match self.poll_slice_preview(&mut buf) {
+            Ok(true) => self.mirrors.set(making, "poll", &buf),
+            _ => self.mirrors.none(making, "poll"),
         }
     }
 
@@ -178,11 +165,13 @@ impl RawDevice for Board {
         if out.len() < REPORT_LEN {
             return Err(hr_from_win32(ERROR_INSUFFICIENT_BUFFER));
         }
-        let mut buf = self.poll_buf.lock().unwrap();
-        match self.poll_slice(&mut buf[..]) {
+        // What the game gets now is also what it may read again by itself.
+        let making = self.mirrors.make();
+        let mut buf = [0u8; REPORT_LEN];
+        match self.poll_slice(&mut buf) {
             Ok(true) => {
-                out[..REPORT_LEN].copy_from_slice(&buf[..]);
-                self.publish_snapshot_bytes(&buf[..REPORT_LEN]);
+                out[..REPORT_LEN].copy_from_slice(&buf);
+                self.mirrors.set(&making, "poll", &buf);
                 Ok(REPORT_LEN)
             }
             Ok(false) => {

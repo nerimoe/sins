@@ -11,7 +11,7 @@ use srs_plugin::device::{Device, MirrorEvent, MirrorSpec, RawDevice};
 use srs_plugin::Result as PluginResult;
 use winhook::{dprintf, hr_from_win32};
 
-use super::mirror::{follow, Mirrored, Mirrors};
+use super::mirror::{follow, Making, Mirrored, Mirrors};
 
 pub(super) const FRAME_SYNC: u8 = 0xE0;
 
@@ -209,7 +209,7 @@ impl Board {
                     let preset_reply =
                         !ack_is_optional(opcode) || self.acks.load(Ordering::Relaxed);
                     let mut out = [0u8; MAX_REPLY];
-                    let _ = self.commands.dispatch_mirror_build(
+                    let answer = self.commands.dispatch_mirror_build(
                         self.unit,
                         0,
                         opcode as u32,
@@ -218,6 +218,9 @@ impl Board {
                         STATUS_OK as u32,
                         preset_reply,
                     );
+                    // Once it is done, as a command that the game waited for: whoever follows
+                    // what was done has what it has set before it.
+                    self.mirrors.record(self.unit, 0, opcode as u32, payload, &[], answer.status);
                 }
                 Ok(None) => break,
                 Err(hr) => dprintf!("LED 15070: Deframe error 0x{:08x}\n", hr as u32),
@@ -232,20 +235,16 @@ impl Mirrored for Board {
         &self.mirrors
     }
 
-    fn publish(&self) {
+    fn publish(&self, making: &Making) {
         match self.acks.load(Ordering::Acquire) {
-            true => self.mirrors.set_all(&reply_body(0, STATUS_OK, &[])),
-            false => self.mirrors.set_all(&[]),
+            true => self.mirrors.set_all(making, &reply_body(0, STATUS_OK, &[])),
+            false => self.mirrors.set_all(making, &[]),
         }
     }
 
-    fn recorded(&self, event: &MirrorEvent<'_>) {
-        let Some((opcode, payload)) = split(event.req).filter(|_| event.write_behind) else {
-            return;
-        };
-        let status = event.reply.get(4).copied().unwrap_or(STATUS_OK) as u32;
-        self.mirrors.record(self.unit, 0, opcode as u32, payload, &[], status);
-    }
+    /// Nothing: what the game side has answered ahead is all written here afterwards, and
+    /// recorded when it is done, see `on_write_behind`.
+    fn recorded(&self, _: &MirrorEvent<'_>) {}
 }
 
 impl RawDevice for Board {

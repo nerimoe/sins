@@ -7,7 +7,7 @@ use srs_plugin::command::Dispatcher;
 use srs_plugin::device::{Device, MirrorEvent, MirrorKind, MirrorSpec, RawDevice};
 use srs_plugin::Result as PluginResult;
 
-use super::mirror::{follow, Mirrored, Mirrors};
+use super::mirror::{follow, Making, Mirrored, Mirrors};
 
 pub struct Ioctls {
     commands: Dispatcher,
@@ -37,14 +37,14 @@ impl Mirrored for Ioctls {
         &self.mirrors
     }
 
-    fn publish(&self) {
+    fn publish(&self, making: &Making) {
         let mut out = [0u8; 64];
         let answer =
             self.commands.dispatch_mirror_build(0, 0, self.mirrored, &[], &mut out, 0, true);
         if answer.answered && answer.status == 0 {
-            self.mirrors.set("cpu_temp", &out[..answer.len]);
+            self.mirrors.set(making, "cpu_temp", &out[..answer.len]);
         } else {
-            self.mirrors.release("cpu_temp");
+            self.mirrors.none(making, "cpu_temp");
         }
     }
 
