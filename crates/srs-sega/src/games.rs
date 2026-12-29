@@ -5,8 +5,8 @@
 //! its IO board (`mai2/io`, `mu3/io`, `chuni/io`) and those on its slider (`chuni/slider`), each
 //! there while the plugin has the device for it. Their states are mapped directly onto the
 //! channels of that device under the calling plugin's own priority, and are known under the name
-//! of the cabinet whichever device it is: `mai2.test`, `chuni.slider.1.up`. Both CHUNITHMs have
-//! one cabinet, and so one name for its controls.
+//! of the cabinet whichever device it is: `mai2.p1_button1`, `chuni.slider.1.up`. Both CHUNITHMs
+//! have one cabinet, and so one name for its controls.
 
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;

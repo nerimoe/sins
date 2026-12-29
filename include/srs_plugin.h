@@ -836,15 +836,21 @@ static inline HRESULT srs_register(
 }
 
 /* Opens a service that the plugin has in `provides` of its manifest. One declared with a
-   name that ends in ".*", such as "raw.*", stands for any service of that beginning: the plugin
-   opens those that it has while it runs, at any time. */
+   name that ends in "*" after a "." or a "/", such as "raw.*", stands for any service of that
+   beginning: the plugin opens those that it has while it runs, at any time.
+
+   The members of a service are known as <name>.<member>, with the name of the service up to a "/"
+   in it: `p1_button1` of "mai2/io" is mai2.p1_button1, and `devices` of "raw.nfc" is
+   raw.nfc.devices. So "/" is for services that have their members under one name, each of them
+   there on its own. Among those a name is one member: a second one of it is not added, and the
+   log says so. */
 static inline srs_exported *srs_open_service(srs_ctx *ctx, const char *name)
 {
     return srs_plugin_api->open_service(ctx, name);
 }
 
-/* Takes back a service that was opened under a name declared with ".*", while the plugin goes on.
-   Whoever uses it stops, as when the plugin that provides a service stops. */
+/* Takes back a service that was opened under a name declared with a "*" at its end, while the
+   plugin goes on. Whoever uses it stops, as when the plugin that provides a service stops. */
 static inline HRESULT srs_close_service(srs_exported *exported)
 {
     return srs_plugin_api->close_service(exported);

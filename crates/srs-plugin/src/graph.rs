@@ -7,8 +7,8 @@ use crate::{c_str, write_to_vec, Ctx, MergeMode, RefTransform, H};
 
 /// The name that the members of the service `service` are known under: its own, up to a `/` in
 /// it. What follows the `/` tells apart services that have their members under one name, each of
-/// them there on its own, such as the controls of a game on each of its devices: `mai2/io4` has
-/// `mai2.test`, and `chusan/io4` and `chusan/slider` have `chusan.ir1` and `chusan.slider.1.up`.
+/// them there on its own, such as the controls of a cabinet on each part of it: `mai2/io` has
+/// `mai2.p1_button1`, and `chuni/io` and `chuni/slider` have `chuni.ir1` and `chuni.slider.1.up`.
 pub fn known_as(service: &str) -> &str {
     service.split_once('/').map_or(service, |(name, _)| name)
 }

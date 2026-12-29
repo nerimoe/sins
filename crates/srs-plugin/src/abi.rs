@@ -159,12 +159,12 @@ pub struct Api {
     pub plugin_id: unsafe extern "C" fn(ctx: H) -> u32,
 
     /// Opens a service that the manifest has in `provides`. One that was declared with a
-    /// name that ends in `.*`, such as `raw.*`, stands for any service of that beginning: the
-    /// plugin opens those that it has while it runs, at any time, and others count them as
-    /// provided from then on.
+    /// name that ends in `.*` or `/*`, such as `raw.*` or `mai2/*`, stands for any service of that
+    /// beginning: the plugin opens those that it has while it runs, at any time, and others count
+    /// them as provided from then on.
     pub open_service: unsafe extern "C" fn(ctx: H, name: Str) -> H,
-    /// Takes back a service that was opened under a name declared with `.*`, while the plugin
-    /// goes on. Whoever uses it stops, as when the plugin that provides a service stops.
+    /// Takes back a service that was opened under a name declared with `.*` or `/*`, while the
+    /// plugin goes on. Whoever uses it stops, as when the plugin that provides a service stops.
     pub close_service: unsafe extern "C" fn(export: H) -> HResult,
     /// Resolves a service that the manifest has in `uses`, or that was given to `when`.
     pub resolve_service: unsafe extern "C" fn(ctx: H, name: Str) -> H,

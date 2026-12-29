@@ -576,8 +576,6 @@ impl Bus {
         services.values().filter(|s| s.owner.alive()).flat_map(|s| s.listeners()).collect()
     }
 
-    /// What plugins say on the bus now: by service, every state value, ref, active connection,
-    /// and hook handler.
     /// The service that has a member already which is known by the name that `member` of
     /// `service` would have, see [`known_as`]: the services that share a name share its members'
     /// names, each of which is one member.
@@ -593,6 +591,8 @@ impl Bus {
         Some(other.name.clone())
     }
 
+    /// What plugins say on the bus now: by service, every state value, ref, active connection,
+    /// and hook handler.
     pub fn describe(&self) -> String {
         let services: Vec<(String, Arc<Interface>)> = self
             .services
