@@ -1931,6 +1931,13 @@ impl Hook {
         entries.iter().find(|e| e.plugin.alive()).map(|e| (e.plugin.clone(), e.handler.clone()))
     }
 
+    /// The handler of `plugin`, if it has one here.
+    pub(crate) fn handler_of(&self, plugin: &Arc<Plugin>) -> Option<HookFn> {
+        let entries = self.entries.lock().unwrap();
+        let of = |e: &&HookEntry| Arc::ptr_eq(&e.plugin, plugin) && e.plugin.alive();
+        entries.iter().find(of).map(|e| e.handler.clone())
+    }
+
     /// The handler that the hook goes to first now, held so that it can be run.
     pub fn first(self: &Arc<Self>) -> Option<HookCall> {
         let entries = self.entries.lock().unwrap().clone();

@@ -8,7 +8,7 @@ pub const MIRROR_WORDS: usize = 32;
 pub const MIRROR_MAX_LEN: usize = MIRROR_WORDS * 8;
 pub const MIRROR_KEY_MAX: usize = 32;
 pub const MIRROR_PATCH_MAX: usize = 4;
-pub const MIRROR_SPEC_WORDS: usize = 12;
+pub const MIRROR_SPEC_WORDS: usize = 13;
 
 pub const MIRROR_RING_CAP: usize = 512;
 
@@ -491,6 +491,9 @@ pub struct ShmMirrorSpec {
     pub copy_src: [u8; MIRROR_PATCH_MAX],
     pub copy_dst: [u8; MIRROR_PATCH_MAX],
     pub copy_len: [u8; MIRROR_PATCH_MAX],
+    /// Which answer of the device this is the request of, as the device numbers them. Whoever
+    /// answers from it says so in what it records, so that it is told to whoever made it.
+    pub entry: u64,
 }
 
 impl ShmMirrorSpec {
@@ -546,6 +549,7 @@ impl ShmMirrorSpec {
         bytes[84..88].copy_from_slice(&self.copy_src);
         bytes[88..92].copy_from_slice(&self.copy_dst);
         bytes[92..96].copy_from_slice(&self.copy_len);
+        bytes[96..104].copy_from_slice(&self.entry.to_le_bytes());
         std::array::from_fn(|i| u64::from_le_bytes(bytes[i * 8..(i + 1) * 8].try_into().unwrap()))
     }
 
@@ -562,6 +566,7 @@ impl ShmMirrorSpec {
             copy_count: bytes[3],
             code: u32::from_le_bytes(bytes[4..8].try_into().unwrap()),
             framing: WireFraming::from_bytes(&framing_bytes).unwrap_or_default(),
+            entry: u64::from_le_bytes(bytes[96..104].try_into().unwrap()),
             ..Self::default()
         };
         out.key_bytes.copy_from_slice(&bytes[20..52]);

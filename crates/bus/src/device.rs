@@ -101,10 +101,22 @@ pub trait RawDevice: Send + Sync {
     fn on_ioctl(&self, _code: u32, _data: &[u8], _out: &mut [u8]) -> Result<usize, HRESULT> {
         Err(S_FALSE)
     }
-    /// Fast-path lookup against core-mirrored response states in shared memory.
+    /// Fast-path lookup against core-mirrored response states in shared memory, for a read of the
+    /// game: it is recorded as one, see [`Self::on_mirror_event`].
     /// Returns `Some(n)` when a fresh, consistent answer with `write_gen >= min_write_gen`
     /// and age `<= max_age` was formatted into `out`; `None` falls back to IPC.
     fn read_mirror(
+        &self,
+        _query: MirrorQuery<'_>,
+        _out: &mut [u8],
+        _min_write_gen: u64,
+        _max_age: Duration,
+    ) -> Option<usize> {
+        None
+    }
+    /// What [`Self::read_mirror`] would give now, for whoever only looks at it: the game has read
+    /// nothing, so nothing is recorded.
+    fn peek_mirror(
         &self,
         _query: MirrorQuery<'_>,
         _out: &mut [u8],
@@ -279,6 +291,8 @@ pub trait MirrorSink: Send + Sync {
 
 /// A mirror read or write-behind that a game process answered by itself, see [`MirrorEvent`].
 pub(crate) struct RecordedEvent {
+    /// The answer that the game read, see [`ShmMirrorSpec::entry`].
+    pub entry: u64,
     pub slot_idx: usize,
     pub kind: MirrorKind,
     pub code: u32,
@@ -286,6 +300,9 @@ pub(crate) struct RecordedEvent {
     pub req: Vec<u8>,
     pub reply: Vec<u8>,
 }
+
+/// What a game read by itself, with the name of the answer that it read.
+type Read = (RecordedEvent, String);
 
 struct SlotBinding {
     device: Weak<Device>,
@@ -307,7 +324,11 @@ impl StateMirror for SlotBinding {
 }
 
 struct MirrorEntry {
+    /// Of this binding: another one once it is bound again.
     id: u64,
+    /// Of this answer of its owner for as long as there is one of the name, however often it
+    /// is bound: what the game side says it has read, see [`ShmMirrorSpec::entry`].
+    key: u64,
     owner: Arc<Plugin>,
     name: String,
     slot_idx: usize,
@@ -543,7 +564,7 @@ impl Device {
         {
             return Err("cannot mirror a state with a non-identity ref transform".into());
         }
-        let shm_spec = ShmMirrorSpec::compile(spec)?;
+        let mut shm_spec = ShmMirrorSpec::compile(spec)?;
         let root_state = target_state.root();
 
         // The entry is there before the state is attached: a change in between finds it, and the
@@ -565,6 +586,7 @@ impl Device {
                         entry.valid = false;
                     }
                     entry.id = entry_id;
+                    shm_spec.entry = entry.key;
                     entry.spec = shm_spec;
                     entry._state = root_state.clone();
                     entry._binding = binding.clone();
@@ -583,8 +605,10 @@ impl Device {
                             self.id
                         ));
                     };
+                    shm_spec.entry = entry_id;
                     m.entries.push(MirrorEntry {
                         id: entry_id,
+                        key: entry_id,
                         owner: plugin.clone(),
                         name: name.to_string(),
                         slot_idx,
@@ -741,47 +765,69 @@ impl Device {
     }
 
     /// Hands what a game process answered from the mirrors by itself (`events`, drained from its
-    /// ring) and how many such records the ring had to drop (`dropped`) to the claiming plugin, on
-    /// that plugin's own thread, as state updates are: the caller is a thread of the core that
-    /// keeps the mirrors of every device alive, and a plugin that blocks must not hold it up.
+    /// ring) to whoever made the answer that it read, with the name that the answer has, and how
+    /// many such records the ring had to drop (`dropped`) to the claiming plugin. Each on that
+    /// plugin's own thread, as state updates are: the caller is a thread of the core, and a
+    /// plugin that blocks must not hold it up.
+    ///
+    /// An answer may have gone since the game read it, with the mirror or with the plugin: of
+    /// such a read nobody is told, as nobody is left who knows what it was.
     pub(crate) fn post_mirror_events(&self, events: Vec<RecordedEvent>, dropped: u64) {
         if events.is_empty() && dropped == 0 {
             return;
         }
-        let total =
-            self.overflow_total.fetch_add(dropped, Ordering::Relaxed).saturating_add(dropped);
-        let m = self.mirrors.read().unwrap();
-        let Some((plugin, handler)) = self.hook.winner() else {
-            return;
-        };
-        let mut names: [String; MAX_MIRROR_SLOTS] = Default::default();
-        for e in m.entries.iter().filter(|e| Arc::ptr_eq(&e.owner, &plugin)) {
-            if events.iter().any(|ev| ev.slot_idx == e.slot_idx) {
-                names[e.slot_idx].clone_from(&e.name);
+        // One after the other, for each plugin in a row: there is more than one only where the
+        // device changed hands between two reads.
+        let mut told: Vec<(Arc<Plugin>, Vec<Read>)> = Vec::new();
+        {
+            let m = self.mirrors.read().unwrap();
+            for event in events {
+                let Some(entry) = m.entries.iter().find(|e| e.key == event.entry) else {
+                    continue;
+                };
+                match told.last_mut() {
+                    Some((owner, events)) if Arc::ptr_eq(owner, &entry.owner) => {
+                        events.push((event, entry.name.clone()));
+                    }
+                    _ => told.push((entry.owner.clone(), vec![(event, entry.name.clone())])),
+                }
             }
         }
-        drop(m);
-        plugin.post(move || {
-            let tell = |mut message: Vec<u8>| _ = handler(&mut HookBuf::dynamic(&mut message));
-            for ev in &events {
-                let slot_name = names.get(ev.slot_idx).map_or("", String::as_str);
-                tell(wire::mirror_event(&MirrorEvent {
-                    slot_idx: ev.slot_idx,
-                    slot_name,
-                    kind: ev.kind,
-                    code: ev.code,
-                    write_behind: ev.write_behind,
-                    req: &ev.req,
-                    reply: &ev.reply,
-                }));
-            }
-            if dropped > 0 {
+        let tell = |handler: &HookFn, mut message: Vec<u8>| {
+            _ = handler(&mut HookBuf::dynamic(&mut message));
+        };
+        for (owner, events) in told {
+            let Some(handler) = self.hook.handler_of(&owner) else {
+                continue;
+            };
+            owner.post(move || {
+                for (event, name) in &events {
+                    let message = wire::mirror_event(&MirrorEvent {
+                        slot_idx: event.slot_idx,
+                        slot_name: name,
+                        kind: event.kind,
+                        code: event.code,
+                        write_behind: event.write_behind,
+                        req: &event.req,
+                        reply: &event.reply,
+                    });
+                    tell(&handler, message);
+                }
+            });
+        }
+        if dropped == 0 {
+            return;
+        }
+        let total =
+            self.overflow_total.fetch_add(dropped, Ordering::Relaxed).saturating_add(dropped);
+        if let Some((plugin, handler)) = self.hook.winner() {
+            plugin.post(move || {
                 let mut message = vec![wire::MIRROR_OVERFLOW];
                 message.extend_from_slice(&dropped.to_le_bytes());
                 message.extend_from_slice(&total.to_le_bytes());
-                tell(message);
-            }
-        });
+                tell(&handler, message);
+            });
+        }
     }
 
     /// Whoever has the device now, to speak with as the game does: for tests.

@@ -89,11 +89,13 @@ struct MirrorEventShm {
     req_len: u16,
     reply_len: u16,
     _pad2: u32,
+    /// The answer that it was read from, see [`ShmMirrorSpec::entry`].
+    entry: u64,
     req: [u8; MIRROR_MAX_LEN],
     reply: [u8; MIRROR_MAX_LEN],
 }
 
-const _: () = assert!(std::mem::size_of::<MirrorEventShm>() == 528);
+const _: () = assert!(std::mem::size_of::<MirrorEventShm>() == 536);
 
 /// SPSC ring slots inside shared memory.
 ///
@@ -119,7 +121,7 @@ struct MirrorSlotShm {
     data: [AtomicU64; MIRROR_WORDS],
 }
 
-const _: () = assert!(std::mem::size_of::<MirrorSlotShm>() == 400);
+const _: () = assert!(std::mem::size_of::<MirrorSlotShm>() == 408);
 
 #[repr(C)]
 struct MirrorShm {
@@ -133,7 +135,7 @@ struct MirrorShm {
 }
 
 const _: () = assert!(
-    std::mem::size_of::<MirrorShm>() == 16 + 400 * MAX_MIRROR_SLOTS + 24 + 528 * MIRROR_RING_CAP
+    std::mem::size_of::<MirrorShm>() == 16 + 408 * MAX_MIRROR_SLOTS + 24 + 536 * MIRROR_RING_CAP
 );
 
 impl MirrorSlotShm {
@@ -354,14 +356,7 @@ impl MirrorShm {
                     format_reply_into(&spec, req, &raw_buf[..len], out, &mut unframed_reply)?;
                 if let Some(lock) = ring_lock {
                     let _guard = lock.lock().unwrap();
-                    self.push_event(
-                        slot_idx,
-                        spec.kind(),
-                        spec.code,
-                        spec.kind() == MirrorKind::WriteBehind,
-                        req,
-                        &unframed_reply[..unframed_len],
-                    );
+                    self.push_event(slot_idx, &spec, req, &unframed_reply[..unframed_len]);
                 }
                 return Some(enc_len);
             }
@@ -369,15 +364,9 @@ impl MirrorShm {
         None
     }
 
-    fn push_event(
-        &self,
-        slot_idx: usize,
-        kind: MirrorKind,
-        code: u32,
-        write_behind: bool,
-        req: &[u8],
-        reply: &[u8],
-    ) {
+    /// Records that the game was answered from the slot `slot_idx`, which had `spec` then.
+    fn push_event(&self, slot_idx: usize, spec: &ShmMirrorSpec, req: &[u8], reply: &[u8]) {
+        let write_behind = spec.kind() == MirrorKind::WriteBehind;
         let tail = self.ring_tail.load(Ordering::Relaxed);
         let head = self.ring_head.load(Ordering::Acquire);
         if tail.wrapping_sub(head) >= MIRROR_RING_CAP as u64 {
@@ -390,13 +379,14 @@ impl MirrorShm {
         unsafe {
             let dst = self.ring_events.0[idx].get();
             (*dst).slot_idx = slot_idx as u8;
-            (*dst).kind = kind as u8;
+            (*dst).kind = spec.kind;
             (*dst).flags = if write_behind { MIRROR_EVENT_FLAG_WRITE_BEHIND } else { 0 };
             (*dst)._pad = 0;
-            (*dst).code = code;
+            (*dst).code = spec.code;
             (*dst).req_len = rlen as u16;
             (*dst).reply_len = plen as u16;
             (*dst)._pad2 = 0;
+            (*dst).entry = spec.entry;
             if rlen > 0 {
                 ptr::copy_nonoverlapping(req.as_ptr(), (*dst).req.as_mut_ptr(), rlen);
             }
@@ -1206,6 +1196,7 @@ impl ClientMirror {
             let rlen = (ev.req_len as usize).min(MIRROR_MAX_LEN);
             let plen = (ev.reply_len as usize).min(MIRROR_MAX_LEN);
             events.push(RecordedEvent {
+                entry: ev.entry,
                 slot_idx: ev.slot_idx as usize,
                 kind: MirrorKind::from_u8(ev.kind).unwrap_or(MirrorKind::None),
                 code: ev.code,
@@ -1420,6 +1411,11 @@ fn serve_device(pipe: PipeHandle, bus: &'static Bus, id: &str, cs: Option<Arc<Cl
         let Some(&tag) = req.first() else {
             return;
         };
+        // What the game has read by itself before it sent this is on its way to whoever made
+        // those answers before this is: they say what the game did in the order of that.
+        if let Some(cs) = &cs {
+            cs.drain();
+        }
         // Reading again later is what the game does anyway, but anything else must not get lost.
         let call = handler.get(tag != MSG_RAW_READ && tag != MSG_RAW_CLOSE);
         let call = call.as_ref();
@@ -1435,7 +1431,6 @@ fn serve_device(pipe: PipeHandle, bus: &'static Bus, id: &str, cs: Option<Arc<Cl
             MSG_RAW_CLOSE => {
                 handler.open = false;
                 if let Some(cs) = &cs {
-                    cs.drain();
                     cs.deactivate();
                 }
                 ask(call, req, 1, &mut reply);
@@ -1443,7 +1438,6 @@ fn serve_device(pipe: PipeHandle, bus: &'static Bus, id: &str, cs: Option<Arc<Cl
             }
             MSG_RAW_WRITE => {
                 if let Some(cs) = &cs {
-                    cs.drain();
                     cs.begin_write();
                 }
                 let hr = result_of(ask(call, req, 4, &mut reply), S_OK);
@@ -1804,6 +1798,16 @@ impl RawDevice for RemoteRaw {
             min_write_gen,
             max_age,
         )
+    }
+
+    fn peek_mirror(
+        &self,
+        query: MirrorQuery<'_>,
+        out: &mut [u8],
+        min_write_gen: u64,
+        max_age: Duration,
+    ) -> Option<usize> {
+        self.shm.as_ref()?.shm().read_query(None, query, out, min_write_gen, max_age)
     }
 
     fn serial_stream_period_us(&self, max_age: Duration) -> Option<u32> {
@@ -2370,6 +2374,75 @@ mod tests {
             assert!(bus.remove_plugin(&bus.find_plugin("devices.x").unwrap()));
             assert!(bus.find_device("x").is_none() && read().is_none());
         }
+    }
+
+    /// What the game read by itself is told to whoever made the answer that it read, with the
+    /// name of that answer, whoever has the device by the time srs hears of the read. Of a read
+    /// whose answer is no more, nobody is told.
+    #[test]
+    fn what_the_game_read_by_itself_is_told_to_whoever_made_that_answer() {
+        use crate::{Member, MergeMode, State};
+        let (seen, saw) = mpsc::channel();
+        let dev = attached("dev", Arc::new(Events { gate: None, seen: Mutex::new(seen) }));
+        let ring = Mutex::new(());
+        let read = || {
+            let (mut out, max_age) = ([0u8; 16], Duration::from_secs(3));
+            dev.game.shm().read_query(Some(&ring), MirrorQuery::HidRead, &mut out, 0, max_age)
+        };
+        let told = |of: &mpsc::Receiver<String>| of.try_iter().collect::<Vec<_>>();
+
+        // Another plugin takes the device before srs hears of the read, with an answer of its
+        // own where that of the first one was.
+        assert_eq!(read(), Some(3));
+        let (others, other_saw) = mpsc::channel();
+        let other = dev.bus.add_plugin("other", "other").unwrap();
+        let svc = dev.bus.provide_service(&other, "other").unwrap();
+        svc.add("answer", Member::State(Arc::new(State::new(MergeMode::Highest))));
+        let (answer, conn) = dev.bus.connect_state(&other, &svc, "answer", "").unwrap();
+        answer.set_with(&conn, &[9]);
+        dev.device.claim(&other, Arc::new(Events { gate: None, seen: Mutex::new(others) }));
+        dev.device.set_mirror(&other, "b", &MirrorSpec::hid_read(), Some(&answer)).unwrap();
+        assert_eq!(read(), Some(1), "the answer of whoever has the device now");
+        dev.cs.drain();
+        dev.plugin.flush();
+        other.flush();
+        assert_eq!((told(&saw), told(&other_saw)), (vec!["a".to_string()], vec!["b".to_string()]));
+
+        // The first one has the device again, and takes its answer back before srs hears that
+        // the game has read it: there is nobody to tell.
+        assert!(dev.bus.remove_plugin(&other));
+        assert_eq!(read(), Some(3));
+        dev.device.set_mirror(&dev.plugin, "a", &MirrorSpec::hid_read(), None).unwrap();
+        dev.cs.drain();
+        dev.plugin.flush();
+        assert_eq!(told(&saw), Vec::<String>::new());
+
+        // An answer of that name again is another one.
+        dev.device
+            .set_mirror(&dev.plugin, "a", &MirrorSpec::hid_read(), Some(&dev.answer))
+            .unwrap();
+        assert_eq!(read(), Some(3));
+        dev.cs.drain();
+        dev.plugin.flush();
+        assert_eq!(told(&saw), vec!["a".to_string()]);
+        dev.bus.remove_plugin(&dev.plugin);
+    }
+
+    /// Looking at an answer is no read of the game: nothing is recorded.
+    #[test]
+    fn an_answer_that_is_only_looked_at_is_not_recorded_as_read() {
+        let dev = attached("dev", Arc::new(Quiet));
+        let ring = Mutex::new(());
+        let (mut out, max_age) = ([0u8; 16], Duration::from_secs(3));
+        let shm = dev.game.shm();
+        assert_eq!(shm.read_query(None, MirrorQuery::HidRead, &mut out, 0, max_age), Some(3));
+        assert_eq!(shm.ring_tail.load(Ordering::Acquire), 0);
+        assert_eq!(
+            shm.read_query(Some(&ring), MirrorQuery::HidRead, &mut out, 0, max_age),
+            Some(3)
+        );
+        assert_eq!(shm.ring_tail.load(Ordering::Acquire), 1);
+        dev.bus.remove_plugin(&dev.plugin);
     }
 
     #[test]

@@ -796,9 +796,10 @@ impl HidProxy {
         let session = self.session.load(Ordering::Acquire);
         let gen = self.shm_write_gen.fetch_add(1, Ordering::AcqRel) + 1;
         let hr = self.raw.on_write(data);
+        // Only looked at: the game has not read it.
         let shm_caught_up = self.with_report_buf(|probe| {
             self.raw
-                .read_mirror(MirrorQuery::HidRead, probe, gen, STALE)
+                .peek_mirror(MirrorQuery::HidRead, probe, gen, STALE)
                 .map(|n| probe[..n].to_vec())
         });
         let mut latest = self.latest.lock().unwrap();
@@ -1206,6 +1207,49 @@ mod tests {
                 wait_timer::sleep_until(due);
             }
         });
+    }
+
+    /// After a write, the report that was made ahead with it is only looked at: the game has
+    /// read nothing, so nothing is to be recorded as a read.
+    #[test]
+    fn a_write_only_looks_at_the_report_made_ahead() {
+        #[derive(Default)]
+        struct Counting {
+            read: AtomicUsize,
+            looked: AtomicUsize,
+        }
+        impl RawDevice for Counting {
+            fn read_mirror(
+                &self,
+                _: MirrorQuery<'_>,
+                _: &mut [u8],
+                _: u64,
+                _: Duration,
+            ) -> Option<usize> {
+                self.read.fetch_add(1, Ordering::Relaxed);
+                None
+            }
+            fn peek_mirror(
+                &self,
+                query: MirrorQuery<'_>,
+                out: &mut [u8],
+                _: u64,
+                _: Duration,
+            ) -> Option<usize> {
+                self.looked.fetch_add(1, Ordering::Relaxed);
+                assert!(matches!(query, MirrorQuery::HidRead));
+                out[0] = 0x77;
+                Some(TEST_HID_REPORT_LEN)
+            }
+        }
+        let raw = Arc::new(Counting::default());
+        let proxy = mock_hid_proxy(raw.clone(), TEST_HID_REPORT_LEN, 1000);
+        assert_eq!(proxy.write(&[0x10, 0x41]), S_OK);
+        let counts = (raw.read.load(Ordering::Relaxed), raw.looked.load(Ordering::Relaxed));
+        assert_eq!(counts, (0, 1));
+        // What it saw is what the next read gets if srs.exe is held up: it knows of the write.
+        let latest = proxy.latest.lock().unwrap();
+        assert_eq!((latest.report[0], latest.report_write_gen), (0x77, latest.write_gen));
     }
 
     #[test]
