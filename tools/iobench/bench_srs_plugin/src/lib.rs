@@ -77,15 +77,16 @@ impl Plugin for BenchPlugin {
             })
         })?;
 
-        // Mai2 LED 15070 FET output (SDEZ)
+        // Mai2 LED 15070 FET output (SDEZ): the three outputs of the first board, as its state
+        // has them whenever the game sets them.
         let st = state.clone();
         ctx.when_service("led15070", move |_, boards| {
             st.shm.get().led_active.store(1, Ordering::Release);
             let st = st.clone();
-            boards.state("led15070.fet.updated")?.subscribe(false, move |u| {
-                let Some(data) = u.data else { return };
-                if data.len() >= 4 && data[0] == 0 && data[3] == LED_MAGIC_BYTE {
-                    let slot = (data[1] as usize) % LED_SLOTS;
+            boards.state("0.fet")?.subscribe(move |u| {
+                let Some(&[slot, _, magic]) = u.value else { return };
+                if magic == LED_MAGIC_BYTE {
+                    let slot = (slot as usize) % LED_SLOTS;
                     st.shm.get().led_recv_qpc[slot].store(qpc_now(), Ordering::Release);
                     st.shm.get().led_recv_count.fetch_add(1, Ordering::Release);
                 }

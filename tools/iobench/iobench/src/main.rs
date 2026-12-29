@@ -240,6 +240,72 @@ path=bench_io.dll
 "#
 }
 
+/// What the files of a game for amdaemon say of its IO board: srs has from there which switch of
+/// the board each button is, so a folder without them has no buttons.
+fn wiring(kind: ScenarioKind) -> &'static str {
+    match kind {
+        ScenarioKind::SrsChusanLegacyX86 | ScenarioKind::SrsChusanNative => r#"{
+    "input": {
+        "system": [
+            {"id": "test", "type": "usb_switch", "usb_player": -1, "index": 0},
+            {"id": "service", "type": "usb_switch", "usb_player": 0, "index": 6}
+        ],
+        "players": [[
+            {"id": "photo_sensor_6", "type": "usb_switch", "usb_player": 0, "index": 13},
+            {"id": "photo_sensor_5", "type": "usb_switch", "usb_player": 1, "index": 13},
+            {"id": "photo_sensor_4", "type": "usb_switch", "usb_player": 0, "index": 12},
+            {"id": "photo_sensor_3", "type": "usb_switch", "usb_player": 1, "index": 12},
+            {"id": "photo_sensor_2", "type": "usb_switch", "usb_player": 0, "index": 11},
+            {"id": "photo_sensor_1", "type": "usb_switch", "usb_player": 1, "index": 11}
+        ]]
+    },
+    "output": {
+        "system": [
+            {"id": "coin_block", "type": "usb_general", "usb_node": 0, "index": 7, "count": 1}
+        ]
+    }
+}"#,
+        _ => r#"{
+    "input": {
+        "system": [
+            {"id": "test", "type": "usb_switch", "usb_player": -1, "index": 0},
+            {"id": "service", "type": "usb_switch", "usb_player": 0, "index": 6}
+        ],
+        "players": [[
+            {"id": "button_01", "type": "usb_switch", "usb_player": 0, "index": 2},
+            {"id": "button_02", "type": "usb_switch", "usb_player": 0, "index": 3},
+            {"id": "button_03", "type": "usb_switch", "usb_player": 0, "index": 0},
+            {"id": "button_04", "type": "usb_switch", "usb_player": 0, "index": 15},
+            {"id": "button_05", "type": "usb_switch", "usb_player": 0, "index": 14},
+            {"id": "button_06", "type": "usb_switch", "usb_player": 0, "index": 13},
+            {"id": "button_07", "type": "usb_switch", "usb_player": 0, "index": 12},
+            {"id": "button_08", "type": "usb_switch", "usb_player": 0, "index": 11},
+            {"id": "select", "type": "usb_switch", "usb_player": 0, "index": 1}
+        ], [
+            {"id": "button_01", "type": "usb_switch", "usb_player": 1, "index": 2},
+            {"id": "button_02", "type": "usb_switch", "usb_player": 1, "index": 3},
+            {"id": "button_03", "type": "usb_switch", "usb_player": 1, "index": 0},
+            {"id": "button_04", "type": "usb_switch", "usb_player": 1, "index": 15},
+            {"id": "button_05", "type": "usb_switch", "usb_player": 1, "index": 14},
+            {"id": "button_06", "type": "usb_switch", "usb_player": 1, "index": 13},
+            {"id": "button_07", "type": "usb_switch", "usb_player": 1, "index": 12},
+            {"id": "button_08", "type": "usb_switch", "usb_player": 1, "index": 11},
+            {"id": "select", "type": "usb_switch", "usb_player": 1, "index": 4}
+        ]]
+    },
+    "output": {
+        "system": [
+            {"id": "coin_block", "type": "usb_general", "usb_node": 0, "index": 6, "count": 1},
+            {"id": "left_reader_led", "type": "usb_general", "usb_node": 0, "index": 5, "count": 1},
+            {"id": "right_reader_led", "type": "usb_general", "usb_node": 0, "index": 2, "count": 1},
+            {"id": "camera_led_circle", "type": "usb_general", "usb_node": 0, "index": 15, "count": 1},
+            {"id": "camera_led_red", "type": "usb_general", "usb_node": 0, "index": 14, "count": 1}
+        ]
+    }
+}"#,
+    }
+}
+
 fn srs_toml(kind: ScenarioKind) -> String {
     match kind {
         ScenarioKind::SrsMai2Legacy | ScenarioKind::SrsMai2Native => r#"[srs.platform]
@@ -259,7 +325,7 @@ enable = false
 [launch]
 game_new_console = false
 
-[keyboard.mai2]
+[keyboard]
 enable = false
 
 [emulate.nfc.card_file]
@@ -286,7 +352,7 @@ game_new_console = false
 [mux.nfc]
 fast_read = true
 
-[keyboard.mai2]
+[keyboard]
 enable = false
 
 [emulate.nfc.card_file]
@@ -310,10 +376,10 @@ enable = false
 [launch]
 game_new_console = false
 
-[devices.nfc]
-enable = false
+[devices]
+nfc = false
 
-[keyboard.chusan]
+[keyboard]
 enable = false
 
 [emulate.nfc.card_file]
@@ -423,6 +489,10 @@ fn run_scenario(
             }
             ScenarioKind::SegatoolsMai2 => unreachable!(),
         }
+        // As the folder of a game: amdaemon and what it reads, which says how the cabinet is
+        // wired. Nothing starts it here, as srs is told what to start.
+        fs::write(run_dir.join("amdaemon.exe"), b"").map_err(|e| e.to_string())?;
+        fs::write(run_dir.join("config_common.json"), wiring(sc.kind)).map_err(|e| e.to_string())?;
         let toml_path = run_dir.join("srs.toml");
         let extra = std::env::var("IOBENCH_SRS_EXTRA").unwrap_or_default().replace("\\n", "\n");
         fs::write(&toml_path, srs_toml(sc.kind) + "\n" + &extra).map_err(|e| e.to_string())?;
