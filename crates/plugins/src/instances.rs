@@ -11,7 +11,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -349,6 +349,9 @@ pub struct Instances {
     unknown: Mutex<Vec<Unknown>>,
     /// Held while something starts or stops, as that happens one at a time.
     busy: Mutex<()>,
+    /// srs ends: everything has stopped, and nothing starts any more, whatever asks for it. Set
+    /// with `busy` held.
+    ended: AtomicBool,
     /// Told when there is something to settle, once [`watch`] runs.
     wake: OnceLock<Arc<bus::ChangeWatch>>,
     /// Counts up whenever a plugin has opened or taken back a service while it runs, see
@@ -497,6 +500,9 @@ impl Instances {
 
     /// Plugins may call `when` or claim something at any time.
     fn needs_to_settle(&self, context: &Context) -> bool {
+        if self.ended.load(Ordering::Acquire) {
+            return false;
+        }
         // In one look: the unit may go between two.
         let displaced = |d: &bus::Displaced| {
             let units = self.units.lock().unwrap();
@@ -554,6 +560,9 @@ impl Instances {
     }
 
     fn settle_locked(&self, context: &'static Context) {
+        if self.ended.load(Ordering::Acquire) {
+            return;
+        }
         // Commands of the game can wait for this.
         let changing = context.changing();
         loop {
@@ -1202,10 +1211,12 @@ impl Instances {
         all
     }
 
-    /// Lets everything clean up before srs ends. What plugins have said of their settings goes
+    /// Lets everything clean up before srs ends, for good: what plugins take back as they stop is
+    /// something to settle at any other time, and would have them start again. What plugins have said of their settings goes
     /// with them, which says nothing about the config: nobody is told (`describe_settings`).
     pub fn stop_all(&self, context: &'static Context) {
         let _busy = self.busy();
+        self.ended.store(true, Ordering::Release);
         let _changing = context.bus.changing();
         loop {
             let last = {
@@ -1999,6 +2010,25 @@ mod tests {
         assert_eq!((c.instances.running(), registrations(c)), (vec![], vec![]));
         other.join().unwrap();
         c.instances.stop_all(c);
+    }
+
+    /// Plugins take back their services as they stop, and whoever waits for that to settle, the
+    /// config or a game that asks for its devices may come right after.
+    #[test]
+    fn nothing_starts_again_once_srs_ends() {
+        let c = context();
+        add_simple(c, "a", None, "one", "");
+        add_simple(c, "b", None, "two", "one");
+        c.instances.settle(c);
+        assert_eq!(c.instances.running(), ["a", "b"]);
+        c.instances.stop_all(c);
+        c.instances.offers_changed();
+        assert!(!c.instances.needs_to_settle(c));
+        c.instances.settle(c);
+        c.instances.configure_quietly(c);
+        c.instances.quiesce(c);
+        assert_eq!(c.instances.running(), [""; 0]);
+        assert_eq!(registrations(c), []);
     }
 
     #[test]
