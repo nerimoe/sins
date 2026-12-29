@@ -747,18 +747,33 @@ impl Plugin for Relay {
         let engine = Engine::new(move |message| ctx.log(message), service);
         let ports = Arc::new(Mutex::new(settings.ports()?));
         let (telling, at) = (Arc::clone(&engine), Arc::clone(&ports));
+        // Whether the names have changed while no game had been told anything, see below.
+        let missed = Arc::new(AtomicBool::new(false));
+        let (unseen, said) = (Arc::clone(&missed), srs.state("names")?);
         srs.on_tables(move |tables| {
             let servers = servers(tables.lines("names").iter().map(String::as_str));
-            let ours = telling.lead(&servers, &at.lock().unwrap().clone());
+            let ports = at.lock().unwrap().clone();
+            let ours = telling.lead(&servers, &ports);
             stand_in_all(tables, &ours);
+            // The tables may have been made just before that change: where the names lead is
+            // what they say now, as with every change from here on.
+            if unseen.swap(false, Ordering::AcqRel) {
+                let now = said.value(|v| String::from_utf8_lossy(v.unwrap_or(&[])).into_owned());
+                telling.lead(&self::servers(now.lines()), &ports);
+            }
         })?;
         // A game that has been told goes to the new servers from then on. Before that there is
         // nothing to lead elsewhere: what shares a place shows only once all plugins have spoken.
         let (leading, at) = (Arc::clone(&engine), Arc::clone(&ports));
         let names = srs.state("names")?.subscribe(move |update| {
-            if update.changed && leading.in_use() {
+            if !update.changed {
+                return;
+            }
+            if leading.in_use() {
                 let names = String::from_utf8_lossy(update.value.unwrap_or(&[]));
                 leading.lead(&servers(names.lines()), &at.lock().unwrap().clone());
+            } else {
+                missed.store(true, Ordering::Release);
             }
         })?;
         let accepting = Arc::clone(&engine);

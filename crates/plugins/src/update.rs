@@ -171,7 +171,7 @@ impl Plugin for Updater {
         let board = Board::new(Some(svc.state("items", MergeMode::Latest)?));
         // Said from the start, if with nothing in it yet: what a plugin sets is there when it
         // runs, not some seconds later.
-        board.tell();
+        board.tell(&[]);
         let (wake, woken) = mpsc::channel();
 
         // Where there are pages, one of them says what is up to date, and has it checked again.
@@ -349,8 +349,7 @@ impl Board {
                 })
             })
             .collect();
-        drop(items);
-        self.tell();
+        self.tell(&items);
     }
 
     /// The names of those in `state`.
@@ -372,21 +371,26 @@ impl Board {
             item[2] = state.into();
             item[3].clone_from(&note);
         }
-        drop(items);
         if changed {
-            self.tell();
+            self.tell(&items);
         }
     }
 
+    #[cfg(test)]
     fn text(&self) -> String {
-        let items = self.items.lock().unwrap();
+        Self::lines(&self.items.lock().unwrap())
+    }
+
+    fn lines(items: &[[String; 4]]) -> String {
         let lines: Vec<String> = items.iter().map(|item| item.join("\t")).collect();
         lines.join("\n")
     }
 
-    fn tell(&self) {
+    /// Says what `items`, which are those of the board, are now: while they are held, so that
+    /// of two threads that change them, the one that does so later also says so later.
+    fn tell(&self, items: &[[String; 4]]) {
         if let Some(state) = &self.state {
-            state.set(self.text().as_bytes());
+            state.set(Self::lines(items).as_bytes());
         }
     }
 }
@@ -1550,21 +1554,45 @@ fn staging_path(target: &Target) -> PathBuf {
     }
 }
 
-/// Writes the download `bytes` to `staged`.
-fn stage(staged: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    if let Some(dir) = staged.parent() {
-        std::fs::create_dir_all(dir)?;
+/// How many downloads are under way: several plugins are looked at at once, and what they
+/// download waits in one folder.
+static STAGING_NOW: Mutex<usize> = Mutex::new(0);
+
+/// The folder where the download for a target waits is there while this exists, and goes with
+/// the last of these if nothing is left in it: not while another download is about to write
+/// there.
+struct Staging(Option<PathBuf>);
+
+impl Staging {
+    fn of(target: &Target) -> Self {
+        let dir = staging_path(target).parent().map(Path::to_path_buf);
+        let mut now = STAGING_NOW.lock().unwrap();
+        *now += 1;
+        if let Some(dir) = &dir {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        Self(dir.filter(|_| target.kind == Kind::Plugin))
     }
+}
+
+impl Drop for Staging {
+    fn drop(&mut self) {
+        let mut now = STAGING_NOW.lock().unwrap();
+        *now -= 1;
+        if let Some(dir) = self.0.as_ref().filter(|_| *now == 0) {
+            let _ = std::fs::remove_dir(dir);
+        }
+    }
+}
+
+/// Writes the download `bytes` to `staged`, in a folder that is there ([`Staging`]).
+fn stage(staged: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::write(staged, bytes)
 }
 
-/// Removes what is left of `staged`: the file, if it was not put in place, and the folder of a
-/// plugin's download, if nothing else waits there.
-fn unstage(staged: &Path, kind: Kind) {
+/// Removes what is left of `staged`, if it was not put in place.
+fn unstage(staged: &Path) {
     let _ = std::fs::remove_file(staged);
-    if let Some(dir) = staged.parent().filter(|_| kind == Kind::Plugin) {
-        let _ = std::fs::remove_dir(dir);
-    }
 }
 
 /// Puts the plugin DLL `staged` in place of `dll` in the plugins folder, for the next start of
@@ -1620,9 +1648,7 @@ fn apply_update(
 
     let bin_url = resolve_url(&target.manifest, &manifest.url)?;
     let part = part_path(target, &manifest.sha256);
-    if let Some(dir) = part.parent() {
-        let _ = std::fs::create_dir_all(dir);
-    }
+    let _staging = Staging::of(target);
     // What is left of a download of another version is of no use any more.
     let kept = part.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let (kept, staged) = (kept.strip_suffix("part").unwrap_or(&kept), staging_path(target));
@@ -1638,8 +1664,7 @@ fn apply_update(
     let hears = |got: usize, of: Option<usize>| told(Progress::Got(got, of));
     let url = mirrored(mirror, &bin_url);
     let bytes = fetch_file(&url, MAX_BINARY_BYTES, cancel, stop, &part, &hears)?;
-    // The folder it was in goes with it if nothing else is there, as with what is staged.
-    unstage(&part, target.kind);
+    unstage(&part);
     if sha256_hex(&bytes) != manifest.sha256 {
         return Err("update SHA-256 checksum mismatch".to_string());
     }
@@ -1657,7 +1682,7 @@ fn apply_update(
             install_plugin(&target.path, &staged).map_err(|e| format!("cannot replace DLL: {e}"))
         }),
     });
-    unstage(&staged, target.kind);
+    unstage(&staged);
     res.map(|()| Some(manifest.version))
 }
 
@@ -2097,13 +2122,15 @@ mod tests {
 
         let target = plugin_target(&dir, String::new(), "1.0.0");
         let staged = staging_path(&target);
+        let staging = Staging::of(&target);
         stage(&staged, b"new-dll").unwrap();
         // Not where srs looks for plugins, should srs end now.
         assert_eq!(staged.parent().unwrap().parent(), Some(dir.as_path()));
         let plugins: Vec<_> = files().into_iter().filter(|f| dir.join(f).is_file()).collect();
         assert_eq!(plugins, ["ext.dll"]);
         install_plugin(&dll, &staged).unwrap();
-        unstage(&staged, Kind::Plugin);
+        unstage(&staged);
+        drop(staging);
         assert_eq!(std::fs::read(&dll).unwrap(), b"new-dll");
         assert_eq!(files(), ["ext.dll"], "the old one is gone, and nothing is staged");
         // srs does not start the new one until it starts again.

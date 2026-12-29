@@ -118,6 +118,13 @@ impl Context {
             // Whoever has that in hand tells, see `Changing`.
             return;
         }
+        self.tell_said_so_far();
+    }
+
+    /// Tells what plugins have said of their settings so far, if nobody was told of it yet: for
+    /// whoever has plugins start or stop and has more to do that goes by what follows from it,
+    /// as srs when it starts, which reads the config again as `auto` has written it.
+    pub(crate) fn tell_said_so_far(&self) {
         let _one = self.telling.lock().unwrap();
         if self.untold.swap(false, Ordering::SeqCst) {
             let cb = self.on_settled.lock().unwrap().clone();

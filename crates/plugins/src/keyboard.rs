@@ -596,6 +596,9 @@ impl Coordinator {
     }
 
     fn warn_unmatched(&self) {
+        // Of the bindings as they are, not as they are being made: whoever makes them anew
+        // looks again afterwards.
+        let _made = self.rebuild_lock.lock().unwrap();
         if self.wake.0.lock().unwrap().rebuild {
             return;
         }

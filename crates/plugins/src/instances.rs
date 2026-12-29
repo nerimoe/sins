@@ -1643,15 +1643,20 @@ mod tests {
         panic!("what is registered does not settle: {before:?}");
     }
 
-    #[test]
-    fn built_in_plugins_leave_nothing_behind_and_come_back() {
-        let dir = std::env::temp_dir().join(format!("srs_instances_{}", std::process::id()));
+    /// Each of the plugins that run for `game` is turned off and on again, which starts most of
+    /// the others again each time: a test for each game, so that they run side by side.
+    fn built_in_plugins_leave_nothing_behind_and_come_back(game: &str) {
+        let dir = format!("srs_instances_{}_{game}", std::process::id());
+        let dir = std::env::temp_dir().join(dir);
         std::fs::create_dir_all(dir.join("plugins")).unwrap();
-        std::env::set_var("SRS_PLUGINS", dir.join("plugins"));
-        for game in ["mai2", "mu3", "chusan", "chuni"] {
+        {
             let config = dir.join("srs.toml");
             // A port of its own: other tests have plugins listen as well, and http has to start.
-            let text = format!("[srs.platform]\ngame = '{game}'\n[http]\nlisten = '127.0.0.1:0'\n");
+            let text = format!(
+                "[srs]\nplugins = '{}'\n[srs.platform]\ngame = '{game}'\n[http]\nlisten = \
+                 '127.0.0.1:0'\n",
+                dir.join("plugins").display()
+            );
             std::fs::write(&config, text).unwrap();
             let bus: &'static bus::Bus = Box::leak(Box::default());
             let host = Host::new(bus, crate::Core { config: config.clone(), ..Default::default() });
@@ -1711,6 +1716,26 @@ mod tests {
             assert_eq!(registrations(context), []);
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn built_in_plugins_of_mai2_leave_nothing_behind_and_come_back() {
+        built_in_plugins_leave_nothing_behind_and_come_back("mai2");
+    }
+
+    #[test]
+    fn built_in_plugins_of_mu3_leave_nothing_behind_and_come_back() {
+        built_in_plugins_leave_nothing_behind_and_come_back("mu3");
+    }
+
+    #[test]
+    fn built_in_plugins_of_chusan_leave_nothing_behind_and_come_back() {
+        built_in_plugins_leave_nothing_behind_and_come_back("chusan");
+    }
+
+    #[test]
+    fn built_in_plugins_of_chuni_leave_nothing_behind_and_come_back() {
+        built_in_plugins_leave_nothing_behind_and_come_back("chuni");
     }
 
     #[test]

@@ -188,23 +188,42 @@ enum WsOut {
     Close(u16),
 }
 
+/// Where what a client is told goes: its queue, which the thread that writes to it empties.
+///
+/// A client that takes nothing more, as it has not read for long or is gone, is closed in place
+/// of being told a part of what happens: it comes again, and is told what there is then.
+#[derive(Clone)]
+struct Out {
+    tx: mpsc::SyncSender<WsOut>,
+    stream: Arc<TcpStream>,
+}
+
+impl Out {
+    fn tell(&self, text: String) {
+        if self.tx.try_send(WsOut::Text(text)).is_err() {
+            let _ = self.stream.shutdown(Shutdown::Both);
+        }
+    }
+}
+
 struct WsClient {
     sub_ids: BTreeSet<String>,
     sub_prefixes: BTreeSet<String>,
     suppressed_ids: BTreeSet<String>,
-    resolved_ids: BTreeSet<String>,
-    tx: mpsc::SyncSender<WsOut>,
-    stream: TcpStream,
+    /// The states that it is told of, by their IDs, each by a subscription of its own: the bus
+    /// tells what a state has and then what changes, in that order, and so the client hears it.
+    told: HashMap<String, Told>,
+    out: Out,
 }
 
-struct BusSubscription {
+/// What tells a client of a state, of a service as it was offered then.
+struct Told {
     service: String,
     generation: u64,
     sub: Option<Subscription>,
-    clients: BTreeSet<u64>,
 }
 
-impl Drop for BusSubscription {
+impl Drop for Told {
     fn drop(&mut self) {
         if let Some(sub) = self.sub.take() {
             sub.cancel();
@@ -250,7 +269,6 @@ impl Drop for Busy<'_> {
 #[derive(Default)]
 struct WsState {
     clients: HashMap<u64, WsClient>,
-    subs: HashMap<String, BusSubscription>,
     held: HashMap<HeldKey, State>,
 }
 
@@ -344,22 +362,21 @@ impl Engine {
         self.stopping.store(true, Ordering::Release);
         // First, so that no connection adds anything to what is released below.
         self.end_connections();
-        let (held, subs, streams) = {
+        let (held, clients) = {
             let mut ws = self.ws.lock().unwrap();
             let held: Vec<State> = ws.held.drain().map(|(_, s)| s).collect();
-            let subs: Vec<BusSubscription> = ws.subs.drain().map(|(_, s)| s).collect();
-            let streams: Vec<TcpStream> = ws.clients.drain().map(|(_, c)| c.stream).collect();
-            (held, subs, streams)
+            let clients: Vec<WsClient> = ws.clients.drain().map(|(_, c)| c).collect();
+            (held, clients)
         };
         // Release held controls and shut down streams before dropping bus subscriptions.
         for state in held {
             state.release();
             drop(state);
         }
-        for stream in streams {
-            let _ = stream.shutdown(Shutdown::Both);
+        for client in &clients {
+            let _ = client.out.stream.shutdown(Shutdown::Both);
         }
-        drop(subs);
+        drop(clients);
 
         let wake_addr = match self.bound_addr {
             SocketAddr::V4(v4) if v4.ip().is_unspecified() => {
@@ -381,7 +398,7 @@ impl Engine {
         for svc in graph.services() {
             self.watch_service(&svc.name);
         }
-        self.refresh_subscriptions(&graph);
+        self.tell_clients(&graph, None);
     }
 
     fn watch_service(self: &Arc<Self>, service: &str) {
@@ -397,7 +414,7 @@ impl Engine {
                 .lock()
                 .unwrap()
                 .insert(svc_name.clone(), LiveService { generation: gen, iface });
-            engine.refresh_subscriptions(&scope_ctx.graph());
+            engine.tell_clients(&scope_ctx.graph(), None);
 
             let stop_engine = Arc::clone(&engine);
             let stop_name = svc_name.clone();
@@ -412,20 +429,24 @@ impl Engine {
                     };
                 drop(services);
 
+                // After the service: nobody is told of it as it was from here on, see
+                // `tell_clients`.
+                let _ = removed_service;
                 let (dropped_subs, released_held) = {
                     let mut ws = stop_engine.ws.lock().unwrap();
-                    let WsState { clients, subs, held } = &mut *ws;
-                    let sub_keys: Vec<String> = subs
-                        .iter()
-                        .filter(|(_, s)| s.service == stop_name && s.generation == gen)
-                        .map(|(k, _)| k.clone())
-                        .collect();
-                    let dropped_subs: Vec<BusSubscription> =
-                        sub_keys.into_iter().filter_map(|k| subs.remove(&k)).collect();
-                    if removed_service {
-                        for client in clients.values_mut() {
-                            client.resolved_ids.retain(|id| subs.contains_key(id));
-                        }
+                    let WsState { clients, held } = &mut *ws;
+                    let mut dropped_subs = Vec::new();
+                    for client in clients.values_mut() {
+                        let of_it =
+                            |told: &Told| told.service == stop_name && told.generation == gen;
+                        let ids: Vec<String> = client
+                            .told
+                            .iter()
+                            .filter(|(_, told)| of_it(told))
+                            .map(|(id, _)| id.clone())
+                            .collect();
+                        dropped_subs
+                            .extend(ids.into_iter().filter_map(|id| client.told.remove(&id)));
                     }
                     let held_keys: Vec<HeldKey> =
                         held.keys().filter(|k| k.service == stop_name).cloned().collect();
@@ -477,7 +498,7 @@ impl Engine {
         member_json_with_state(info, control.as_ref(), value, sources)
     }
 
-    fn register_ws(&self, tx: mpsc::SyncSender<WsOut>, stream: TcpStream) -> (u64, String) {
+    fn register_ws(&self, out: Out) -> (u64, String) {
         let id = self.next_id.fetch_add(1, Ordering::Relaxed);
         let default_label = format!("ws:{id}");
         self.ws.lock().unwrap().clients.insert(
@@ -486,190 +507,115 @@ impl Engine {
                 sub_ids: BTreeSet::new(),
                 sub_prefixes: BTreeSet::new(),
                 suppressed_ids: BTreeSet::new(),
-                resolved_ids: BTreeSet::new(),
-                tx,
-                stream,
+                told: HashMap::new(),
+                out,
             },
         );
         (id, default_label)
     }
 
     fn unregister_ws(&self, client_id: u64) {
-        let (dropped_subs, released_held) = {
+        let (client, released_held) = {
             let mut ws = self.ws.lock().unwrap();
             let Some(client) = ws.clients.remove(&client_id) else { return };
-            let mut dropped_subs = Vec::new();
-            for id in client.resolved_ids {
-                if let Some(sub) = ws.subs.get_mut(&id) {
-                    sub.clients.remove(&client_id);
-                    if sub.clients.is_empty() {
-                        if let Some(removed) = ws.subs.remove(&id) {
-                            dropped_subs.push(removed);
-                        }
-                    }
-                }
-            }
             let held_keys: Vec<HeldKey> =
                 ws.held.keys().filter(|k| k.client_id == client_id).cloned().collect();
             let released_held: Vec<State> =
                 held_keys.into_iter().filter_map(|k| ws.held.remove(&k)).collect();
-            (dropped_subs, released_held)
+            (client, released_held)
         };
         for state in released_held {
             state.release();
             drop(state);
         }
-        drop(dropped_subs);
+        drop(client);
     }
 
     fn broadcast_topology(&self, seq: u64) {
         let text = json!({ "type": "topology", "seq": seq }).to_string();
         let ws = self.ws.lock().unwrap();
         for client in ws.clients.values() {
-            let _ = client.tx.try_send(WsOut::Text(text.clone()));
+            client.out.tell(text.clone());
         }
     }
 
-    fn broadcast_state(&self, id: &str, text: String) {
-        let ws = self.ws.lock().unwrap();
-        let Some(sub) = ws.subs.get(id) else { return };
-        for client_id in &sub.clients {
-            if let Some(client) = ws.clients.get(client_id) {
-                let _ = client.tx.try_send(WsOut::Text(text.clone()));
-            }
-        }
-    }
-
-    /// Ensures every member ID in `want_ids` has a live bus subscription if its service is active.
-    fn ensure_bus_subs(self: &Arc<Self>, graph: &Graph, want_ids: &BTreeSet<String>) {
-        if want_ids.is_empty() || self.stopping.load(Ordering::Acquire) {
+    /// Brings what each client is told of, or the client `only`, to what it has asked for and
+    /// what there is: whenever a client asks for something else, and whenever services or their
+    /// members come and go.
+    ///
+    /// A client is told of a state by a subscription of its own, which the bus has tell what the
+    /// state has and then what changes: so a client hears what there is of a state when it
+    /// begins to be told of it, whoever began that, and nothing older after something newer.
+    fn tell_clients(self: &Arc<Self>, graph: &Graph, only: Option<u64>) {
+        if self.stopping.load(Ordering::Acquire) {
             return;
         }
-        let missing: Vec<String> = {
-            let ws = self.ws.lock().unwrap();
-            want_ids.iter().filter(|id| !ws.subs.contains_key(*id)).cloned().collect()
+        let live: HashMap<String, (u64, Interface)> = {
+            let services = self.services.lock().unwrap();
+            services.iter().map(|(k, v)| (k.clone(), (v.generation, v.iface))).collect()
         };
-        if missing.is_empty() {
-            return;
-        }
-        let members = graph.members(None);
-        let mut created = Vec::new();
-        for id in missing {
-            let Some(info) = members.iter().find(|m| m.kind == MemberKind::State && m.id() == id)
-            else {
-                continue;
-            };
-            let svc_info =
-                self.services.lock().unwrap().get(&info.service).map(|s| (s.generation, s.iface));
-            let Some((generation, iface)) = svc_info else { continue };
+        let members: Vec<(String, MemberInfo)> = graph
+            .members(None)
+            .into_iter()
+            .filter(|m| m.kind == MemberKind::State && live.contains_key(&m.service))
+            .map(|m| (m.id(), m))
+            .collect();
+        let (missing, dropped) = {
+            let mut ws = self.ws.lock().unwrap();
+            let (mut missing, mut dropped) = (Vec::new(), Vec::new());
+            for (cid, client) in
+                ws.clients.iter_mut().filter(|(cid, _)| only.is_none_or(|o| o == **cid))
+            {
+                let wanted = |id: &String| client_matches_member(client, id);
+                let want: Vec<&(String, MemberInfo)> =
+                    members.iter().filter(|(id, _)| wanted(id)).collect();
+                let over = |id: &&String| !want.iter().any(|(wanted, _)| wanted == *id);
+                let over: Vec<String> = client.told.keys().filter(over).cloned().collect();
+                dropped.extend(over.into_iter().filter_map(|id| client.told.remove(&id)));
+                let new = want.into_iter().filter(|(id, _)| !client.told.contains_key(id));
+                missing.extend(new.map(|(id, info)| (*cid, client.out.clone(), id, info)));
+            }
+            (missing, dropped)
+        };
+        drop(dropped);
+        let mut made = Vec::new();
+        for (cid, out, id, info) in missing {
+            let (generation, iface) = live[&info.service];
             let Ok(state) = iface.state(&info.name) else { continue };
-            let Some(sub) = subscribe_state(self, info, &state) else { continue };
-            created.push((id, info.service.clone(), generation, sub));
+            let Some(sub) = subscribe_state(self, info, &state, out) else { continue };
+            let told = Told { service: info.service.clone(), generation, sub: Some(sub) };
+            made.push((cid, id.clone(), told));
         }
-        if created.is_empty() {
-            return;
-        }
-        let mut extras = Vec::new();
+        // Kept only of a service that is still as it was: once it has stopped, nobody takes
+        // what was made of it away any more.
+        let mut over = Vec::new();
         {
             let mut ws = self.ws.lock().unwrap();
-            for (id, service, generation, sub) in created {
-                if ws.subs.contains_key(&id) || self.stopping.load(Ordering::Acquire) {
-                    extras.push(sub);
-                } else {
-                    ws.subs.insert(
-                        id,
-                        BusSubscription {
-                            service,
-                            generation,
-                            sub: Some(sub),
-                            clients: BTreeSet::new(),
-                        },
-                    );
+            let services = self.services.lock().unwrap();
+            let stopping = self.stopping.load(Ordering::Acquire);
+            for (cid, id, told) in made {
+                let live =
+                    services.get(&told.service).is_some_and(|s| s.generation == told.generation);
+                match ws.clients.get_mut(&cid) {
+                    Some(client)
+                        if live
+                            && !stopping
+                            && !client.told.contains_key(&id)
+                            && client_matches_member(client, &id) =>
+                    {
+                        client.told.insert(id, told);
+                    }
+                    _ => over.push(told),
                 }
             }
         }
-        for sub in extras {
-            sub.cancel();
-        }
+        drop(over);
     }
 
-    /// Reconciles active client subscriptions whenever services or members change.
-    fn refresh_subscriptions(self: &Arc<Self>, graph: &Graph) {
-        let state_members: Vec<MemberInfo> =
-            graph.members(None).into_iter().filter(|m| m.kind == MemberKind::State).collect();
-        let live_services: HashMap<String, u64> =
-            self.services.lock().unwrap().iter().map(|(k, v)| (k.clone(), v.generation)).collect();
-
-        let mut want_all = BTreeSet::new();
-        {
-            let ws = self.ws.lock().unwrap();
-            if ws.clients.is_empty() {
-                return;
-            }
-            for client in ws.clients.values() {
-                for m in &state_members {
-                    if !live_services.contains_key(&m.service) {
-                        continue;
-                    }
-                    let id = m.id();
-                    if client_matches_member(client, &id) {
-                        want_all.insert(id);
-                    }
-                }
-            }
-        }
-
-        self.ensure_bus_subs(graph, &want_all);
-
-        let dropped_subs = {
-            let mut ws = self.ws.lock().unwrap();
-            let WsState { clients, subs, .. } = &mut *ws;
-            let mut dropped_subs = Vec::new();
-            let client_ids: Vec<u64> = clients.keys().copied().collect();
-            for cid in client_ids {
-                let Some(client) = clients.get_mut(&cid) else { continue };
-                let mut next = BTreeSet::new();
-                for m in &state_members {
-                    let id = m.id();
-                    if subs.contains_key(&id) && client_matches_member(client, &id) {
-                        next.insert(id);
-                    }
-                }
-                let added: Vec<String> = next.difference(&client.resolved_ids).cloned().collect();
-                let removed: Vec<String> = client.resolved_ids.difference(&next).cloned().collect();
-                client.resolved_ids = next;
-                for id in added {
-                    if let Some(sub) = subs.get_mut(&id) {
-                        sub.clients.insert(cid);
-                    }
-                }
-                for id in removed {
-                    if let Some(sub) = subs.get_mut(&id) {
-                        sub.clients.remove(&cid);
-                        if sub.clients.is_empty() {
-                            if let Some(s) = subs.remove(&id) {
-                                dropped_subs.push(s);
-                            }
-                        }
-                    }
-                }
-            }
-            dropped_subs
-        };
-        drop(dropped_subs);
-    }
-
-    /// Adds to what a client is told of, and tells it what each state that this asks for has now:
-    /// whether it was told of that state before does not matter, as others
-    /// (`refresh_subscriptions`, when plugins come and go) may have begun to tell it just now.
+    /// Adds to what a client is told of, and tells it what each state that this asks for has
+    /// now, also if it was told of that state before.
     fn ws_subscribe(self: &Arc<Self>, client_id: u64, ids: &[String], prefixes: &[String]) {
-        let graph = self.ctx.graph();
-        let state_members: Vec<MemberInfo> =
-            graph.members(None).into_iter().filter(|m| m.kind == MemberKind::State).collect();
-        let live_services: BTreeSet<String> =
-            self.services.lock().unwrap().keys().cloned().collect();
-
-        let want: BTreeSet<String> = {
+        let again = {
             let mut ws = self.ws.lock().unwrap();
             let Some(client) = ws.clients.get_mut(&client_id) else { return };
             for id in ids {
@@ -682,71 +628,17 @@ impl Engine {
                 client.sub_prefixes.insert(prefix.clone());
                 client.suppressed_ids.retain(|id| !id.starts_with(prefix));
             }
-            state_members
-                .iter()
-                .filter(|m| live_services.contains(&m.service))
-                .filter_map(|m| {
-                    let id = m.id();
-                    client_matches_member(client, &id).then_some(id)
-                })
-                .collect()
+            let asked =
+                |id: &&String| ids.contains(*id) || prefixes.iter().any(|p| id.starts_with(p));
+            let again: Vec<String> = client.told.keys().filter(asked).cloned().collect();
+            again.into_iter().filter_map(|id| client.told.remove(&id)).collect::<Vec<_>>()
         };
-
-        self.ensure_bus_subs(&graph, &want);
-
-        let (asked, tx) = {
-            let mut ws = self.ws.lock().unwrap();
-            let WsState { clients, subs, .. } = &mut *ws;
-            let Some(client) = clients.get_mut(&client_id) else { return };
-            let mut asked = Vec::new();
-            for id in &want {
-                let Some(sub) = subs.get_mut(id) else { continue };
-                sub.clients.insert(client_id);
-                client.resolved_ids.insert(id.clone());
-                if ids.contains(id) || prefixes.iter().any(|prefix| id.starts_with(prefix)) {
-                    asked.push(id.clone());
-                }
-            }
-            (asked, client.tx.clone())
-        };
-
-        {
-            for id in asked {
-                let Some(info) = state_members.iter().find(|m| m.id() == id) else { continue };
-                let Some(state) = self.state_handle(&info.service, &info.name) else { continue };
-                let control = info.control();
-                let value = state.value(|v| v.map(|b| encode_payload(b, control.as_ref())));
-                let mut frames = Vec::new();
-                state.sources(|src| {
-                    let changed = frames.is_empty();
-                    frames.push(
-                        json!({
-                            "type": "state",
-                            "id": id,
-                            "service": info.service,
-                            "member": info.name,
-                            "source": {
-                                "plugin_id": src.plugin_id,
-                                "plugin_name": src.plugin_name,
-                                "conn": src.conn,
-                                "label": src.label,
-                            },
-                            "data": encode_payload(src.data, control.as_ref()),
-                            "value": value,
-                            "changed": changed,
-                        })
-                        .to_string(),
-                    );
-                });
-                for frame in frames {
-                    let _ = tx.try_send(WsOut::Text(frame));
-                }
-            }
-        }
+        drop(again);
+        self.tell_clients(&self.ctx.graph(), Some(client_id));
     }
 
-    fn ws_unsubscribe(&self, client_id: u64, ids: &[String], prefixes: &[String]) {
-        let dropped_subs = {
+    fn ws_unsubscribe(self: &Arc<Self>, client_id: u64, ids: &[String], prefixes: &[String]) {
+        {
             let mut ws = self.ws.lock().unwrap();
             let Some(client) = ws.clients.get_mut(&client_id) else { return };
             for id in ids {
@@ -759,36 +651,8 @@ impl Engine {
                 client.sub_prefixes.remove(prefix);
                 client.suppressed_ids.retain(|id| !id.starts_with(prefix));
             }
-            let removed: Vec<String> = client
-                .resolved_ids
-                .iter()
-                .filter(|id| {
-                    ids.iter().any(|x| x == *id)
-                        || prefixes.iter().any(|p| {
-                            id.starts_with(p)
-                                && !client.sub_ids.contains(*id)
-                                && !client.sub_prefixes.iter().any(|sp| id.starts_with(sp))
-                        })
-                })
-                .cloned()
-                .collect();
-            for id in &removed {
-                client.resolved_ids.remove(id);
-            }
-            let mut dropped = Vec::new();
-            for id in removed {
-                if let Some(sub) = ws.subs.get_mut(&id) {
-                    sub.clients.remove(&client_id);
-                    if sub.clients.is_empty() {
-                        if let Some(s) = ws.subs.remove(&id) {
-                            dropped.push(s);
-                        }
-                    }
-                }
-            }
-            dropped
-        };
-        drop(dropped_subs);
+        }
+        self.tell_clients(&self.ctx.graph(), Some(client_id));
     }
 
     fn ws_set(
@@ -905,7 +769,13 @@ fn client_matches_member(client: &WsClient, id: &str) -> bool {
     client.sub_prefixes.iter().any(|p| id.starts_with(p))
 }
 
-fn subscribe_state(engine: &Arc<Engine>, info: &MemberInfo, state: &State) -> Option<Subscription> {
+/// Has the client behind `out` told what `state` has, and then whatever changes.
+fn subscribe_state(
+    engine: &Arc<Engine>,
+    info: &MemberInfo,
+    state: &State,
+    out: Out,
+) -> Option<Subscription> {
     let eng = Arc::clone(engine);
     let svc = info.service.clone();
     let mem = info.name.clone();
@@ -931,7 +801,7 @@ fn subscribe_state(engine: &Arc<Engine>, info: &MemberInfo, state: &State) -> Op
                 "value": u.value.map(|b| encode_payload(b, control.as_ref())),
                 "changed": u.changed,
             });
-            eng.broadcast_state(&id, payload.to_string());
+            out.tell(payload.to_string());
         })
         .ok()
 }
@@ -1102,12 +972,14 @@ fn serve_ws(
         return;
     }
 
-    engine.sync_topology();
-    let seq = engine.topology_seq.load(Ordering::Acquire);
     let Ok(mut write_stream) = stream.try_clone() else { return };
     let Ok(stored_stream) = stream.try_clone() else { return };
     let (tx, rx) = mpsc::sync_channel::<WsOut>(WS_CLIENT_QUEUE);
-    let (client_id, default_label) = engine.register_ws(tx.clone(), stored_stream);
+    let out = Out { tx: tx.clone(), stream: Arc::new(stored_stream) };
+    let (client_id, default_label) = engine.register_ws(out.clone());
+    // Once it hears of changes: one that comes after this is told to it, so none is missed.
+    engine.sync_topology();
+    let seq = engine.topology_seq.load(Ordering::Acquire);
 
     let hello = json!({ "type": "hello", "label": default_label, "seq": seq }).to_string();
     if tx.try_send(WsOut::Text(hello)).is_err() {
@@ -1190,7 +1062,7 @@ fn serve_ws(
                 if frame.fin {
                     match String::from_utf8(frame.payload) {
                         Ok(text) => {
-                            if !handle_ws_message(engine, client_id, &default_label, &tx, &text) {
+                            if !handle_ws_message(engine, client_id, &default_label, &out, &text) {
                                 break;
                             }
                         }
@@ -1217,7 +1089,7 @@ fn serve_ws(
                     let complete = frag_buf.take().unwrap();
                     match String::from_utf8(complete) {
                         Ok(text) => {
-                            if !handle_ws_message(engine, client_id, &default_label, &tx, &text) {
+                            if !handle_ws_message(engine, client_id, &default_label, &out, &text) {
                                 break;
                             }
                         }
@@ -1253,13 +1125,13 @@ fn handle_ws_message(
     engine: &Arc<Engine>,
     client_id: u64,
     default_label: &str,
-    tx: &mpsc::SyncSender<WsOut>,
+    out: &Out,
     text: &str,
 ) -> bool {
     let Some(_busy) = engine.enter() else {
         return false;
     };
-    handle_ws_text(engine, client_id, default_label, tx, text);
+    handle_ws_text(engine, client_id, default_label, out, text);
     true
 }
 
@@ -1267,19 +1139,19 @@ fn handle_ws_text(
     engine: &Arc<Engine>,
     client_id: u64,
     default_label: &str,
-    tx: &mpsc::SyncSender<WsOut>,
+    out: &Out,
     text: &str,
 ) {
     let msg: Value = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(e) => {
-            send_ws_error(tx, None, format!("invalid JSON: {e}"));
+            send_ws_error(out, None, format!("invalid JSON: {e}"));
             return;
         }
     };
     let req = msg.get("req").cloned();
     let Some(op) = msg.get("op").and_then(Value::as_str) else {
-        send_ws_error(tx, req.as_ref(), "missing 'op'".to_string());
+        send_ws_error(out, req.as_ref(), "missing 'op'".to_string());
         return;
     };
 
@@ -1287,36 +1159,36 @@ fn handle_ws_text(
         "subscribe" => {
             let ids = match parse_str_list(msg.get("ids"), "ids") {
                 Ok(v) => v,
-                Err(e) => return send_ws_error(tx, req.as_ref(), e),
+                Err(e) => return send_ws_error(out, req.as_ref(), e),
             };
             let prefixes = match parse_str_list(msg.get("prefixes"), "prefixes") {
                 Ok(v) => v,
-                Err(e) => return send_ws_error(tx, req.as_ref(), e),
+                Err(e) => return send_ws_error(out, req.as_ref(), e),
             };
             engine.ws_subscribe(client_id, &ids, &prefixes);
-            send_ws_result(tx, req.as_ref(), None, None);
+            send_ws_result(out, req.as_ref(), None, None);
         }
         "unsubscribe" => {
             let ids = match parse_str_list(msg.get("ids"), "ids") {
                 Ok(v) => v,
-                Err(e) => return send_ws_error(tx, req.as_ref(), e),
+                Err(e) => return send_ws_error(out, req.as_ref(), e),
             };
             let prefixes = match parse_str_list(msg.get("prefixes"), "prefixes") {
                 Ok(v) => v,
-                Err(e) => return send_ws_error(tx, req.as_ref(), e),
+                Err(e) => return send_ws_error(out, req.as_ref(), e),
             };
             engine.ws_unsubscribe(client_id, &ids, &prefixes);
-            send_ws_result(tx, req.as_ref(), None, None);
+            send_ws_result(out, req.as_ref(), None, None);
         }
         "set" => match engine.ws_set(client_id, default_label, &msg) {
-            Ok(rev) => send_ws_result(tx, req.as_ref(), Some(rev), None),
-            Err(e) => send_ws_error(tx, req.as_ref(), e),
+            Ok(rev) => send_ws_result(out, req.as_ref(), Some(rev), None),
+            Err(e) => send_ws_error(out, req.as_ref(), e),
         },
         "release" => match engine.ws_release(client_id, default_label, &msg) {
-            Ok(released) => send_ws_result(tx, req.as_ref(), None, Some(released)),
-            Err(e) => send_ws_error(tx, req.as_ref(), e),
+            Ok(released) => send_ws_result(out, req.as_ref(), None, Some(released)),
+            Err(e) => send_ws_error(out, req.as_ref(), e),
         },
-        other => send_ws_error(tx, req.as_ref(), format!("unknown op '{other}'")),
+        other => send_ws_error(out, req.as_ref(), format!("unknown op '{other}'")),
     }
 }
 
@@ -1335,12 +1207,7 @@ fn parse_str_list(val: Option<&Value>, field: &str) -> std::result::Result<Vec<S
     }
 }
 
-fn send_ws_result(
-    tx: &mpsc::SyncSender<WsOut>,
-    req: Option<&Value>,
-    rev: Option<u64>,
-    released: Option<usize>,
-) {
+fn send_ws_result(out: &Out, req: Option<&Value>, rev: Option<u64>, released: Option<usize>) {
     let mut map = serde_json::Map::new();
     map.insert("type".into(), json!("result"));
     if let Some(r) = req {
@@ -1353,17 +1220,17 @@ fn send_ws_result(
     if let Some(c) = released {
         map.insert("released".into(), json!(c));
     }
-    let _ = tx.try_send(WsOut::Text(Value::Object(map).to_string()));
+    out.tell(Value::Object(map).to_string());
 }
 
-fn send_ws_error(tx: &mpsc::SyncSender<WsOut>, req: Option<&Value>, error: String) {
+fn send_ws_error(out: &Out, req: Option<&Value>, error: String) {
     let mut map = serde_json::Map::new();
     map.insert("type".into(), json!("error"));
     if let Some(r) = req {
         map.insert("req".into(), r.clone());
     }
     map.insert("error".into(), json!(error));
-    let _ = tx.try_send(WsOut::Text(Value::Object(map).to_string()));
+    out.tell(Value::Object(map).to_string());
 }
 
 struct WsFrame {
@@ -2419,14 +2286,24 @@ mod tests {
         assert_eq!(res["ok"], true);
         assert!(res["rev"].as_u64().unwrap() >= 1);
 
+        // The request is taken, and what the lever has comes as a state: each when it does.
+        let mut told = |ws: &mut TestWs, req: u64| {
+            let (mut state, mut taken) = (None, None);
+            while state.is_none() || taken.is_none() {
+                let v = ws.read_json();
+                if v["type"] == "state" && v["id"] == "game.lever" {
+                    state = Some(v);
+                } else if v["type"] == "result" && v["req"] == req {
+                    taken = Some(v);
+                }
+            }
+            assert_eq!(taken.unwrap(), json!({ "type": "result", "req": req, "ok": true }));
+            state.unwrap()
+        };
         ws.send_json(&json!({ "op": "subscribe", "ids": ["game.lever", "game.btn"], "req": 5 }));
-        let first = ws.read_until(|v| v["type"] == "state" && v["id"] == "game.lever");
+        let first = told(&mut ws, 5);
         assert_eq!(first["source"]["label"], default_label);
         assert_eq!(first["value"]["control_value"], -1000);
-        assert_eq!(
-            ws.read_until(|v| v["type"] == "result" && v["req"] == 5),
-            json!({ "type": "result", "req": 5, "ok": true })
-        );
 
         // Set `game.btn` with explicit label; observe state event and encoded `io4.switches`.
         ws.send_json(
@@ -2444,12 +2321,10 @@ mod tests {
         assert_eq!(code, 200);
         assert_eq!(sw_state["value"]["bytes"], json!([4, 0]));
 
-        // Asked again, it is told again what the lever has: whether it was told before is nothing
-        // to go by, as it may have been `refresh_subscriptions` that began to tell it.
+        // Asked again, it is told again what the lever has.
         ws.send_json(&json!({ "op": "subscribe", "ids": ["game.lever"], "req": 60 }));
-        let again = ws.read_until(|v| v["type"] == "state" && v["id"] == "game.lever");
+        let again = told(&mut ws, 60);
         assert_eq!(again["value"]["control_value"], -1000);
-        ws.read_until(|v| v["type"] == "result" && v["req"] == 60);
 
         // Explicit release removes `my-pad` while `game.lever` remains held.
         ws.send_json(&json!({ "op": "release", "id": "game.btn", "label": "my-pad", "req": 7 }));
@@ -2621,15 +2496,30 @@ mod tests {
                 let exp = ctx.provide("late")?;
                 let btn = exp.state("go", MergeMode::Or)?;
                 exp.describe("go", &Control::button().text("en", "Go", ""))?;
+                // What it is from the start, and never sets again.
+                exp.state("lit", MergeMode::Latest)?.set(&[7]);
                 ctx.on_stop(move || drop(btn));
                 Ok(())
             });
         });
         context.instances.add([late]);
         context.instances.settle(context);
+        // Settle the `when_service("late")` scope queued when the topology changed.
+        context.instances.quiesce(context);
 
-        let topo = ws.read_until(|v| v["type"] == "topology");
-        let seq = topo["seq"].as_u64().unwrap();
+        // The client hears that there is something new, and what a state that has come has,
+        // though nothing changes it: each when it comes.
+        let (mut topo, mut lit) = (None, None);
+        while topo.is_none() || lit.is_none() {
+            let v = ws.read_json();
+            if v["type"] == "topology" {
+                topo.get_or_insert(v);
+            } else if v["type"] == "state" && v["id"] == "late.lit" {
+                lit = Some(v);
+            }
+        }
+        assert_eq!(lit.unwrap()["value"]["bytes"], json!([7]));
+        let seq = topo.unwrap()["seq"].as_u64().unwrap();
         // Settle the `when_service("late")` scope queued when the topology changed.
         context.instances.settle(context);
         let (code, graph) = http_request(addr, "GET", "/api/graph", None);

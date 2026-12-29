@@ -738,7 +738,9 @@ impl Host {
         context.instances.add_unknown(unknown);
         context.instances.configure_quietly(context);
         // Plugins may write the file as they start, such as `auto`, also for what they hear of
-        // each other then. Nothing runs the game yet, so everything may change.
+        // each other then, which they hear now. Nothing runs the game yet, so everything may
+        // change.
+        context.tell_said_so_far();
         context.instances.quiesce(context);
         if stamp(self.config) != context.config_read() {
             self.read();

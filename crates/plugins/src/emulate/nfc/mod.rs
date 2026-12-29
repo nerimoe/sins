@@ -1,6 +1,8 @@
 mod card;
 mod card_file;
 
+use std::sync::Mutex;
+
 use srs_plugin::command::{Handlers, Request, OP_CLOSE, OP_OPEN};
 use srs_plugin::control::Control;
 use srs_plugin::settings::Section;
@@ -8,7 +10,7 @@ use srs_plugin::{config, Ctx, Export, Flow, Hook, MergeMode, Result, State};
 use srs_sega::{Card, CardEvent, Nfc, CARD_TYPE_FELICA, CARD_TYPE_MIFARE};
 use winhook::iobuf::{failed, ConstIoBuf, IoBuf};
 
-use super::{handle_state, Emulator};
+use super::Emulator;
 use card::{FeliCaCard, MifareCard};
 use card_file::CardFile;
 
@@ -35,6 +37,9 @@ struct Reader {
     polling: bool,
     /// What the game has found on the reader, until it looks again.
     card: Option<CardEvent>,
+    /// The card that the game is about to find, looked for ahead of the command that finds it,
+    /// see [`Reader::look`].
+    looked: Option<Option<CardEvent>>,
 
     cards: State,
     scan: State,
@@ -184,7 +189,11 @@ impl Reader {
             return;
         }
         let last = self.card.take();
-        let Some(mut found) = self.find_card() else {
+        let looked = self.looked.take().unwrap_or_else(|| {
+            let found = self.find_card();
+            found.map(|found| before_emulate(&self.emulate, found))
+        });
+        let Some(found) = looked else {
             cmd.release();
             cmd.reply(&[0]);
             cmd.keep();
@@ -193,7 +202,6 @@ impl Reader {
             }
             return;
         };
-        found.card = self.before_emulate(found.card);
         // What the game does with it from now on concerns nobody else.
         cmd.hold();
         cmd.reply(&[1]);
@@ -225,17 +233,27 @@ impl Reader {
         })
     }
 
-    fn before_emulate(&self, card: Card) -> Card {
-        if self.emulate.is_empty() {
-            return card;
+    /// Whether `cmd` has the game look for a card, and finds one if there is one.
+    fn looks(&self, cmd: &Request) -> bool {
+        cmd.addr == 0 && cmd.opcode == 0x042 && self.polling && !cmd.is_prebuild()
+    }
+
+    /// Answers `cmd` with the reader `at`. What plugins make of a card before it gets onto the
+    /// reader (`emulate`) is asked with the reader not held: whoever handles that may take as
+    /// long as it likes, and is then the one that keeps the game waiting, not the reader for
+    /// whatever the game asks of it next.
+    fn look(at: &Mutex<Self>, cmd: &mut Request) -> Flow {
+        let mut reader = at.lock().unwrap();
+        if reader.looks(cmd) {
+            let (found, emulate) = (reader.find_card(), reader.emulate);
+            drop(reader);
+            let found = found.map(|found| before_emulate(&emulate, found));
+            reader = at.lock().unwrap();
+            reader.looked = Some(found);
         }
-        let raw = card.to_bytes();
-        let (outcome, bytes) = self.emulate.run(&raw);
-        if outcome.modified || outcome.stopped_by.is_some() {
-            Card::from_bytes(&bytes).unwrap_or(card)
-        } else {
-            card
-        }
+        let flow = reader.handle(cmd);
+        reader.looked = None;
+        flow
     }
 
     fn present(&mut self, card: Card) -> Vec<u8> {
@@ -399,6 +417,18 @@ config! {
     }
 }
 
+/// `found` as plugins have it before it gets onto the reader.
+fn before_emulate(emulate: &Hook, mut found: CardEvent) -> CardEvent {
+    if emulate.is_empty() {
+        return found;
+    }
+    let (outcome, bytes) = emulate.run(&found.card.to_bytes());
+    if outcome.modified || outcome.stopped_by.is_some() {
+        found.card = Card::from_bytes(&bytes).unwrap_or(found.card);
+    }
+    found
+}
+
 pub struct NfcReader;
 
 impl Emulator for NfcReader {
@@ -444,6 +474,7 @@ impl Emulator for NfcReader {
             authdata_path,
             polling: false,
             card: None,
+            looked: None,
             cards,
             scan,
             emulate: svc.hook("emulate")?,
@@ -459,7 +490,8 @@ impl Emulator for NfcReader {
             led_thinca: svc.state("nfc.led.thinca", MergeMode::Latest)?,
             to_normal_mode: svc.state("nfc.mode.normal", MergeMode::Event)?,
         };
-        handle_state(commands, reader, Reader::handle)?;
+        let reader = Mutex::new(reader);
+        commands.on_command(move |cmd| Reader::look(&reader, cmd))?;
         snapshots.publish();
         Ok(())
     }
