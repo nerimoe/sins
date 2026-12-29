@@ -429,7 +429,8 @@ struct Platform {
     proposed: [State; 3],
     /// What counts: what is written, or else what is proposed.
     counts: [State; 3],
-    /// The plugins that were last said to take the game for theirs at once.
+    /// The plugins that were last said to take the game for theirs at once. Held while what
+    /// counts is made up, see [`Platform::settle`].
     rivals: Arc<Mutex<Vec<String>>>,
 }
 
@@ -460,8 +461,10 @@ impl Platform {
         self.settle();
     }
 
-    /// Says what counts, as it is now.
+    /// Says what counts, as it is now. One at a time, as the config and the plugins of games come
+    /// on threads of their own: who has looked before the other must not have the last word.
     fn settle(&self) {
+        let mut told = self.rivals.lock().unwrap();
         let text = |state: &State| {
             state.value(|v| String::from_utf8_lossy(v.unwrap_or(&[])).trim().to_string())
         };
@@ -478,7 +481,6 @@ impl Platform {
         let mut rivals = Vec::new();
         self.proposed[0].sources(|source| rivals.push(source.plugin_name.to_string()));
         rivals.sort();
-        let mut told = self.rivals.lock().unwrap();
         if *told != rivals {
             if rivals.len() > 1 {
                 dprintf!(
@@ -643,7 +645,32 @@ impl Plugin for Srs {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::host::test::TestBus;
     use bus::{Bus, Member};
+
+    /// The config is read again on one thread while the plugin of the game says its own on another.
+    #[test]
+    fn what_a_plugin_proposes_is_not_lost_to_the_config_that_is_read_meanwhile() {
+        let t = TestBus::new("");
+        let (_, srs) = t.plugin_with("srs", &["srs"], &[]);
+        let platform = Platform::new(&srs.provide("srs").unwrap()).unwrap();
+        for round in 0..5000 {
+            let game = format!("game{round}");
+            let start = std::sync::Barrier::new(2);
+            std::thread::scope(|scope| {
+                scope.spawn(|| {
+                    start.wait();
+                    platform.settle();
+                });
+                scope.spawn(|| {
+                    start.wait();
+                    platform.proposed[0].set(game.as_bytes());
+                    platform.settle();
+                });
+            });
+            platform.counts[0].value(|now| assert_eq!(now, Some(game.as_bytes())));
+        }
+    }
 
     #[test]
     fn hook_ready_is_told_whoever_listens_and_bridge_clears_on_stop() {
