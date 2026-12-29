@@ -187,8 +187,7 @@ impl Srs {
     }
 
     /// What `[srs.platform]` itself says of `game`, `game_id` or `platform_id`, empty where it
-    /// says nothing: for the plugin of a game, which goes by `game`, see [`crate::game`]. Anyone
-    /// else wants what counts, which [`Self::game`] and the others give.
+    /// says nothing: for the plugin of a game, which goes by `game`. Anyone else wants what counts, which [`Self::game`] and the others give.
     pub fn written(&self, key: &str) -> Result<String> {
         self.text(&format!("platform.{key}"))
     }

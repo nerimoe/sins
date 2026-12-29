@@ -1,39 +1,16 @@
-//! For the plugin of a game, see [`Plugin::GAME`]: what the game looks like on disk, and whether
-//! the cabinet is of this game.
-//!
-//! The plugins of all games run, and each takes no part until the game is its own. Whether it is,
-//! each tells by itself:
-//!
-//! - `[srs.platform] game` names a family of games (`platform.game` of `srs`): the plugin of that
-//!   family takes part and the others do not, and nobody looks at files.
-//! - It names none: the plugin whose game is where `launch` looks for programs (`places` of
-//!   `launch`) takes part.
-//!
-//! A plugin that takes part tells `srs` its family, the ID and the version of the game and the
-//! kind of cabinet (`proposed.*` of `srs`, which count where `[srs.platform]` says nothing), and
-//! `launch` what the program of the game is called (`game` of `launch`). Only then is it started
-//! as a plugin ([`Plugin::start`]), and are its settings in the config. When the game is no longer
-//! its own, all of that is taken back.
-//!
-//! Which plugin of a game is used, and which ID the game has, are two things: a plugin does not
-//! refuse an ID that it does not know.
+//! What a game looks like on disk, for the plugin of a game: where its exe is, and which ID and
+//! version its files say that it has. These only read files. What the plugin makes of it, whether
+//! the game is its own and what it tells `srs` and `launch` then, is up to the plugin, see "Games"
+//! in `docs/plugins.md`.
 
 use std::fmt;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 
 use crate::icf;
-use crate::plugin::{Plugin, Update};
-use crate::settings::{Config, Level};
-use crate::srs::Srs;
-use crate::{Ctx, Export, Registrar, Result, State, Subscription, Uses};
 
-/// A game, as its plugin knows it, see [`Plugin::GAME`].
+/// A game, as its plugin knows it.
 #[derive(Clone, Copy, Debug)]
 pub struct Game {
-    /// The family of games that it is of, such as `mai2`: what `[srs.platform] game` names it by,
-    /// and by convention the name of the service that has its controls.
-    pub family: &'static str,
     /// The IDs that it may have, such as `SDEZ`, the most common one first: that is what the
     /// plugin takes the game to be if nothing tells.
     pub ids: &'static [&'static str],
@@ -260,217 +237,6 @@ impl Game {
     }
 }
 
-/// Tells srs about the plugin of a game, see [`crate::plugin::register`].
-pub(crate) fn register<P: Plugin>(reg: &mut Registrar<'_>, game: Game) {
-    // The service of the game, which is there while the game is the plugin's own: what the
-    // plugin does, and what others do for this game only, runs while it is there.
-    reg.provides(game.family);
-    // And what is of this game alone, which it opens as it has it.
-    reg.provides(format!("{}/*", game.family));
-    // Its settings count from the start, and are in the config once the game is its own.
-    for mut setting in P::Config::describe() {
-        setting.about.level = Level::Hidden;
-        reg.setting(&setting);
-    }
-    reg.on_init(move |ctx| run::<P>(ctx, game));
-}
-
-/// What `srs` has for a plugin of a game, while it is there.
-struct OfSrs {
-    /// What `[srs.platform] game` says.
-    wanted: State,
-    /// What `[srs.platform] game_id` says.
-    written_id: State,
-    family: State,
-    id: State,
-    platform: State,
-    version: State,
-    _changes: [Subscription; 2],
-}
-
-/// What `launch` has for a plugin of a game, while it is there.
-struct OfLaunch {
-    places: Vec<PathBuf>,
-    game: State,
-}
-
-struct Taking<P> {
-    srs: Option<OfSrs>,
-    launch: Option<OfLaunch>,
-    /// The service of the game, open while the game is its own.
-    game: Option<Export>,
-    /// What it tells of the game, and for which folder and places.
-    seen: Option<(Option<PathBuf>, Vec<PathBuf>, Seen)>,
-    /// What it has said of the game in the log last.
-    logged: Option<Seen>,
-    /// The plugin, while it is started.
-    running: Option<(P, Ctx)>,
-}
-
-struct Part<P> {
-    ctx: Ctx,
-    game: Game,
-    taking: Mutex<Taking<P>>,
-}
-
-fn text(state: &State) -> String {
-    state.value(|v| String::from_utf8_lossy(v.unwrap_or(&[])).trim().to_string())
-}
-
-impl<P: Plugin> Part<P> {
-    /// Takes part or not, as `srs` and `launch` have it now, and tells them what follows.
-    fn settle(&self) {
-        let mut guard = self.taking.lock().unwrap();
-        let taking = &mut *guard;
-        let places = taking.launch.as_ref().map(|l| l.places.clone()).unwrap_or_default();
-        let dir = self.game.find(&places);
-        let wanted = taking.srs.as_ref().map(|srs| text(&srs.wanted));
-        let wanted = match wanted.as_deref() {
-            // Without `srs` there is nobody to ask.
-            None => false,
-            Some("") => dir.is_some(),
-            Some(family) => family == self.game.family,
-        };
-        match (wanted, taking.game.take()) {
-            (true, None) => {
-                let _ = self.ctx.describe_settings(&P::Config::describe());
-                taking.game = self.ctx.provide(self.game.family).ok();
-                // Another plugin has the game.
-                if taking.game.is_none() {
-                    let _ = self.ctx.describe_settings(&[]);
-                }
-            }
-            (false, Some(open)) => {
-                let _ = open.withdraw();
-                let _ = self.ctx.describe_settings(&[]);
-            }
-            (_, game) => taking.game = game,
-        }
-        let ours = taking.game.is_some();
-        if !ours {
-            (taking.seen, taking.logged) = (None, None);
-        } else if taking.logged.is_none()
-            || !taking.seen.as_ref().is_some_and(|(d, p, _)| *d == dir && *p == places)
-        {
-            let seen = self.game.look(dir.as_deref(), &places);
-            // A guess is nothing to say where the ID is written.
-            let written = taking.srs.as_ref().is_some_and(|srs| !text(&srs.written_id).is_empty());
-            let worth = seen.told != Told::Guess || !written;
-            if worth && taking.logged.as_ref() != Some(&seen) {
-                let version = seen.version.map(|v| format!(" {v}")).unwrap_or_default();
-                self.ctx.log(match seen.told {
-                    Told::Files => format!("the game is {}{version}, as its files say", seen.id),
-                    Told::Icf => format!("the game is {}{version}, as its ICF says", seen.id),
-                    Told::Guess => format!(
-                        "the game is taken to be {}{version}, as nothing says which it is: \
-                         game_id in [srs.platform] says it",
-                        seen.id
-                    ),
-                });
-                taking.logged = Some(seen.clone());
-            }
-            taking.seen = Some((dir, places, seen));
-        }
-        let seen = taking.seen.as_ref().map(|(.., seen)| seen);
-        if let Some(srs) = &taking.srs {
-            let say = |state: &State, value: Option<String>| match value {
-                Some(value) => _ = state.set(value.as_bytes()),
-                None => state.release(),
-            };
-            say(&srs.family, ours.then(|| self.game.family.to_string()));
-            say(&srs.id, seen.map(|s| s.id.clone()));
-            say(&srs.platform, seen.map(|s| s.platform.clone()));
-            say(&srs.version, seen.and_then(|s| Some(s.version?.to_string())));
-        }
-        if let Some(launch) = &taking.launch {
-            match ours {
-                true => _ = launch.game.set(self.game.command().as_bytes()),
-                false => launch.game.release(),
-            }
-        }
-    }
-}
-
-fn run<P: Plugin>(ctx: Ctx, game: Game) -> Result<()> {
-    let part = Arc::new(Part::<P> {
-        ctx,
-        game,
-        taking: Mutex::new(Taking {
-            srs: None,
-            launch: None,
-            game: None,
-            seen: None,
-            logged: None,
-            running: None,
-        }),
-    });
-    // The first one added runs last.
-    let last = part.clone();
-    ctx.on_stop(move || {
-        let mut taking = last.taking.lock().unwrap();
-        (taking.srs, taking.launch, taking.game) = (None, None, None);
-        drop(taking.running.take());
-    });
-
-    let with = part.clone();
-    ctx.when(move |ctx, srs: Srs| {
-        let (told, gone) = (with.clone(), with.clone());
-        ctx.on_stop(move || {
-            gone.taking.lock().unwrap().srs = None;
-            gone.settle();
-        });
-        let (wanted, written_id) = (srs.state("platform.game")?, srs.state("platform.game_id")?);
-        let again = told.clone();
-        let changes = [
-            wanted.subscribe(move |_| told.settle())?,
-            written_id.subscribe(move |_| again.settle())?,
-        ];
-        with.taking.lock().unwrap().srs = Some(OfSrs {
-            wanted,
-            written_id,
-            family: srs.state("proposed.game")?,
-            id: srs.state("proposed.game_id")?,
-            platform: srs.state("proposed.platform_id")?,
-            version: srs.state("game_version")?,
-            _changes: changes,
-        });
-        with.settle();
-        Ok(())
-    })?;
-
-    let with = part.clone();
-    ctx.when_service("launch", move |ctx, launch| {
-        let gone = with.clone();
-        ctx.on_stop(move || {
-            gone.taking.lock().unwrap().launch = None;
-            gone.settle();
-        });
-        let places = text(&launch.state("places")?).lines().map(PathBuf::from).collect();
-        let of_launch = OfLaunch { places, game: launch.state("game")? };
-        with.taking.lock().unwrap().launch = Some(of_launch);
-        with.settle();
-        Ok(())
-    })?;
-
-    // What the plugin itself does, while the game is its own.
-    let mut names = vec![game.family];
-    names.extend(P::Uses::names());
-    let with = part.clone();
-    ctx.when_names(&names, move |ctx| {
-        let gone = with.clone();
-        ctx.on_stop(move || drop(gone.taking.lock().unwrap().running.take()));
-        let plugin = P::start(ctx, P::Config::read(&ctx.settings()), P::Uses::get(ctx)?)?;
-        with.taking.lock().unwrap().running = Some((plugin, ctx));
-        Ok(())
-    })?;
-
-    ctx.on_update(move || match part.taking.lock().unwrap().running.as_mut() {
-        Some((plugin, ctx)) => plugin.update(*ctx, P::Config::read(&ctx.settings())),
-        // It reads its settings when the game is its own.
-        None => Ok(Update::Applied),
-    })
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -479,7 +245,6 @@ pub(crate) mod tests {
     const CONF_VERSION: &[&str] = &["version.vermajor", "version.verminor", "version.verrelease"];
 
     const UNITY: Game = Game {
-        family: "unity",
         ids: &["SDAA", "SDAB"],
         exe: "Unity.exe",
         args: "-x",
@@ -489,7 +254,6 @@ pub(crate) mod tests {
     };
 
     const CONF: Game = Game {
-        family: "conf",
         ids: &["SDBA", "SDBB"],
         exe: "ConfApp.exe",
         args: "",

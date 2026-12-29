@@ -2,7 +2,7 @@
 //! their cabinet.
 //!
 //! - Whether the cabinet is of its game, and then which ID and version the game has and what its
-//!   program is called (to `srs` and `launch`), see `srs_plugin::game`. The rest is what it does
+//!   program is called (to `srs` and `launch`), see [`crate::recognize`]. The rest is what it does
 //!   while the game is its own, and none of it before.
 //! - What its controls are called. Each has them in services of the cabinet, one for each part of
 //!   it that is there on its own: those on its IO board (`mai2/io`, `chuni/io`) and those on its
@@ -24,10 +24,12 @@
 //! CHUNITHM comes in two kinds of cabinet, `[game.chusan] cabinet`, which tell all of that apart.
 
 use crate::panels;
+use crate::recognize::recognize;
 use srs_plugin::control::Control;
 use srs_plugin::device::{Declared, Devices, Transport};
 use srs_plugin::game::{self, Place};
 use srs_plugin::plugin::register;
+use srs_plugin::settings::{Config, Level};
 use srs_plugin::srs::{DipSwitch, Display, Srs};
 use std::sync::{Arc, Mutex};
 
@@ -47,9 +49,6 @@ trait Game {
     /// What the controls of its cabinet are known under: `<this>/io` is the service of those on
     /// its IO board. The name of the game, unless the game has the cabinet of another.
     const CONTROLS: &'static str;
-    /// The services that the plugin has besides those named after the game, which come with
-    /// `GAME`: that of what every cabinet has, and its controls if the cabinet is of another game.
-    const SERVICES: &'static [&'static str] = &["cabinet/*"];
     const BUTTONS: &'static [ButtonSpec];
     /// Where on the IO board all of that is, for a game that has no files for amdaemon to say
     /// it, written as these have it.
@@ -73,7 +72,8 @@ trait Game {
     /// What tells the lights that the cabinet has on its IO board from the outputs of that board
     /// which the game sets, as states of `<cabinet>/io`: see [`mai2_lamps`] and [`mu3_lamps`].
     const LAMPS: Option<Lamps> = None;
-    /// The name of the game, as `GAME` of the plugin has it.
+    /// What `[srs.platform] game` names the game by, and the service that is there while the
+    /// game is the plugin's own.
     const FAMILY: &'static str;
     /// Ordering offset after the game's own controls (`cabinet` group follows).
     const CABINET_ORDER: u16;
@@ -188,9 +188,6 @@ fn lights(id: &str, kind: &str, port: u32) -> Declared {
 }
 
 macro_rules! game {
-    (@flag SERVICES = $services:expr) => {
-        const SERVICES: &'static [&'static str] = $services;
-    };
     (@flag LEDS = $boards:expr) => {
         const LEDS: Option<Leds> = Some($boards);
     };
@@ -213,18 +210,19 @@ macro_rules! game {
         const $flag: bool = true;
     };
     (
-        $game:ident, $name:literal, $controls:literal, $buttons:expr,
+        $game:ident, $name:literal, $family:literal, $provides:expr,
+        $controls:literal, $buttons:expr,
         $cabinet_order:expr, $config:ty, $files:expr, $panel:path, $cabinet:expr
         $(, $flag:ident $(= $value:expr)?)*
     ) => {
-        struct $game(#[allow(dead_code)] Controls);
+        struct $game;
 
         impl Game for $game {
             const CONTROLS: &'static str = $controls;
             const BUTTONS: &'static [ButtonSpec] = $buttons;
             const CABINET_ORDER: u16 = $cabinet_order;
             $(game!(@flag $flag $(= $value)?);)*
-            const FAMILY: &'static str = $files.family;
+            const FAMILY: &'static str = $family;
             type Config = $config;
             fn cabinet(config: &$config) -> Cabinet {
                 let cabinet: fn(&$config) -> Cabinet = $cabinet;
@@ -238,15 +236,18 @@ macro_rules! game {
         impl Plugin for $game {
             const NAME: &'static str = $name;
             const CATEGORY: srs_plugin::Category = srs_sega::category::GAME;
-            const PROVIDES: &'static [&'static str] = <Self as Game>::SERVICES;
-            const GAME: Option<game::Game> = Some($files);
+            const PROVIDES: &'static [&'static str] = $provides;
             type Config = $config;
-            // The controls need the devices that they are on: saying what the cabinet has
-            // needs none, and comes first.
             type Uses = ();
 
             fn start(ctx: Ctx, config: $config, (): ()) -> Result<Self> {
-                Ok(Self(start::<Self>(ctx, Self::cabinet(&config))?))
+                recognize(ctx, $family, $files)?;
+                // All that it does for its game, while the game is its own.
+                ctx.when_service($family, move |ctx, _| {
+                    describe_settings::<$config>(ctx)?;
+                    start::<Self>(ctx, Self::cabinet(&config))
+                })?;
+                Ok(Self)
             }
         }
     };
@@ -265,11 +266,12 @@ game!(
     Mai2Game,
     "game.mai2",
     "mai2",
+    &["mai2", "mai2/*", "cabinet/*"],
+    "mai2",
     MAI2_BUTTONS,
     18,
     (),
     game::Game {
-        family: "mai2",
         ids: &["SDEZ", "SDGA", "SDGB"],
         exe: "Sinmai.exe",
         args: "",
@@ -302,11 +304,12 @@ game!(
     Mu3Game,
     "game.mu3",
     "mu3",
+    &["mu3", "mu3/*", "cabinet/*"],
+    "mu3",
     MU3_BUTTONS,
     11,
     (),
     game::Game {
-        family: "mu3",
         ids: &["SDDT"],
         exe: "mu3.exe",
         args: "",
@@ -343,13 +346,14 @@ game!(
 game!(
     ChusanGame,
     "game.chusan",
+    "chusan",
+    &["chusan", "chusan/*", "chuni/*", "cabinet/*"],
     // It has the cabinet of the first CHUNITHM.
     "chuni",
     CHUNI_IR_BUTTONS,
     22,
     ChusanSettings,
     game::Game {
-        family: "chusan",
         ids: &["SDHD", "SDGS"],
         exe: "ChusanApp.exe",
         args: "",
@@ -359,7 +363,6 @@ game!(
     },
     panels::chusan,
     ChusanSettings::cabinet,
-    SERVICES = &["chuni/*", "cabinet/*"],
     SLIDER,
     LEDS = CHUSAN_LEDS
 );
@@ -367,11 +370,12 @@ game!(
     ChuniGame,
     "game.chuni",
     "chuni",
+    &["chuni", "chuni/*", "cabinet/*"],
+    "chuni",
     CHUNI_IR_BUTTONS,
     6,
     (),
     game::Game {
-        family: "chuni",
         ids: &["SDBT"],
         exe: "chuniApp.exe",
         args: "",
@@ -398,6 +402,7 @@ game!(
 );
 
 config! {
+    #[hidden]
     #[name(en = "CHUNITHM", zh = "中二节奏", ja = "CHUNITHM")]
     #[doc(
         en = "The layout and the controls of the CHUNITHM cabinet.",
@@ -405,6 +410,7 @@ config! {
         ja = "CHUNITHM の筐体の配置と操作。",
     )]
     struct ChusanSettings {
+        #[hidden]
         #[name(en = "Kind of cabinet", zh = "机台类型", ja = "筐体の種類")]
         #[doc(
             en = "sp: 120 Hz, with the VFD and e-money. cvt: 60 Hz, without either.
@@ -1053,6 +1059,16 @@ fn follow<G: Game>(ctx: Ctx, io4: Io4, amdaemon: Amdaemon) -> Result<Wired> {
     Ok(wired)
 }
 
+/// Has the settings of the plugin of a game in the config while the game is its own. They are
+/// registered as hidden, so that they count and are checked whichever game is there, and nobody
+/// finds those of a game that is not in the config.
+fn describe_settings<C: Config>(ctx: Ctx) -> Result<()> {
+    let mut settings = C::describe();
+    settings.iter_mut().for_each(|setting| setting.about.level = Level::Normal);
+    ctx.describe_settings(&settings)
+}
+
+/// What the plugin of a game does while the game is its own.
 fn start<G: Game>(ctx: Ctx, cabinet: Cabinet) -> Result<Controls> {
     describe(ctx, cabinet)?;
     ctx.when_service("webui", |_, webui| {
@@ -1555,11 +1571,6 @@ mod tests {
         Wiring::of(&serde_json::from_str(files).unwrap())
     }
 
-    /// What the plugin declares to provide, with what comes with `GAME`.
-    fn declared<G: Plugin>() -> Vec<String> {
-        crate::loader::builtin_spec(srs_plugin::plugin::register::<G>).provides
-    }
-
     fn setup<G: Plugin + Game>() -> (TestBus, crate::frame::Io4Board, Handles) {
         let t = TestBus::new("");
         let ch = crate::emulate::test::init_io4_for_test(&t);
@@ -1567,9 +1578,7 @@ mod tests {
         if G::SLIDER {
             crate::emulate::test::init_slider_for_test(&t);
         }
-        let provides = declared::<G>();
-        let provides: Vec<&str> = provides.iter().map(String::as_str).collect();
-        let (_, ctx) = t.plugin_with(G::NAME, &provides, &["io4", "slider"]);
+        let (_, ctx) = t.plugin_with(G::NAME, G::PROVIDES, &["io4", "slider"]);
         let game = on_io4::<G>(ctx, ctx.service_as().unwrap(), &wiring::<G>()).unwrap();
         if G::SLIDER {
             on_slider::<G>(ctx, ctx.service_as().unwrap()).unwrap();
@@ -1826,16 +1835,14 @@ mod tests {
         assert_eq!(Wiring::of(&serde_json::json!({})), Wiring::default());
     }
 
-    /// The service of the game and those named after it come with `GAME`.
     #[test]
     fn a_game_declares_each_of_its_services_once() {
         fn check<G: Plugin + Game>() {
-            let provides = declared::<G>();
-            let controls = format!("{}/io", G::CONTROLS);
-            for service in [G::FAMILY, &controls, "cabinet/io"] {
-                let of_it = |s: &&String| crate::instances::offers(s, service);
-                let count = provides.iter().filter(of_it).count();
-                assert_eq!(count, 1, "{service} in {provides:?}");
+            let (controls, lights) = (format!("{}/io", G::CONTROLS), format!("{}/led", G::FAMILY));
+            for service in [G::FAMILY, &controls, &lights, "cabinet/io"] {
+                let of_it = |s: &&&str| crate::instances::offers(s, service);
+                let count = G::PROVIDES.iter().filter(of_it).count();
+                assert_eq!(count, 1, "{service} in {:?}", G::PROVIDES);
             }
         }
         check::<Mai2Game>();

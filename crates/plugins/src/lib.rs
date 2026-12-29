@@ -38,6 +38,7 @@ mod panels;
 mod patch;
 mod pcbid;
 mod real;
+mod recognize;
 mod relay;
 #[cfg(test)]
 mod samples;

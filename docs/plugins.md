@@ -78,7 +78,6 @@ impl Plugin for MyPlugin {
 - **`Uses`**: the services it needs, as a type or a tuple of up to four: `Nfc`, `(Mai2, Io4)`. `()` for none. `srs-sega` has types for the SEGA device and game ones (`srs_plugin::srs::Srs` / `srs_plugin::device::Devices` for core ones); `srs_plugin::service!` makes one for any other.
 - **`PROVIDES`**: the services it offers, opened with `ctx.provide("name")` in `start`. Only their provider can add states, references, and hooks to them. A name that ends in `.*` or `/*` stands for any service of that beginning, for a plugin that learns which ones it has while it runs: it opens each with its whole name, and takes it back with `Export::withdraw`. The two differ in what the members are called (see "Full ID" above): with `raw.*`, `devices` of `raw.nfc` is `raw.nfc.devices`, so each service has names of its own; with `mai2/*`, `p1_button1` of `mai2/io` is `mai2.p1_button1`, so all of them share the names of `mai2`.
 - **`MIN_SRS`**, **`VERSION`**: where it runs. A plugin that is only for some games uses the services of those games, see [Games](#games).
-- **`GAME`**: for the plugin of a game, the game, see [Games](#games).
 - **`RESIDENT`**: for plugins that cannot start over, e.g. because of global state. They run until srs ends, and cannot use services except in `ctx.when`.
 - **`ctx`** is how a plugin does everything else: `log`, `provide`, `when`, `spawn`, `on_stop`. It stands for what is running right now, and what you register through it, or through services you got from it, goes away with that.
 - The value returned by `start` is dropped once the plugin has stopped, so put whatever needs cleanup into it.
@@ -276,34 +275,96 @@ Another plugin that provides `update` replaces all of this. It learns of the plu
 
 ## Games
 
-srs knows no game by itself: no plugin runs or not by which game is there, and nothing in the core asks. The plugins of all games run, and each takes no part until the game is its own, which each tells by itself. A plugin in the plugins folder is all that a new game takes:
+srs knows no game by itself: no plugin runs or not by which game is there, and nothing in the core asks. The plugins of all games run, and each takes no part until the game is its own, which each tells by itself. The plugin of a game is a plugin like any other, and one in the plugins folder is all that a new game takes. It does two things: it has a service named after the game open while the game is its own, and does everything else while that service is there:
 
 ```rust
+use srs_plugin::game::{Game, Place};
+
+const GAME: Game = Game {
+    // The IDs that the game may have. The first one is what it is taken to be if nothing tells.
+    ids: &["SDXX", "SDXY"],
+    exe: "mine.exe",
+    args: "-screen-fullscreen 0",
+    platform: "ACA1",
+    id: &[Place::Literal { file: "mine_Data/Managed/Assembly-CSharp.dll" }],
+    version: &[Place::Xml {
+        file: "mine_Data/StreamingAssets/A000/DataConfig.xml",
+        keys: &["version/major", "version/minor", "version/release"],
+    }],
+};
+
+service! {
+    struct Launch("launch");
+    /// There while the game is this one.
+    struct Mine("mine");
+}
+
+impl Launch {
+    /// Where it looks for programs.
+    fn places(&self) -> Result<Vec<PathBuf>> {
+        let places = self.state("places")?;
+        Ok(places.value(|text| {
+            let text = String::from_utf8_lossy(text.unwrap_or_default());
+            text.lines().map(PathBuf::from).collect()
+        }))
+    }
+}
+
 impl Plugin for MyGame {
     const NAME: &'static str = "game.mine";
-    // `mine`, the service of the game itself, and `mine/*`, for those of its controls, come with
-    // `GAME`. This one is for what every cabinet has: `cabinet/io`, with Test, Service and coins.
-    const PROVIDES: &'static [&'static str] = &["cabinet/*"];
-    const GAME: Option<Game> = Some(Game {
-        // What `[srs.platform] game` names it by, and the service that is there while the game is
-        // the plugin's own.
-        family: "mine",
-        // The IDs that the game may have. The first one is what it is taken to be if nothing tells.
-        ids: &["SDXX", "SDXY"],
-        exe: "mine.exe",
-        args: "-screen-fullscreen 0",
-        platform: "ACA1",
-        id: &[Place::Literal { file: "mine_Data/Managed/Assembly-CSharp.dll" }],
-        version: &[Place::Xml {
-            file: "mine_Data/StreamingAssets/A000/DataConfig.xml",
-            keys: &["version/major", "version/minor", "version/release"],
-        }],
-    });
-    // ...
+    // The service of the game itself, those of its controls, and `cabinet/io`, for what every
+    // cabinet has: Test, Service and coins.
+    const PROVIDES: &'static [&'static str] = &["mine", "mine/*", "cabinet/*"];
+    type Config = ();
+    type Uses = ();
+
+    fn start(ctx: Ctx, (): (), (): ()) -> Result<Self> {
+        // Has the service of the game open while the game is this one.
+        ctx.when(|ctx, (srs, launch): (Srs, Launch)| {
+            let here = GAME.find(&launch.places()?).is_some();
+            let open = Mutex::new(None);
+            // Told what is written now, and again when the user writes something else.
+            srs.state("platform.game")?.subscribe(move |written| {
+                let ours = match String::from_utf8_lossy(written.value.unwrap_or_default()).trim() {
+                    "" => here,
+                    family => family == "mine",
+                };
+                let mut open = open.lock().unwrap();
+                match (ours, open.take()) {
+                    (true, None) => *open = ctx.provide("mine").ok(),
+                    (false, Some(service)) => _ = service.withdraw(),
+                    (_, as_it_is) => *open = as_it_is,
+                }
+            })?;
+            Ok(())
+        })?;
+        // Tells which game it is, and how it is started.
+        ctx.when(|_, (_, srs, launch): (Mine, Srs, Launch)| {
+            let places = launch.places()?;
+            let seen = GAME.look(GAME.find(&places).as_deref(), &places);
+            srs.state("proposed.game")?.set(b"mine");
+            srs.state("proposed.game_id")?.set(seen.id.as_bytes());
+            srs.state("proposed.platform_id")?.set(seen.platform.as_bytes());
+            if let Some(version) = seen.version {
+                srs.state("game_version")?.set(version.to_string().as_bytes());
+            }
+            launch.state("game")?.set(GAME.command().as_bytes());
+            Ok(())
+        })?;
+        ctx.when(|ctx, (_, io4): (Mine, Io4)| {
+            // `mine/io` and `cabinet/io`, with the controls, and so on.
+            Ok(())
+        })?;
+        Ok(Self)
+    }
 }
 ```
 
-With `GAME`, the plugin has a service named as its family while the game is its own, and no longer. `start` runs while that service is there, and what it has registered is undone when it goes. Its settings are in the config only then. The service has no members: that it is there says which game this is, to every plugin. What a plugin of a game offers besides is in services of its own beside it, each there while what it needs is. The built-in ones have the controls of their cabinet in one service for each part of it: those on its IO board (`mai2/io`, `mu3/io`, `chuni/io`), which is an IO4 in these games and need not be in another, and those on its slider (`chuni/slider`). Each is there while the plugin has the device for it, which is while that device is emulated. The controls are known under the name of the cabinet (`mai2.p1_button1`, `chuni.slider.1.up`, see "Full ID" above): what a control is to the player has nothing to do with the board that it is wired to. Both CHUNITHMs have one cabinet, so `game.chuni` and `game.chusan` both have its controls in `chuni/io`, whichever of them takes part, and what is for either game is written once; only what is of CHUNITHM NEW alone is named after `chusan`. Any plugin may declare a service that another one declares too, as these do with `chuni/*`: what the name stands for is said where its type is (`srs_sega::games::Chuni`), and only one has it open at a time. Whether the game is its own:
+What is registered in a `when` on the service of the game is undone when that service goes, so nothing of the plugin is left once the game is another one. `srs_plugin::game` only reads files: a plugin that knows its game by something else than an exe does without it. A plugin that is to run without `launch` too, for a game that `[srs.platform] game` names, does not ask for both services at once, as the built-in ones do (`crates/plugins/src/recognize.rs`).
+
+Its settings are those of any plugin: registered, they are in the config of every game. The built-in ones have theirs there only while the game is their own: they are registered as `#[hidden]`, so that srs knows and checks them whichever game is there, and described with `Ctx::describe_settings`, not hidden, in a `when` on the service of the game.
+
+The service has no members: that it is there says which game this is, to every plugin. What a plugin of a game offers besides is in services of its own beside it, each there while what it needs is. The built-in ones have the controls of their cabinet in one service for each part of it: those on its IO board (`mai2/io`, `mu3/io`, `chuni/io`), which is an IO4 in these games and need not be in another, and those on its slider (`chuni/slider`). Each is there while the plugin has the device for it, which is while that device is emulated. The controls are known under the name of the cabinet (`mai2.p1_button1`, `chuni.slider.1.up`, see "Full ID" above): what a control is to the player has nothing to do with the board that it is wired to. Both CHUNITHMs have one cabinet, so `game.chuni` and `game.chusan` both have its controls in `chuni/io`, whichever of them takes part, and what is for either game is written once; only what is of CHUNITHM NEW alone is named after `chusan`. Any plugin may declare a service that another one declares too, as these do with `chuni/*`: what the name stands for is said where its type is (`srs_sega::games::Chuni`), and only one has it open at a time. Whether the game is its own, plugins of games tell in one way, so that only one of them takes part:
 
 - `[srs.platform] game` names a family (`platform.game` of `srs`): the plugin of that family takes part and the others do not, whatever is in the folder. Nobody looks at files.
 - It names none: the plugin whose exe is where `launch` looks for programs takes part (`places` of `launch`: the folder of the game where `[launch] game` names it with one, or else the folder of srs, and `bin` and `Package` in it). Other files are named from where the exe is.
@@ -324,7 +385,7 @@ A plugin that is not that of a game and is only for some games uses the services
 
 The kinds of `Place`: `Conf`, a `.conf` or `.ini` file, with keys such as `project.gameid` for `gameid` in `[project]`; `Xml`, with elements such as `version/major`; `Literal`, for IDs only, the one of `ids` that is a string in .NET code. The first place that says something counts. A version is three numbers, from one key or from three.
 
-In C there is nothing for this in the header. The plugin does what `srs_plugin::game` does with the states named above: it opens the service named as its family while the game is its own, and does the rest in a `when` on that service.
+In C it is the same, with `provides = ['mine', 'mine/*', 'cabinet/*']`, `srs_open_service`, `srs_close_service` and `srs_when`. The header has nothing that reads the files of a game.
 
 ## Stopping
 

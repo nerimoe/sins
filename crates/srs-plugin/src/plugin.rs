@@ -2,7 +2,6 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::game::Game;
 use crate::settings::Config;
 use crate::{Ctx, Registrar, Result, Uses};
 
@@ -26,10 +25,6 @@ pub trait Plugin: Sized + Send + 'static {
     const UPDATE_URL: &'static str = "";
     /// What it is for, see [`Category`]. Lists of plugins show those of a category together.
     const CATEGORY: Category = Category::NONE;
-    /// For the plugin of a game: the game. Such a plugin is started while the cabinet is of its
-    /// game, and its settings are in the config then, see [`crate::game`]. A plugin that is only
-    /// for some games is not one of these: it uses the services of those games.
-    const GAME: Option<Game> = None;
 
     /// See [`config!`](crate::config). `()` for none.
     type Config: Config;
@@ -91,9 +86,6 @@ pub fn register<P: Plugin>(reg: &mut Registrar<'_>) {
         reg.update_url(P::UPDATE_URL);
     }
     reg.category(&P::CATEGORY);
-    if let Some(game) = P::GAME {
-        return crate::game::register::<P>(reg, game);
-    }
     for service in P::Uses::names() {
         reg.uses(service);
     }
