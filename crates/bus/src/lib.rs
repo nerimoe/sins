@@ -171,6 +171,11 @@ impl Bus {
         *self.announced.write().unwrap() = Some(devices);
     }
 
+    /// How a game that is running was told it reaches the device `id`, if it was told of it.
+    pub(crate) fn announced_as(&self, id: &str) -> Option<Transport> {
+        self.announced.read().unwrap().as_ref()?.get(id).cloned()
+    }
+
     /// Whether a game that is running already does not know this device, or not like this.
     fn too_late_for(&self, device: &Device) -> bool {
         let announced = self.announced.read().unwrap();
@@ -1519,12 +1524,16 @@ mod tests {
         let (entered, in_hook) = mpsc::channel();
         let sentinel = Arc::new(());
         let held = sentinel.clone();
+        let stopping = a.clone();
         hook.attach(
             &a,
             Arc::new(move |_| {
                 let _held = &held;
                 entered.send(()).unwrap();
-                std::thread::sleep(std::time::Duration::from_millis(30));
+                // Until the plugin is being stopped, which then waits for this call.
+                while stopping.alive() {
+                    std::thread::yield_now();
+                }
                 HookFlow::Stop
             }),
         );

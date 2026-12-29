@@ -3,8 +3,8 @@
 use std::os::windows::ffi::OsStrExt;
 use std::path::Path;
 use std::ptr;
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{
@@ -19,8 +19,9 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::Pipes::{SetNamedPipeHandleState, PIPE_READMODE_MESSAGE};
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, GetCurrentThread, GetThreadPriority, ResumeThread, WaitForSingleObject,
-    CREATE_NO_WINDOW, CREATE_SUSPENDED, PROCESS_INFORMATION, STARTUPINFOW, THREAD_PRIORITY_HIGHEST,
+    CreateProcessW, GetCurrentThread, GetThreadPriority, ResumeThread, TerminateProcess,
+    WaitForSingleObject, CREATE_NO_WINDOW, CREATE_SUSPENDED, PROCESS_INFORMATION, STARTUPINFOW,
+    THREAD_PRIORITY_HIGHEST,
 };
 
 use crate::{pipe, wire, Arg, Dll, Handler};
@@ -133,9 +134,31 @@ impl Hosted {
         let job = job()?;
         let process = spawn(&base, path, hook, job)?;
         let calls = connect(&base, "calls", GENERIC_READ | GENERIC_WRITE, process)?;
-        match pipe::read(calls).as_deref() {
+        // The host says that it has loaded the DLL, which runs what the DLL does when it is
+        // loaded: one that does not come back from that is ended, which ends the read.
+        let loaded = (Mutex::new(false), Condvar::new());
+        let (host, ended) = (process as usize, AtomicBool::new(false));
+        let hello = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                let (is, told) = &loaded;
+                let waiting = is.lock().unwrap();
+                let (is, _) = told.wait_timeout_while(waiting, START_TIMEOUT, |is| !*is).unwrap();
+                if !*is {
+                    ended.store(true, Ordering::Release);
+                    unsafe { TerminateProcess(host as HANDLE, 1) };
+                }
+            });
+            let hello = pipe::read(calls);
+            *loaded.0.lock().unwrap() = true;
+            loaded.1.notify_all();
+            hello
+        });
+        match hello.as_deref() {
             Some([1]) => {}
             Some([0, why @ ..]) => return Err(String::from_utf8_lossy(why).into_owned()),
+            _ if ended.load(Ordering::Acquire) => {
+                return Err("the DLL did not load in time".into());
+            }
             _ => return Err("the host has ended".into()),
         }
         let events = connect(&base, "events", GENERIC_READ, process)? as usize;

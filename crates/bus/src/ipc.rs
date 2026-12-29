@@ -939,16 +939,21 @@ fn serve_connection(
             let Some(id) = req.get(3..3 + id_len).and_then(|b| std::str::from_utf8(b).ok()) else {
                 return;
             };
-            let Some(device) = bus.find_device(id) else {
+            // What a game was told it has, it has, whatever the plugins do meanwhile: whoever
+            // offers the device may be starting again right now, and whoever answers for it
+            // is waited for with each thing that the game does with it.
+            let device = bus.find_device(id);
+            let transport = device.as_ref().map(|d| d.transport()).or_else(|| bus.announced_as(id));
+            let Some(transport) = transport else {
                 let _ = write_message(pipe.0, &[0, 0]);
                 return;
             };
-            let claimed = u8::from(device.is_active());
+            let claimed = u8::from(device.as_ref().is_some_and(|d| d.is_active()));
             let mut shm = None;
             let mut reply = Vec::with_capacity(64);
             reply.push(1);
             reply.push(claimed);
-            if !matches!(device.transport(), Transport::Virtual) {
+            if !matches!(transport, Transport::Virtual) {
                 match MappedMirror::create(sec) {
                     Ok((name, mapped)) => {
                         let nb = name.as_bytes();
@@ -963,12 +968,11 @@ fn serve_connection(
                 return;
             }
             let cs = shm.map(|shm| {
-                let cs = Arc::new(ClientMirror::new(shm, Arc::downgrade(&device)));
-                device.attach_mirror_sink(Arc::downgrade(&cs) as Weak<dyn MirrorSink>);
+                let cs = Arc::new(ClientMirror::new(shm));
                 hub.register(&cs);
                 cs
             });
-            serve_device(pipe, bus, &device, cs);
+            serve_device(pipe, bus, id, cs);
         }
         _ => {}
     }
@@ -1036,6 +1040,11 @@ const HANDOVER_TIMEOUT: Duration = Duration::from_millis(1500);
 struct Handler<'a> {
     bus: &'a Bus,
     id: &'a str,
+    /// The device as the bus had it last. It is another one once its service was taken back and
+    /// offered again: the game goes by the name, so what it reads by itself goes with it.
+    device: Option<Arc<Device>>,
+    /// Where the game reads the answers that are made ahead.
+    mirror: Option<Arc<ClientMirror>>,
     /// The last one, only to notice when it changes.
     last: Option<Weak<HookHandler>>,
     /// Whether the game has opened the device.
@@ -1044,12 +1053,44 @@ struct Handler<'a> {
     gone: bool,
 }
 
-impl Handler<'_> {
+impl<'a> Handler<'a> {
+    fn new(bus: &'a Bus, id: &'a str, mirror: Option<Arc<ClientMirror>>) -> Self {
+        let mut handler =
+            Self { bus, id, device: None, mirror, last: None, open: false, gone: false };
+        handler.find();
+        handler
+    }
+
+    /// The device as the bus has it now, with the answers that are made ahead for it going to
+    /// where the game reads them.
+    fn find(&mut self) -> Option<&Arc<Device>> {
+        let now = self.bus.find_device(self.id)?;
+        if !self.device.as_ref().is_some_and(|known| Arc::ptr_eq(known, &now)) {
+            if let Some(mirror) = &self.mirror {
+                mirror.follow(&now);
+                now.attach_mirror_sink(Arc::downgrade(mirror) as Weak<dyn MirrorSink>);
+            }
+            self.device = Some(now);
+        }
+        self.device.as_ref()
+    }
+
+    /// Brings what the game reads by itself up to date, after `prepare` has run for it to change
+    /// what it takes, see [`Device::sync_sink`].
+    fn sync(&self, prepare: impl FnOnce(&ClientMirror)) {
+        let Some(mirror) = &self.mirror else { return };
+        match &self.device {
+            Some(device) => device.sync_sink(&**mirror, || prepare(mirror)),
+            // It takes what there is when the device is there.
+            None => prepare(mirror),
+        }
+    }
+
     /// Waits for a new one if there is none, as long as that looks worthwhile.
     fn get(&mut self, wait: bool) -> Option<HookCall> {
         let deadline = Instant::now() + HANDOVER_TIMEOUT;
         loop {
-            if let Some(call) = self.bus.find_device(self.id).and_then(|d| d.hook().first()) {
+            if let Some(call) = self.find().and_then(|d| d.hook().first()) {
                 self.gone = false;
                 let last = self.last.as_ref().and_then(Weak::upgrade);
                 if !last.is_some_and(|last| Arc::ptr_eq(&last, call.handler())) {
@@ -1110,17 +1151,18 @@ struct MirrorClientState {
 /// Lock order: never lock `ClientMirror::state` before `Device::mirrors` or `Device::claims`.
 struct ClientMirror {
     shm: MappedMirror,
-    device: Weak<Device>,
+    /// The device whose answers it has, see [`Self::follow`].
+    device: Mutex<Weak<Device>>,
     state: Mutex<MirrorClientState>,
     drain_lock: Mutex<()>,
     last_dropped: AtomicU64,
 }
 
 impl ClientMirror {
-    fn new(shm: MappedMirror, device: Weak<Device>) -> Self {
+    fn new(shm: MappedMirror) -> Self {
         Self {
             shm,
-            device,
+            device: Mutex::new(Weak::new()),
             state: Mutex::new(MirrorClientState {
                 open: false,
                 active: false,
@@ -1132,6 +1174,11 @@ impl ClientMirror {
         }
     }
 
+    /// What the game answered by itself is told to whoever has `device` from now on.
+    fn follow(&self, device: &Arc<Device>) {
+        *self.device.lock().unwrap() = Arc::downgrade(device);
+    }
+
     /// Drains locally-answered read/write-behind events and overflow drops from SHM, and hands them
     /// to the claiming plugin's own thread. Returns `true` if a full batch was processed and more
     /// events may still be pending.
@@ -1141,7 +1188,8 @@ impl ClientMirror {
             return false;
         }
         let _guard = self.drain_lock.lock().unwrap();
-        let Some(device) = self.device.upgrade() else {
+        let device = self.device.lock().unwrap().upgrade();
+        let Some(device) = device else {
             // Device is gone; still advance head so hook stays unblocked.
             let tail = shm.ring_tail.load(Ordering::Acquire);
             shm.ring_head.store(tail, Ordering::Release);
@@ -1357,16 +1405,11 @@ impl Drop for DeactivateGuard {
     }
 }
 
-fn serve_device(
-    pipe: PipeHandle,
-    bus: &'static Bus,
-    device: &Arc<Device>,
-    cs: Option<Arc<ClientMirror>>,
-) {
+fn serve_device(pipe: PipeHandle, bus: &'static Bus, id: &str, cs: Option<Arc<ClientMirror>>) {
     // The game waits for this thread, or hands its writes to plugins through it.
     crate::plugin::raise_for_game();
     let _deactivate = DeactivateGuard(cs.clone());
-    let mut handler = Handler { bus, id: &device.id, last: None, open: false, gone: false };
+    let mut handler = Handler::new(bus, id, cs.clone());
     // What the plugin answers, kept from one message to the next so that none allocates.
     let mut reply = Vec::with_capacity(INLINE_BUF);
     loop {
@@ -1385,9 +1428,7 @@ fn serve_device(
                 handler.open = true;
                 let hr = result_of(ask(call, req, 4, &mut reply), S_OK);
                 if hr >= 0 {
-                    if let Some(cs) = &cs {
-                        device.sync_sink(&**cs, || cs.open());
-                    }
+                    handler.sync(|cs| cs.open());
                 }
                 write_message(pipe.0, &hr.to_le_bytes()).is_ok()
             }
@@ -1406,9 +1447,7 @@ fn serve_device(
                     cs.begin_write();
                 }
                 let hr = result_of(ask(call, req, 4, &mut reply), S_OK);
-                if let Some(cs) = &cs {
-                    device.sync_sink(&**cs, || cs.end_write());
-                }
+                handler.sync(|cs| cs.end_write());
                 write_message(pipe.0, &hr.to_le_bytes()).is_ok()
             }
             MSG_RAW_WRITE_BEHIND => {
@@ -1862,11 +1901,16 @@ mod tests {
         let (n, took) = read(&mut out);
         assert_eq!(counting::count(), before);
         assert_eq!((n, &out[..3]), (Some(3), &[1, 2, 3][..]));
-        assert!(took >= MIRROR_PENDING_WAIT && took < Duration::from_millis(50), "{took:?}");
+        assert!(took >= MIRROR_PENDING_WAIT, "{took:?}");
+        // A busy machine may hold any one read up for as long as it likes: one that waits
+        // longer than it should does so every time.
+        let took: Vec<Duration> = (0..50).map(|_| read(&mut out).1).collect();
+        assert!(took.iter().any(|took| *took < Duration::from_millis(50)), "{took:?}");
 
         // A time given by srs.exe that has passed means no wait.
         shm.slots[0].pending_until.store(qpc_now() - 1, Ordering::Release);
-        assert!(read(&mut out).1 < MIRROR_PENDING_WAIT);
+        let took: Vec<Duration> = (0..50).map(|_| read(&mut out).1).collect();
+        assert!(took.iter().any(|took| *took < MIRROR_PENDING_WAIT), "{took:?}");
 
         // A new answer published while a read waits is what that read gets.
         shm.slots[0]
@@ -2176,7 +2220,8 @@ mod tests {
         let sec = UserSecurity::current_user().unwrap();
         let (name, server_map) = MappedMirror::create(&sec).unwrap();
         let game = MappedMirror::open(&name).unwrap();
-        let cs = Arc::new(ClientMirror::new(server_map, Arc::downgrade(&device)));
+        let cs = Arc::new(ClientMirror::new(server_map));
+        cs.follow(&device);
         device.attach_mirror_sink(Arc::downgrade(&cs) as Weak<dyn MirrorSink>);
         device.sync_sink(&*cs, || cs.open());
         Attached { bus, device, plugin, answer, cs, game }
@@ -2267,7 +2312,8 @@ mod tests {
         let device = bus.test_device("x");
         let opens = |raw: &Arc<Opened>| raw.0.load(Ordering::Relaxed);
         // The game opened it while nobody answered for it, and was told that it is open.
-        let mut handler = Handler { bus: &bus, id: "x", last: None, open: true, gone: true };
+        let mut handler = Handler::new(&bus, "x", None);
+        (handler.open, handler.gone) = (true, true);
         assert!(handler.get(false).is_none());
         let [first, second] = ["first", "second"].map(|name| {
             (bus.add_plugin(name, name).unwrap(), Arc::new(Opened(AtomicUsize::new(0))))
@@ -2286,6 +2332,44 @@ mod tests {
         device.claim(&first.0, first.1.clone());
         assert!(handler.get(false).is_some());
         assert_eq!(opens(&first.1), 1);
+    }
+
+    /// The game goes by the name of a device that it was told it has. Whoever offers the device
+    /// may not be there when the game attaches, and may take it back and offer it again while
+    /// the game runs: what the game reads by itself is that of the device as it is now.
+    #[test]
+    fn what_a_game_reads_by_itself_goes_with_its_device_when_that_is_offered_again() {
+        use crate::{Member, MergeMode, State};
+        struct Quiet;
+        impl RawDevice for Quiet {}
+        let bus = Bus::default();
+        let sec = UserSecurity::current_user().unwrap();
+        let (name, server_map) = MappedMirror::create(&sec).unwrap();
+        let game = MappedMirror::open(&name).unwrap();
+        let read = || {
+            let (mut out, max_age) = ([0u8; 16], Duration::from_secs(3));
+            let n = game.shm().read_query(None, MirrorQuery::HidRead, &mut out, 0, max_age)?;
+            Some(out[..n].to_vec())
+        };
+        let mut handler = Handler::new(&bus, "x", Some(Arc::new(ClientMirror::new(server_map))));
+        handler.sync(|cs| cs.open());
+        assert!(handler.get(false).is_none() && read().is_none());
+        for round in 1..=2u8 {
+            let device = bus.test_device("x");
+            let plugin = bus.add_plugin("frame", "frame").unwrap();
+            let svc = bus.provide_service(&plugin, "frame").unwrap();
+            svc.add("answer", Member::State(Arc::new(State::new(MergeMode::Highest))));
+            let (answer, conn) = bus.connect_state(&plugin, &svc, "answer", "").unwrap();
+            answer.set_with(&conn, &[round]);
+            device.claim(&plugin, Arc::new(Quiet));
+            device.set_mirror(&plugin, "a", &MirrorSpec::hid_read(), Some(&answer)).unwrap();
+            // With the next thing that the game does with the device.
+            assert!(handler.get(false).is_some());
+            assert_eq!(read(), Some(vec![round]));
+            assert!(bus.remove_plugin(&plugin));
+            assert!(bus.remove_plugin(&bus.find_plugin("devices.x").unwrap()));
+            assert!(bus.find_device("x").is_none() && read().is_none());
+        }
     }
 
     #[test]

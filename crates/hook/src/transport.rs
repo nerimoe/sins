@@ -5,7 +5,7 @@
 //! it only hooks the requested Win32 transport (COM port, HID phantom device or IOCTL driver path)
 //! and forwards raw I/O to `srs.exe` over IPC.
 
-use std::sync::atomic::{fence, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{fence, AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
@@ -288,6 +288,10 @@ struct SerialProxy {
     /// Set when the game has written: an answer may be there.
     written: wait_timer::Signal,
     stream_due: Mutex<Option<Instant>>,
+    /// Whether srs.exe may still have bytes for the game that it has made for something that
+    /// the game wrote: the game reads them before any that are made here for what it writes
+    /// later, see [`Self::answer_here`].
+    owed: AtomicBool,
 }
 
 impl SerialProxy {
@@ -301,7 +305,23 @@ impl SerialProxy {
             uart: Mutex::new(uart),
             written: wait_timer::Signal::new(),
             stream_due: Mutex::new(None),
+            owed: AtomicBool::new(false),
         })
+    }
+
+    /// The game reads `answer`, which was made here for what it has just written. What srs.exe
+    /// still has for what the game wrote before comes first: the game reads the answers in the
+    /// order of what it wrote.
+    fn answer_here(&self, answer: &[u8]) {
+        if self.owed.swap(false, Ordering::AcqRel) {
+            let mut buf = [0; 512];
+            while let Ok(n @ 1..) = self.raw.on_read(&mut buf) {
+                self.uart.lock().unwrap().readable.extend(&buf[..n]);
+            }
+        }
+        if !answer.is_empty() {
+            self.uart.lock().unwrap().readable.extend(answer);
+        }
     }
 
     fn matches(&self, irp: &Irp) -> bool {
@@ -378,7 +398,7 @@ impl SerialProxy {
         let mut buf = [0; 512];
         loop {
             match self.raw.on_read(&mut buf) {
-                Ok(0) => {}
+                Ok(0) => self.owed.store(false, Ordering::Release),
                 Ok(n) => {
                     self.uart.lock().unwrap().readable.extend(&buf[..n]);
                     return S_OK;
@@ -404,9 +424,7 @@ impl SerialProxy {
             if data.len() <= bus::MIRROR_MAX_LEN {
                 if let Some(ack_len) = self.raw.write_behind(data, &mut reply_buf, STALE) {
                     irp.write_pos = irp.write_len;
-                    if ack_len > 0 {
-                        self.uart.lock().unwrap().readable.extend(&reply_buf[..ack_len]);
-                    }
+                    self.answer_here(&reply_buf[..ack_len]);
                     self.written.set();
                     return S_OK;
                 }
@@ -417,9 +435,7 @@ impl SerialProxy {
                     STALE,
                 ) {
                     irp.write_pos = irp.write_len;
-                    if rep_len > 0 {
-                        self.uart.lock().unwrap().readable.extend(&reply_buf[..rep_len]);
-                    }
+                    self.answer_here(&reply_buf[..rep_len]);
                     self.written.set();
                     return S_OK;
                 }
@@ -428,6 +444,7 @@ impl SerialProxy {
             irp.write_pos = irp.write_len;
             *self.stream_due.lock().unwrap() = None;
             let hr = self.raw.on_write(&data);
+            self.owed.store(true, Ordering::Release);
             self.written.set();
             return hr;
         }
@@ -538,10 +555,16 @@ struct Latest {
 }
 
 impl Latest {
-    fn record(&mut self, data: &[u8], report_write_gen: u64) {
+    /// Takes `data`, a report that was there at `as_of` at the latest, unless the one that
+    /// there is came after that: of two threads that have got a report each, the one that got
+    /// the older one may be the later to say so, and the game may have read the newer one.
+    fn record(&mut self, data: &[u8], report_write_gen: u64, as_of: Instant) {
+        if self.at.is_some_and(|at| as_of < at) {
+            return;
+        }
         self.report.clear();
         self.report.extend_from_slice(data);
-        self.at = Some(Instant::now());
+        self.at = Some(as_of);
         self.report_write_gen = report_write_gen;
     }
 }
@@ -662,7 +685,7 @@ impl HidProxy {
                 latest.in_flight_since = None;
                 if let Ok(n @ 1..) = got {
                     if self.session.load(Ordering::Acquire) == fetch_session {
-                        latest.record(&report[..n], gen);
+                        latest.record(&report[..n], gen, asked);
                     }
                 }
                 latest.done_seq = latest.done_seq.max(target_seq);
@@ -733,7 +756,7 @@ impl HidProxy {
                 } else {
                     latest.report_write_gen
                 };
-                latest.record(&out[..n], rwg);
+                latest.record(&out[..n], rwg, Instant::now());
             }
         }
         Some(n)
@@ -776,7 +799,7 @@ impl HidProxy {
         match shm_caught_up {
             Some(bytes) if self.session.load(Ordering::Acquire) == session => {
                 let rwg = latest.write_gen;
-                latest.record(&bytes, rwg);
+                latest.record(&bytes, rwg, Instant::now());
             }
             _ => latest.want_seq += 1,
         }
@@ -1395,6 +1418,65 @@ mod tests {
         let took = began.elapsed();
         assert!(took < Duration::from_millis(500), "the answer ended the read after {took:?}");
         writing.join().unwrap();
+    }
+
+    /// The game reads the answers in the order of what it wrote, whether an answer was made by
+    /// srs.exe, which has it until it is asked, or here.
+    #[test]
+    fn answers_are_read_in_the_order_of_what_was_written() {
+        /// Answers every write with its first byte: here if that is 0x80 or more.
+        struct Mixed(Mutex<Vec<u8>>);
+        impl RawDevice for Mixed {
+            fn on_write(&self, data: &[u8]) -> HRESULT {
+                self.0.lock().unwrap().push(data[0]);
+                S_OK
+            }
+            fn on_read(&self, out: &mut [u8]) -> Result<usize, HRESULT> {
+                let mut answers = self.0.lock().unwrap();
+                let n = answers.len().min(out.len());
+                out[..n].copy_from_slice(&answers[..n]);
+                answers.clear();
+                Ok(n)
+            }
+            fn read_mirror(
+                &self,
+                query: MirrorQuery<'_>,
+                out: &mut [u8],
+                _: u64,
+                _: Duration,
+            ) -> Option<usize> {
+                match query {
+                    MirrorQuery::SerialReq { raw_write: [byte @ 0x80..=0xFF, ..] } => {
+                        out[0] = *byte;
+                        Some(1)
+                    }
+                    _ => None,
+                }
+            }
+        }
+        let proxy = SerialProxy::new(1, 115200, Arc::new(Mixed(Mutex::default()))).unwrap();
+        let write = |byte: u8| {
+            let mut irp = Irp::new(IrpOp::Write);
+            irp.fd = proxy.fd as HANDLE;
+            let data = [byte];
+            irp.write_ptr = data.as_ptr();
+            irp.write_len = 1;
+            assert_eq!(proxy.handle_irp(&mut irp), S_OK);
+        };
+        let read = || {
+            let mut buf = [0u8; 64];
+            let mut irp = Irp::new(IrpOp::Read);
+            irp.fd = proxy.fd as HANDLE;
+            irp.read_ptr = buf.as_mut_ptr();
+            irp.read_len = buf.len();
+            assert_eq!(proxy.handle_irp(&mut irp), S_OK);
+            buf[..irp.read_pos].to_vec()
+        };
+        write(1);
+        write(0x81);
+        write(2);
+        write(0x82);
+        assert_eq!(read(), [1, 0x81, 2, 0x82]);
     }
 
     /// How long the calling thread has been on a CPU.
