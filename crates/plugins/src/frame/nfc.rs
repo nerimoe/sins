@@ -133,7 +133,9 @@ impl Reader {
         self.run_frame(frame, false)
     }
 
-    fn run_frame(&self, frame: &[u8], prebuild: bool) -> Option<Vec<u8>> {
+    /// Runs the command in `frame`, and gives what the game reads for it: nothing where it
+    /// has its answer already (`behind`), which is a command as any other apart from that.
+    fn run_frame(&self, frame: &[u8], behind: bool) -> Option<Vec<u8>> {
         let (addr @ (ADDR_NFC | ADDR_LED), seq, code, payload) = sg::split(frame)? else {
             return None;
         };
@@ -142,27 +144,9 @@ impl Reader {
 
         let mut out = [0u8; MAX_REPLY];
         let (addr32, status) = (addr as u32, STATUS_OK as u32);
-        let answer = if prebuild {
-            self.commands.dispatch_mirror_build(
-                0,
-                addr32,
-                opcode,
-                payload,
-                &mut out,
-                status,
-                preset_reply,
-            )
-        } else {
-            self.commands.dispatch_at(0, addr32, opcode, payload, &mut out, status, preset_reply)
-        };
-        if prebuild {
-            // Written here after the game side has answered it: recorded once it is done, as a
-            // command that the game waited for, so whoever follows what was done has what it
-            // has set before it.
-            self.mirrors.record(0, addr32, opcode, payload, &out[..answer.len], answer.status);
-            return None;
-        }
-        if !answer.reply {
+        let answer =
+            self.commands.dispatch_at(0, addr32, opcode, payload, &mut out, status, preset_reply);
+        if behind || !answer.reply {
             return None;
         }
         let (status, slice) = if answer.answered {
@@ -221,7 +205,7 @@ impl Mirrored for Reader {
     fn recorded(&self, event: &MirrorEvent<'_>) {
         let status = event.reply.get(4).copied().unwrap_or(STATUS_OK) as u32;
         let reply = event.reply.get(6..).unwrap_or(&[]);
-        // What is written here afterwards is recorded when that is done, see `run_frame`.
+        // What is written here afterwards is recorded as any command, see `run_frame`.
         if !event.write_behind && event.slot_name == "card_detect" {
             self.mirrors.record(0, ADDR_NFC as u32, OP_CARD_DETECT, &[], reply, status);
         }

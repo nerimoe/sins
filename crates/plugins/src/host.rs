@@ -2014,9 +2014,9 @@ mod tests {
     #[test]
     fn commands_find_whoever_answers_them() {
         let t = TestBus::new("");
-        let provide = |ctx| Dispatcher::provide(ctx, "frame.x", &[]).unwrap();
-        let x = provide(t.plugin_with("frame", &["frame.x"], &[]).1);
-        let (_, mux) = t.plugin_with("mux", &["mux.x"], &["frame.x"]);
+        let (frame_plugin, frame) = t.plugin_with("frame", &["frame.x"], &[]);
+        let x = Dispatcher::provide(frame, "frame.x", &[]).unwrap();
+        let (mux_plugin, mux) = t.plugin_with("mux", &["mux.x"], &["frame.x"]);
         serve_mux(mux, "mux.x", Commands::new(mux.service("frame.x").unwrap()).unwrap()).unwrap();
         let handlers = |name| {
             let (_, ctx) = t.plugin_with(name, &[], &["mux.x"]);
@@ -2074,6 +2074,10 @@ mod tests {
         .unwrap();
         assert_eq!(ask(1, &[]), Some((vec![0xE1], 1, true)));
 
+        // What was done so far is said by now: it is said behind the game, by the frame parser
+        // and then by the mux.
+        frame_plugin.flush();
+        mux_plugin.flush();
         let (tx, rx) = std::sync::mpsc::channel();
         last.on_done(move |r| {
             let record = (
@@ -3012,5 +3016,43 @@ mod tests {
         assert_eq!(drop_rx.recv_timeout(Duration::from_secs(2)).unwrap(), 0);
         assert_eq!(drop_rx.recv_timeout(Duration::from_secs(2)).unwrap(), 5);
         assert_eq!(command_calls.load(Ordering::SeqCst), 0);
+    }
+
+    /// What the game did with a device is said in the order of it. srs tells the frame parser
+    /// of what the game read by itself on the thread of that plugin, before it hands on what
+    /// the game asks for next: that is said behind it, however long the plugin takes to say
+    /// the first.
+    #[test]
+    fn what_the_game_did_with_a_device_is_said_in_the_order_of_it() {
+        let t = TestBus::new("");
+        let (_frame_plugin, frame) = t.plugin_with("frame", &["frame.x", "frame.told"], &[]);
+        let disp = Dispatcher::provide(frame, "frame.x", &[]).unwrap();
+        let (_mux_plugin, mux) = t.plugin_with("mux", &["mux.x"], &["frame.x"]);
+        serve_mux(mux, "mux.x", Commands::new(mux.service("frame.x").unwrap()).unwrap()).unwrap();
+        let (_obs, obs) = t.plugin_with("obs", &[], &["mux.x"]);
+        let handlers = Handlers::new(obs.service("mux.x").unwrap()).unwrap();
+        handlers.on_command(|_| SdkFlow::Stop).unwrap();
+        let (done, was_done) = std::sync::mpsc::channel();
+        handlers.on_done(move |r| _ = done.send((r.opcode, r.mirrored))).unwrap();
+
+        // As srs tells of a read: on the thread of the frame parser, which is slow to say it.
+        let told = frame
+            .provide("frame.told")
+            .unwrap()
+            .state("read", srs_plugin::MergeMode::Event)
+            .unwrap();
+        let (go, gate) = std::sync::mpsc::channel::<()>();
+        let (gate, says) = (Mutex::new(gate), disp.clone());
+        told.subscribe(move |_| {
+            let _ = gate.lock().unwrap().recv();
+            says.record_mirrored(0, 0, 0xE0, &[], &[], 0);
+        })
+        .unwrap();
+        told.set(&[]);
+        // The game asks for something, and has its answer before the read is said.
+        assert!(disp.dispatch(0, 1, &[], &mut [], 0, true).answered);
+        go.send(()).unwrap();
+        let next = || was_done.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!([next(), next()], [(0xE0, true), (1, false)]);
     }
 }

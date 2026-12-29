@@ -211,18 +211,15 @@ impl Board {
                     let preset_reply =
                         !can_be_quiet(opcode) || self.responds.load(Ordering::Relaxed);
                     let mut out = [0u8; MAX_REPLY];
-                    let answer = self.commands.dispatch_mirror_build(
+                    // A command as any other, only that the game has its answer already.
+                    self.commands.dispatch(
                         self.unit,
-                        0,
                         opcode as u32,
                         payload,
                         &mut out,
                         STATUS_OK as u32,
                         preset_reply,
                     );
-                    // Once it is done, as a command that the game waited for: whoever follows
-                    // what was done has what it has set before it.
-                    self.mirrors.record(self.unit, 0, opcode as u32, payload, &[], answer.status);
                 }
                 Ok(None) => break,
                 Err(hr) => dprintf!("LED 15093: Deframe error 0x{:08x}\n", hr as u32),
@@ -248,7 +245,7 @@ impl Mirrored for Board {
     }
 
     /// Nothing: what the game side has answered ahead is all written here afterwards, and
-    /// recorded when it is done, see `on_write_behind`.
+    /// recorded as any command once it is done, see `on_write_behind`.
     fn recorded(&self, _: &MirrorEvent<'_>) {}
 }
 

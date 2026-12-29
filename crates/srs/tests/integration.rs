@@ -965,7 +965,8 @@ fn fake_game_device_mirrors_sdez() {
         }
     });
     write_bytes(&nfc, &sg_encode(8, 1, 0x81, &[10, 20, 30]));
-    until_logged("frame.nfc: led_rgb@08[0] [0a, 14, 1e] -> [mirror]", || {});
+    // Run as any command once the game has its answer, which it gets by itself.
+    until_logged("frame.nfc: led_rgb@08[0] [0a, 14, 1e] -> status=0", || {});
 
     // 3. LED15070 reset (sync, enables acks) -> 0x31 write-behind returns patched ack immediately.
     let led0 = open_device(r"\\.\COM21");
@@ -2101,7 +2102,7 @@ fn other_device_mirrors_and_write_behind_work_end_to_end() {
     let sdez = run_game("dev_mirrors_sdez", BASE_CONFIG, "fake_game_device_mirrors_sdez");
     assert!(sdez.contains("frame.hwmon: get_cpu_temp[0] [] -> [mirror]"), "{sdez}");
     assert!(sdez.contains("frame.nfc: card_detect[0] [] -> [mirror] status=0 [00]"), "{sdez}");
-    assert!(sdez.contains("frame.nfc: led_rgb@08[0] [0a, 14, 1e] -> [mirror]"), "{sdez}");
+    assert!(sdez.contains("frame.nfc: led_rgb@08[0] [0a, 14, 1e] -> status=0"), "{sdez}");
     assert!(sdez.contains("frame.led15070: set_normal_8bit[0]"), "{sdez}");
     assert!(sdez.contains("[mirror]"), "{sdez}");
 

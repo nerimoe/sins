@@ -9,7 +9,9 @@ use std::time::{Duration, Instant};
 
 use crate::abi::NOBODY;
 use crate::command::CCommand;
-use crate::command::{raw_command, run, CommandRecord, Commands, Wait, OP_CLOSE, OP_OPEN};
+use crate::command::{
+    log_commands, raw_command, run, CommandRecord, Commands, Wait, OP_CLOSE, OP_OPEN,
+};
 use crate::{
     panic_message, raise_thread_priority, slice, Ctx, Flow, Forward, Hook, MergeMode, Result,
     State, THREAD_TIMEOUT,
@@ -55,6 +57,7 @@ pub fn serve_mux_waiting(
         command: svc.hook("command")?,
         reply: svc.hook("reply")?,
         log: svc.state("commands", MergeMode::Event)?,
+        asked: commands.iface().state("asked")?,
         dropped,
         per_read: per_read.clone(),
         refresh,
@@ -83,10 +86,12 @@ pub fn serve_mux_waiting(
     per_read.subscribe(move |_| {
         per_read_mux.sync_snapshot(true);
     })?;
-    let mirror_cmds = mux.clone();
-    commands.iface().state("mirror.commands")?.subscribe(move |u| {
+    // What the game did with the device, as whoever speaks with the game says it, in the
+    // order of it.
+    let done = mux.clone();
+    commands.iface().state("done")?.subscribe(move |u| {
         if let Some(bytes) = u.data {
-            mirror_cmds.log.set(bytes);
+            done.log.set(bytes);
         }
     })?;
     let mirror_dropped = mux.clone();
@@ -141,6 +146,9 @@ struct Multiplexer {
     command: Hook,
     reply: Hook,
     log: State,
+    /// Where whoever speaks with the game hears what became of each command, see
+    /// [`Dispatcher::provide`](crate::command::Dispatcher::provide).
+    asked: State,
     dropped: State,
     per_read: State,
     /// Asks for the answers to be rebuilt, see [`Handlers::refresh`](crate::command::Handlers).
@@ -570,12 +578,14 @@ impl Multiplexer {
         }
     }
 
-    /// Runs on the thread of the worker, once a command has its answer.
+    /// Runs on the thread of the worker, once a command has its answer: said to whoever speaks
+    /// with the game, which says all that the game did in the order of it, see `done`.
     fn answered(&self, raw: &mut CCommand, prebuild: bool) {
         if raw.handled != 0 && !self.reply.is_empty() {
             run(&self.reply, NOBODY, raw);
         }
-        if !prebuild {
+        // Only for somebody: it is said while the game waits, and wakes a thread.
+        if !prebuild && (self.log.has_subscribers() || log_commands()) {
             let record = CommandRecord {
                 opcode: raw.opcode,
                 unit: raw.unit,
@@ -586,7 +596,7 @@ impl Multiplexer {
                 request: unsafe { slice(raw.data, raw.len) },
                 reply: unsafe { slice(raw.out, raw.out_len) },
             };
-            self.log.set(&record.to_bytes());
+            self.asked.set(&record.to_bytes());
         }
     }
 }

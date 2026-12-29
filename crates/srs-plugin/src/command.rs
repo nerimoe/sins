@@ -505,6 +505,7 @@ pub struct CommandRecord<'a> {
     pub addr: u32,
     pub status: u32,
     pub answered: bool,
+    /// The game read `reply` by itself from an answer made ahead: nothing was run for it.
     pub mirrored: bool,
     pub request: &'a [u8],
     pub reply: &'a [u8],
@@ -577,7 +578,10 @@ pub struct Dispatcher {
     ctx: Ctx,
     export: Export,
     commands: Hook,
-    mirrored: State,
+    /// What the game asked for, each once it has its answer, see [`Self::provide`].
+    asked: State,
+    /// All that the game did with the device, in the order of it, see [`Self::provide`].
+    done: State,
     mirror_dropped: State,
     names: &'static [(u32, &'static str)],
     wait: Option<Wait>,
@@ -606,12 +610,59 @@ impl Wait {
 
 impl Dispatcher {
     /// Offers the commands of a device as `service`. `names` are for the log.
+    ///
+    /// Its state `done` says all that the game did with the device, a [`CommandRecord`] each, in
+    /// the order of it: what it asked for, once that has its answer, and what it read by itself
+    /// from an answer made ahead, which srs hears of afterwards. Both are said on the thread of
+    /// this plugin, where srs tells of the latter ([`Self::record_mirrored`]) before it hands on
+    /// what the game asks for next. So whoever answers the commands says what was asked for in
+    /// the state `asked`, while the game still waits, and this plugin says it again behind what
+    /// it has been told before: nothing is said on the thread of the game, which only waits.
+    /// The mux says it while somebody follows its `commands`, where it hands `done` on.
     pub fn provide(ctx: Ctx, service: &str, names: &'static [(u32, &'static str)]) -> Result<Self> {
         let export = ctx.provide(service)?;
         let commands = export.exclusive_hook("commands")?;
-        let mirrored = export.state("mirror.commands", MergeMode::Event)?;
+        let asked = export.state("asked", MergeMode::Event)?;
+        let done = export.state("done", MergeMode::Event)?;
         let mirror_dropped = export.state("mirror.dropped", MergeMode::Latest)?;
-        Ok(Self { ctx, export, commands, mirrored, mirror_dropped, names, wait: None })
+        let this = Self { ctx, export, commands, asked, done, mirror_dropped, names, wait: None };
+        let says = this.clone();
+        this.asked.subscribe(move |u| {
+            if let Some(record) = u.data {
+                says.say(record);
+            }
+        })?;
+        Ok(this)
+    }
+
+    /// Says `record` as done: on the thread of this plugin.
+    fn say(&self, record: &[u8]) {
+        self.done.set(record);
+        if !log_commands() {
+            return;
+        }
+        if let Some(r) = CommandRecord::from_bytes(record) {
+            let name = self.command_label(r.addr, r.opcode);
+            let (unit, data, out, status) = (r.unit, r.request, r.reply, r.status);
+            self.ctx.log(match (r.answered, r.mirrored) {
+                (true, false) => {
+                    format!("{name}[{unit}] {data:02x?} -> status={status} {out:02x?}")
+                }
+                (true, true) => {
+                    format!("{name}[{unit}] {data:02x?} -> [mirror] status={status} {out:02x?}")
+                }
+                (false, _) => format!("{name}[{unit}] {data:02x?} -> nobody answers"),
+            });
+        }
+    }
+
+    /// The bytes of `record`, handed to `to` without an allocation where it is short.
+    fn encoded(record: &CommandRecord<'_>, to: impl FnOnce(&[u8])) {
+        let mut buf = [0u8; 544];
+        match record.encode_into_slice(&mut buf) {
+            Some(need) => to(&buf[..need]),
+            None => to(&record.to_bytes()),
+        }
     }
 
     /// Creates a response state `answer.<name>` on this `frame.<dev>` service: an answer made
@@ -703,32 +754,8 @@ impl Dispatcher {
         }
     }
 
-    #[allow(clippy::too_many_arguments)]
-    fn log_command(
-        &self,
-        unit: u32,
-        addr: u32,
-        opcode: u32,
-        data: &[u8],
-        out: &[u8],
-        status: u32,
-        answered: bool,
-        mirrored: bool,
-    ) {
-        let name = self.command_label(addr, opcode);
-        match (answered, mirrored) {
-            (true, false) => {
-                self.ctx.log(format!("{name}[{unit}] {data:02x?} -> status={status} {out:02x?}"))
-            }
-            (true, true) => self
-                .ctx
-                .log(format!("{name}[{unit}] {data:02x?} -> [mirror] status={status} {out:02x?}")),
-            (false, _) => self.ctx.log(format!("{name}[{unit}] {data:02x?} -> nobody answers")),
-        }
-    }
-
-    /// Records a command answered locally by the game-side SHM mirror onto `mirror.commands`
-    /// and `SRS_LOG_COMMANDS` asynchronously without blocking or sending fake commands down `Hook("commands")`.
+    /// Records a command that the game side answered by itself from an answer made ahead, as
+    /// srs tells of it afterwards: to be called where it does, on the thread of this plugin.
     pub fn record_mirrored(
         &self,
         unit: u32,
@@ -748,15 +775,7 @@ impl Dispatcher {
             request: data,
             reply: out,
         };
-        let mut buf = [0u8; 544];
-        if let Some(need) = record.encode_into_slice(&mut buf) {
-            self.mirrored.set(&buf[..need]);
-        } else {
-            self.mirrored.set(&record.to_bytes());
-        }
-        if log_commands() {
-            self.log_command(unit, addr, opcode, data, out, status, true, true);
-        }
+        Self::encoded(&record, |bytes| self.say(bytes));
     }
 
     /// Reports overflow drops from the SHM mirror event ring via dedicated telemetry `State`.
@@ -768,7 +787,7 @@ impl Dispatcher {
     }
 
     /// Dispatches through the full mux chain (handlers, holders, reply, emulate/frame) to
-    /// prebuild a mirrored response without recording a live command in logs.
+    /// prebuild a mirrored response: the game has asked for nothing, so nothing is recorded.
     #[allow(clippy::too_many_arguments)]
     pub fn dispatch_mirror_build(
         &self,
@@ -818,18 +837,6 @@ impl Dispatcher {
         if took > SLOW + waits.map_or(Duration::ZERO, |w| w.within) {
             let name = self.command_label(addr, opcode);
             self.ctx.log(format!("{name}[{unit}] took {} ms", took.as_millis()));
-        }
-        if log_commands() {
-            self.log_command(
-                unit,
-                addr,
-                opcode,
-                data,
-                &out[..answer.len],
-                answer.status,
-                answer.answered,
-                false,
-            );
         }
         answer
     }

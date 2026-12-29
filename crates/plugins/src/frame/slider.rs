@@ -202,18 +202,8 @@ impl Slider {
                 continue;
             };
             let mut out = [0u8; MAX_REPLY];
-            let answer = self.commands.dispatch_mirror_build(
-                0,
-                0,
-                opcode as u32,
-                payload,
-                &mut out,
-                0,
-                answers(opcode),
-            );
-            // Once it is done, as a command that the game waited for: whoever follows what was
-            // done has what it has set before it.
-            self.mirrors.record(0, 0, opcode as u32, payload, &[], answer.status);
+            // A command as any other, only that the game has its answer already.
+            self.commands.dispatch(0, opcode as u32, payload, &mut out, 0, answers(opcode));
         }
         S_OK
     }
@@ -242,7 +232,7 @@ impl Mirrored for Slider {
     }
 
     /// What the game side has answered ahead of what is written here afterwards is recorded
-    /// when that is done, see `on_write_behind`.
+    /// as any command once that is done, see `on_write_behind`.
     fn recorded(&self, event: &MirrorEvent<'_>) {
         if !event.write_behind && event.slot_name == "scan" {
             let payload = event.reply.get(3..).unwrap_or(&[]);
