@@ -182,10 +182,15 @@ impl Inputs {
 
 /// What the game sets on its board, for the real one.
 #[derive(Default)]
-struct Outputs {
-    board: Mutex<Option<Arc<Hid>>>,
+struct Outputs(Mutex<Wired>);
+
+/// The board, and what it is to show: one after the other, so that what is written to the
+/// board last is what was set last.
+#[derive(Default)]
+struct Wired {
+    board: Option<Arc<Hid>>,
     /// What each of [`OUTPUTS`] was set to last, for a board that comes later.
-    last: Mutex<[Option<Vec<u8>>; OUTPUTS.len()]>,
+    last: [Option<Vec<u8>>; OUTPUTS.len()],
 }
 
 /// The report that has the board do `command` with `data`.
@@ -200,9 +205,9 @@ fn out_report(command: u8, data: &[u8]) -> [u8; REPORT_LEN] {
 
 impl Outputs {
     fn set(&self, which: usize, data: &[u8]) {
-        self.last.lock().unwrap()[which] = Some(data.to_vec());
-        let board = self.board.lock().unwrap().clone();
-        if let Some(board) = board {
+        let mut wired = self.0.lock().unwrap();
+        wired.last[which] = Some(data.to_vec());
+        if let Some(board) = &wired.board {
             // A board that is gone is found out by the read.
             let _ = board.write(&out_report(OUTPUTS[which].1, data));
         }
@@ -210,9 +215,9 @@ impl Outputs {
 
     /// `board` is there: it gets what the game has set so far.
     fn came(&self, board: &Arc<Hid>) {
-        *self.board.lock().unwrap() = Some(board.clone());
-        let last = self.last.lock().unwrap().clone();
-        for (which, data) in last.iter().enumerate() {
+        let mut wired = self.0.lock().unwrap();
+        wired.board = Some(board.clone());
+        for (which, data) in wired.last.iter().enumerate() {
             if let Some(data) = data {
                 let _ = board.write(&out_report(OUTPUTS[which].1, data));
             }
@@ -220,7 +225,7 @@ impl Outputs {
     }
 
     fn gone(&self) {
-        *self.board.lock().unwrap() = None;
+        self.0.lock().unwrap().board = None;
     }
 }
 

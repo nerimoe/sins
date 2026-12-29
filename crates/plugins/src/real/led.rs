@@ -300,14 +300,20 @@ struct Wires<B> {
     /// What each emulated board shows, by which of [`Boards::STATES`] says it: what a board that
     /// comes is brought to.
     shown: BTreeMap<(u32, usize), Vec<u8>>,
-    /// Of what a board that has come was brought to, that which the game may have changed while
-    /// it came: it gets that once more when it is said next.
+    /// What a board that has come has not got the commands of, as the game may have sent them
+    /// while it came: each state of it, which it gets once when that is said next. A state is
+    /// set before the command that set it is done, so what comes after that is of commands that
+    /// the board gets itself.
     fresh: Vec<(u32, usize)>,
     /// Why each board is not there, as it was said last: it is said once.
     said: BTreeMap<u32, String>,
     /// Whether the user has the board of this number: nothing is looked for in place of the
     /// others.
     has: Box<dyn Fn(u32) -> bool + Send>,
+    /// Where the user has the board of this number, as far as that can be told apart.
+    place: Box<dyn Fn(u32) -> String + Send>,
+    /// Where each board was looked for.
+    at: BTreeMap<u32, String>,
     open: Open,
     /// What the user knows the board by.
     name: Box<dyn Fn(u32) -> String + Send>,
@@ -366,12 +372,13 @@ impl<B: Boards> Wires<B> {
         (self.log)(format!("{} is there", (self.name)(unit)));
         self.said.remove(&unit);
         let states = (0..B::STATES.len()).filter(|which| self.shown.contains_key(&(unit, *which)));
-        let states: Vec<usize> = states.collect();
-        let shown =
-            states.iter().flat_map(|which| B::restore(*which, &self.shown[&(unit, *which)]));
+        let shown = states.flat_map(|which| B::restore(which, &self.shown[&(unit, which)]));
         let wires: Vec<Vec<u8>> = B::init().into_iter().chain(shown).collect();
         if wires.iter().all(|wire| line.write(wire)) {
-            self.fresh.extend(states.into_iter().map(|which| (unit, which)));
+            // Also those that say nothing yet: the game may be about to set them, with commands
+            // that came while the board was asked what it is.
+            self.fresh.retain(|(of, _)| *of != unit);
+            self.fresh.extend((0..B::STATES.len()).map(|which| (unit, which)));
             self.boards.insert(unit, Found::There(line));
         } else {
             self.gone(unit, now);
@@ -395,7 +402,7 @@ impl<B: Boards> Wires<B> {
                 Found::Away(when) if now < when => {
                     self.boards.insert(unit, Found::Away(when));
                 }
-                Found::Away(_) => match (self.open)(unit) {
+                Found::Away(_) => match self.open(unit) {
                     Ok(mut line) => {
                         // Whatever it said before is not the answer.
                         line.read();
@@ -434,12 +441,24 @@ impl<B: Boards> Wires<B> {
         next
     }
 
-    /// Which boards the user has, or where, may be something else now: whatever is open is
-    /// closed, and looked for where it is now.
+    /// Opens the line to board `unit` where the user has it now.
+    fn open(&mut self, unit: u32) -> std::result::Result<Box<dyn Line>, String> {
+        self.at.insert(unit, (self.place)(unit));
+        (self.open)(unit)
+    }
+
+    /// Which boards the user has, or where, may be something else now: a board that is not
+    /// where it was looked for is closed, and looked for where it is now. The others stay as
+    /// they are.
     fn again(&mut self) {
-        self.boards.clear();
-        self.fresh.clear();
-        self.said.clear();
+        let moved = |unit: &u32| !(self.has)(*unit) || self.at[unit] != (self.place)(*unit);
+        let moved: Vec<u32> = self.at.keys().copied().filter(moved).collect();
+        for unit in moved {
+            self.boards.remove(&unit);
+            self.at.remove(&unit);
+            self.said.remove(&unit);
+            self.fresh.retain(|(of, _)| *of != unit);
+        }
     }
 }
 
@@ -501,7 +520,12 @@ impl<B: Boards> Plugin for RealLed<B> {
             known.store(units.iter().fold(0, |all, unit| all | 1 << unit), Ordering::Release);
             let _ = changed.send(Wake::Again);
         };
-        real.on_attached(learn)?;
+        // The states of a board may come after the board is said to be there, as the emulated
+        // one makes those of a board that was not declared when the game first talks to it.
+        let learn = Arc::new(learn);
+        let again = learn.clone();
+        real.on_attached(move || learn())?;
+        ctx.on_topology(move |_| again())?;
         let (heard, has) = (wake.clone(), there.clone());
         commands.on_done(move |done| {
             if done.unit >= 32 || has.load(Ordering::Acquire) & 1 << done.unit == 0 {
@@ -515,6 +539,7 @@ impl<B: Boards> Plugin for RealLed<B> {
             real.attached(B::ID).into_iter().find(|(n, _)| *n == unit).map(|(_, board)| board)
         };
         let name = move |unit: u32| board(unit).map_or(format!("board {unit}"), |board| board.id);
+        let place = move |unit: u32| format!("{:?}", board(unit).and_then(|board| board.transport));
         let open = move |unit: u32| match board(unit).and_then(|board| board.transport) {
             Some(Transport::Serial { port, baud_rate }) => Port::open(port, baud_rate)
                 .map(|port| Box::new(port) as Box<dyn Line>)
@@ -530,6 +555,8 @@ impl<B: Boards> Plugin for RealLed<B> {
                 has: Box::new(move |unit| {
                     unit < 32 && there.load(Ordering::Acquire) & 1 << unit != 0
                 }),
+                place: Box::new(place),
+                at: BTreeMap::new(),
                 open: Box::new(open),
                 name: Box::new(name),
                 log: Box::new(move |line| ctx.log(line)),
@@ -616,6 +643,8 @@ mod tests {
             fresh: Vec::new(),
             said: BTreeMap::new(),
             has: Box::new(|_| true),
+            place: Box::new(|unit| format!("COM{unit}")),
+            at: BTreeMap::new(),
             open: Box::new(move |_| match &wire {
                 Some(wire) => Ok(Box::new(wire.clone()) as Box<dyn Line>),
                 None => Err("no such port".into()),
@@ -772,6 +801,49 @@ mod tests {
         let after = wire.got.lock().unwrap().len();
         real.shown(0, 2, gs.as_flattened(), now);
         assert_eq!(wire.got.lock().unwrap().len(), after);
+    }
+
+    /// The game sets how bright the lights are once, as it starts. A board that came while it
+    /// did so has that too, whether the emulated one had said anything of it by then or not.
+    #[test]
+    fn a_board_that_came_before_the_game_had_said_something_gets_it_when_it_is_said() {
+        let wire = board();
+        let (mut real, _) = real::<Boards15070>(Some(wire.clone()));
+        let now = Instant::now();
+        real.shown(0, 1, &[1, 2, 3], now);
+        real.look(now);
+        // While it is asked what it is, the game sets how bright each light is.
+        real.command(0, 0x3F, &[0, 0, 0, 9, 9, 9], now);
+        real.look(now);
+        let before = wire.got.lock().unwrap().len();
+        let dc = [[9u8; 3]; 32];
+        real.shown(0, 0, dc.as_flattened(), now);
+        let frame = Boards15070::request;
+        let set = (0..32).map(|i| frame(0x3F, &[i, i, 0, 9, 9, 9])).chain([frame(0x3B, &[])]);
+        assert_eq!(wire.got.lock().unwrap()[before..], set.flatten().collect::<Vec<u8>>());
+    }
+
+    /// What `real` says is said again whenever something of it changes, and of each handshake:
+    /// a board that is where it was stays as it is.
+    #[test]
+    fn a_board_stays_as_it_is_while_it_is_where_it_was() {
+        let wire = board();
+        let (mut real, said) = real::<Boards15070>(Some(wire.clone()));
+        let now = Instant::now();
+        shows(&mut real, 0, [1, 2, 3], now);
+        real.look(now);
+        real.look(now);
+        let before = wire.got.lock().unwrap().len();
+        real.again();
+        assert_eq!(real.look(now), None);
+        real.command(0, 0x3C, &[], now);
+        let lights = Boards15070::request(0x3C, &[]);
+        assert_eq!(wire.got.lock().unwrap()[before..], lights);
+        // On another port, it is looked for there.
+        real.place = Box::new(|unit| format!("COM{}", unit + 10));
+        real.again();
+        assert_eq!(real.look(now), Some(ASK));
+        assert_eq!(*said.lock().unwrap(), ["board 0 is there"]);
     }
 
     #[test]

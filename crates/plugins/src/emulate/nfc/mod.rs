@@ -1,7 +1,7 @@
 mod card;
 mod card_file;
 
-use srs_plugin::command::{Handlers, Request};
+use srs_plugin::command::{Handlers, Request, OP_CLOSE, OP_OPEN};
 use srs_plugin::control::Control;
 use srs_plugin::settings::Section;
 use srs_plugin::{config, Ctx, Export, Flow, Hook, MergeMode, Result, State};
@@ -69,6 +69,13 @@ impl Reader {
     }
 
     fn handle(&mut self, cmd: &mut Request) -> Flow {
+        // A reader that a game has just opened, or has closed, is as one that was just turned
+        // on: what the last game had it do is over, which others hear too.
+        if matches!(cmd.opcode, OP_OPEN | OP_CLOSE) {
+            (self.polling, self.card) = (false, None);
+            self.polling_changed.set(&[0]);
+            return Flow::Continue;
+        }
         match cmd.addr {
             0 => self.reader(cmd),
             Nfc::LED_BOARD => self.led_board(cmd),
