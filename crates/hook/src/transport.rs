@@ -290,7 +290,8 @@ struct SerialProxy {
     stream_due: Mutex<Option<Instant>>,
     /// Whether srs.exe may still have bytes for the game that it has made for something that
     /// the game wrote: the game reads them before any that are made here for what it writes
-    /// later, see [`Self::answer_here`].
+    /// later, see [`Self::answer_here`]. Not once a read has taken less than there was room
+    /// for, which is all that there was.
     owed: AtomicBool,
 }
 
@@ -317,6 +318,9 @@ impl SerialProxy {
             let mut buf = [0; 512];
             while let Ok(n @ 1..) = self.raw.on_read(&mut buf) {
                 self.uart.lock().unwrap().readable.extend(&buf[..n]);
+                if n < buf.len() {
+                    break;
+                }
             }
         }
         if !answer.is_empty() {
@@ -401,6 +405,9 @@ impl SerialProxy {
                 Ok(0) => self.owed.store(false, Ordering::Release),
                 Ok(n) => {
                     self.uart.lock().unwrap().readable.extend(&buf[..n]);
+                    if n < buf.len() {
+                        self.owed.store(false, Ordering::Release);
+                    }
                     return S_OK;
                 }
                 Err(hr) => return hr,
