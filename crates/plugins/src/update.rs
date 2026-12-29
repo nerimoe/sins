@@ -1554,32 +1554,38 @@ fn staging_path(target: &Target) -> PathBuf {
     }
 }
 
-/// How many downloads are under way: several plugins are looked at at once, and what they
-/// download waits in one folder.
-static STAGING_NOW: Mutex<usize> = Mutex::new(0);
+/// How many downloads are under way into each staging folder: several plugins are looked at at
+/// once, and what they download waits in one folder.
+static STAGING_NOW: Mutex<BTreeMap<PathBuf, usize>> = Mutex::new(BTreeMap::new());
 
-/// The folder where the download for a target waits is there while this exists, and goes with
-/// the last of these if nothing is left in it: not while another download is about to write
-/// there.
+/// The folder where the download for a plugin waits is there while this exists, and goes with
+/// the last of these for it if nothing is left in it: not while another download is about to
+/// write there.
 struct Staging(Option<PathBuf>);
 
 impl Staging {
     fn of(target: &Target) -> Self {
         let dir = staging_path(target).parent().map(Path::to_path_buf);
-        let mut now = STAGING_NOW.lock().unwrap();
-        *now += 1;
+        let dir = dir.filter(|_| target.kind == Kind::Plugin);
         if let Some(dir) = &dir {
+            let mut now = STAGING_NOW.lock().unwrap();
+            *now.entry(dir.clone()).or_default() += 1;
             let _ = std::fs::create_dir_all(dir);
         }
-        Self(dir.filter(|_| target.kind == Kind::Plugin))
+        Self(dir)
     }
 }
 
 impl Drop for Staging {
     fn drop(&mut self) {
+        let Some(dir) = &self.0 else { return };
         let mut now = STAGING_NOW.lock().unwrap();
-        *now -= 1;
-        if let Some(dir) = self.0.as_ref().filter(|_| *now == 0) {
+        let left = now.get_mut(dir).map_or(0, |count| {
+            *count -= 1;
+            *count
+        });
+        if left == 0 {
+            now.remove(dir);
             let _ = std::fs::remove_dir(dir);
         }
     }
@@ -1994,6 +2000,24 @@ mod tests {
         assert!(wrong.contains("'other'"), "{wrong}");
         assert!(verify_registration("ext", "1.2.4", "ext", &ver).is_err());
         assert!(verify_registration("ext", "", "ext", &ver).is_err());
+    }
+
+    #[test]
+    fn a_staging_folder_goes_with_the_last_download_into_it_whatever_goes_on_elsewhere() {
+        let (here, there) = (temp_dir("upd-staging-here"), temp_dir("upd-staging-there"));
+        let of = |dir: &Path| Staging::of(&plugin_target(dir, String::new(), "1.0.0"));
+        let elsewhere = of(&there);
+        let (one, other) = (of(&here), of(&here));
+        drop(one);
+        assert!(here.join(STAGING).exists());
+        drop(other);
+        assert!(!here.join(STAGING).exists());
+        assert!(there.join(STAGING).exists());
+        drop(elsewhere);
+        assert!(!there.join(STAGING).exists());
+        for dir in [here, there] {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
     }
 
     #[test]
