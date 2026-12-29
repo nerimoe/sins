@@ -59,26 +59,35 @@ impl HookSymbol {
     }
 }
 
+/// Held while memory of a module is changed. A page is made writable for that and then gets back
+/// what it had: were two threads at one page, the first would take it from the second in the
+/// middle of its write. DLLs are loaded on any thread, so that can be whenever.
+///
+/// Nothing of the loader is called with it held: who has the loader's own locks waits for it, in
+/// [`dll_loaded`].
+static CHANGING: Mutex<()> = Mutex::new(());
+
+/// Makes `len` bytes at `target` writable while `write` runs. Only with [`CHANGING`] held.
+unsafe fn while_writable(target: *mut u8, len: usize, write: impl FnOnce()) -> HRESULT {
+    let mut old_protect: u32 = 0;
+    if VirtualProtect(target.cast(), len, PAGE_EXECUTE_READWRITE, &mut old_protect) == 0 {
+        return hr_from_win32(GetLastError());
+    }
+    write();
+    FlushInstructionCache(GetCurrentProcess(), target.cast(), len);
+    VirtualProtect(target.cast(), len, old_protect, &mut old_protect);
+    S_OK
+}
+
 /// Safely patches read-only/executable memory in-process using `VirtualProtect`.
 pub unsafe fn pe_patch(target: *mut u8, data: &[u8]) -> HRESULT {
     if target.is_null() || data.is_empty() {
         return E_FAIL;
     }
-
-    let mut old_protect: u32 = 0;
-    if VirtualProtect(target as *const c_void, data.len(), PAGE_EXECUTE_READWRITE, &mut old_protect)
-        == 0
-    {
-        return hr_from_win32(GetLastError());
-    }
-
-    ptr::copy_nonoverlapping(data.as_ptr(), target, data.len());
-    FlushInstructionCache(GetCurrentProcess(), target as *const c_void, data.len());
-
-    let mut _discard: u32 = 0;
-    VirtualProtect(target as *const c_void, data.len(), old_protect, &mut _discard);
-
-    S_OK
+    let _changing = CHANGING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    while_writable(target, data.len(), || {
+        ptr::copy_nonoverlapping(data.as_ptr(), target, data.len())
+    })
 }
 
 /// Returns the base address and NT headers of `target`, or of the host EXE if null.
@@ -223,7 +232,7 @@ unsafe extern "system" fn dll_loaded(reason: u32, dll: *const DllNotification, _
         return;
     }
     let tables = FOR_ALL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    apply_all((*dll).base, &tables);
+    apply((*dll).base, &tables);
 }
 
 /// Patches the imports from `dll_name` in `target`, or in every module if null: those loaded so
@@ -253,39 +262,93 @@ pub unsafe fn hook_table_apply(target: HMODULE, dll_name: &str, syms: &[HookSymb
             LdrRegisterDllNotification(0, dll_loaded, ptr::null(), &mut cookie);
         });
         let modules = other_modules();
-        return modules.iter().map(|m| apply_to_module(*m, dll_name, syms)).sum();
+        return modules.iter().map(|m| apply(*m, &[(dll_name, syms)])).sum();
     }
-    apply_to_module(target, dll_name, syms)
+    apply(target, &[(dll_name, syms)])
 }
 
-/// Patches the imports of `target` with all of `tables` at once, to the same end as
-/// [`apply_to_module`] with one after the other, but with few calls of the system: some games
-/// load and unload a DLL many times a second (CHUNITHM does it 90 times with d3dcompiler_43.dll).
-unsafe fn apply_all(target: HMODULE, tables: &[(String, Vec<HookSymbol>)]) {
+/// An entry of an import table that is to be changed.
+struct Change {
+    at: *mut usize,
+    from: usize,
+    to: usize,
+    /// Where hooks keep what they go on to, with what that is.
+    links: Vec<(*mut *const c_void, usize)>,
+}
+
+/// Patches the imports of `target` with all of `tables`, each a DLL and what to put in place of
+/// its functions, one table after the other. Returns how many entries were changed.
+///
+/// A page at a time, as that takes few calls of the system: some games load and unload a DLL many
+/// times a second (CHUNITHM does it 90 times with d3dcompiler_43.dll).
+unsafe fn apply<N: AsRef<str>, S: AsRef<[HookSymbol]>>(
+    target: HMODULE,
+    tables: &[(N, S)],
+) -> usize {
+    const PAGE: usize = 0x1000;
+    loop {
+        let mut changes = changes(target, tables);
+        if changes.is_empty() {
+            return 0;
+        }
+        changes.sort_by_key(|change| change.at);
+
+        let _changing = CHANGING.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Another thread has put a hook there meanwhile: this one is to go on to that.
+        if changes.iter().any(|change| *change.at != change.from) {
+            continue;
+        }
+        let mut done = 0;
+        for page in changes.chunk_by(|a, b| a.at as usize / PAGE == b.at as usize / PAGE) {
+            let (first, last) = (page[0].at as usize, page[page.len() - 1].at as usize);
+            let len = last - first + std::mem::size_of::<usize>();
+            let written = while_writable(first as *mut u8, len, || {
+                for change in page {
+                    for (link, next) in &change.links {
+                        if (**link).is_null() {
+                            **link = *next as *const c_void;
+                        }
+                    }
+                    *change.at = change.to;
+                }
+            });
+            if written == S_OK {
+                done += page.len();
+            }
+        }
+        return done;
+    }
+}
+
+/// What [`apply`] has to change.
+unsafe fn changes<N: AsRef<str>, S: AsRef<[HookSymbol]>>(
+    target: HMODULE,
+    tables: &[(N, S)],
+) -> Vec<Change> {
+    let mut changes = Vec::new();
     let Some((base, nt)) = get_nt_headers(target) else {
-        return;
+        return changes;
     };
     let import_dir = (*nt).OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT as usize];
     if import_dir.VirtualAddress == 0 || import_dir.Size == 0 {
-        return;
+        return changes;
     }
     let is_kernel32 = target == GetModuleHandleA(c"kernel32.dll".as_ptr().cast());
 
-    // Where to write what.
-    let mut patches: Vec<(*mut usize, usize)> = Vec::new();
     let mut desc = base.add(import_dir.VirtualAddress as usize) as *const IMAGE_IMPORT_DESCRIPTOR;
     while (*desc).Name != 0 {
         let import = &*desc;
         desc = desc.add(1);
         let names = import.Anonymous.OriginalFirstThunk;
+        // Without the name table there is no telling which function is which.
         if names == 0 || import.FirstThunk == 0 {
             continue;
         }
         let import_name = CStr::from_ptr(base.add(import.Name as usize).cast()).to_string_lossy();
         let wanted: Vec<&[HookSymbol]> = tables
             .iter()
-            .filter(|(dll_name, _)| import_matches(&import_name, dll_name, is_kernel32))
-            .map(|(_, syms)| syms.as_slice())
+            .filter(|(dll_name, _)| import_matches(&import_name, dll_name.as_ref(), is_kernel32))
+            .map(|(_, syms)| syms.as_ref())
             .collect();
         if wanted.is_empty() {
             continue;
@@ -300,7 +363,9 @@ unsafe fn apply_all(target: HMODULE, tables: &[(String, Vec<HookSymbol>)]) {
                 CStr::from_ptr(ptr::addr_of!((*by_name).Name).cast()).to_bytes()
             });
             // Each table after the other, so that a later hook goes on to an earlier one.
-            let mut value = *iat;
+            let from = *iat;
+            let mut value = from;
+            let mut links = Vec::new();
             let mut asked = None;
             for sym in wanted.iter().flat_map(|syms| syms.iter()) {
                 let matched = match name {
@@ -309,97 +374,21 @@ unsafe fn apply_all(target: HMODULE, tables: &[(String, Vec<HookSymbol>)]) {
                 };
                 if matched && value != sym.patch as usize {
                     let import_name = base.add(import.Name as usize);
-                    if *asked.get_or_insert_with(|| theirs(import_name, base, entry, *iat)) {
+                    if *asked.get_or_insert_with(|| theirs(import_name, base, entry, from)) {
                         break;
                     }
-                    if let Some(link) = sym.link.filter(|link| (**link).is_null()) {
-                        *link = value as *const c_void;
-                    }
+                    links.extend(sym.link.map(|link| (link, value)));
                     value = sym.patch as usize;
                 }
             }
-            if value != *iat {
-                patches.push((iat, value));
+            if value != from {
+                changes.push(Change { at: iat, from, to: value, links });
             }
             ilt = ilt.add(1);
             iat = iat.add(1);
         }
     }
-
-    // Written in one go: the entries of a module lie together.
-    let (Some(first), Some(last)) =
-        (patches.iter().map(|p| p.0).min(), patches.iter().map(|p| p.0).max())
-    else {
-        return;
-    };
-    let len = last as usize - first as usize + std::mem::size_of::<usize>();
-    let mut old_protect = 0;
-    if VirtualProtect(first.cast(), len, PAGE_EXECUTE_READWRITE, &mut old_protect) == 0 {
-        return;
-    }
-    for (iat, value) in patches {
-        *iat = value;
-    }
-    VirtualProtect(first.cast(), len, old_protect, &mut old_protect);
-}
-
-unsafe fn apply_to_module(target: HMODULE, dll_name: &str, syms: &[HookSymbol]) -> usize {
-    let Some((base, nt)) = get_nt_headers(target) else {
-        return 0;
-    };
-    let import_dir = (*nt).OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT as usize];
-    if import_dir.VirtualAddress == 0 || import_dir.Size == 0 {
-        return 0;
-    }
-    let is_kernel32 = target == GetModuleHandleA(c"kernel32.dll".as_ptr().cast());
-
-    let mut patched_count = 0;
-    let mut desc = base.add(import_dir.VirtualAddress as usize) as *const IMAGE_IMPORT_DESCRIPTOR;
-    while (*desc).Name != 0 {
-        let import = &*desc;
-        desc = desc.add(1);
-
-        let import_name = CStr::from_ptr(base.add(import.Name as usize).cast()).to_string_lossy();
-        let names = import.Anonymous.OriginalFirstThunk;
-        // Without the name table there is no telling which function is which.
-        if names == 0
-            || import.FirstThunk == 0
-            || !import_matches(&import_name, dll_name, is_kernel32)
-        {
-            continue;
-        }
-
-        let mut ilt = base.add(names as usize) as *const usize;
-        let mut iat = base.add(import.FirstThunk as usize) as *mut usize;
-        while *ilt != 0 {
-            let entry = *ilt;
-            let is_ordinal = entry & (1 << (usize::BITS - 1)) != 0;
-            let matched = syms.iter().find(|sym| {
-                if is_ordinal {
-                    sym.ordinal != 0 && sym.ordinal == entry as u16
-                } else {
-                    let by_name = base.add(entry) as *const IMAGE_IMPORT_BY_NAME;
-                    let name = CStr::from_ptr(ptr::addr_of!((*by_name).Name).cast());
-                    name.to_bytes() == sym.name.as_bytes()
-                }
-            });
-            let matched = matched.filter(|sym| *iat != sym.patch as usize);
-            let name = base.add(import.Name as usize);
-            if let Some(sym) = matched.filter(|_| !theirs(name, base, entry, *iat)) {
-                if let Some(link) = sym.link {
-                    if (*link).is_null() {
-                        *link = *iat as *const c_void;
-                    }
-                }
-                if pe_patch(iat as *mut u8, &(sym.patch as usize).to_ne_bytes()) == S_OK {
-                    patched_count += 1;
-                }
-            }
-            ilt = ilt.add(1);
-            iat = iat.add(1);
-        }
-    }
-    patched_count
+    changes
 }
 
 /// What kind of code a process or DLL runs. srs runs the hook in both, e.g. in the x64 amdaemon
@@ -464,6 +453,7 @@ impl Arch {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_sys::Win32::System::Memory::PAGE_READONLY;
 
     /// Where `module` has the function `name` in its import table.
     unsafe fn slot(module: HMODULE, name: &str) -> Option<*mut usize> {
@@ -489,37 +479,57 @@ mod tests {
         None
     }
 
+    /// A module of the test alone: a copy of one that calls `CloseHandle`, and where it has that
+    /// in its import table. Other tests hook all that is loaded, which this is not.
+    unsafe fn module_of_our_own() -> (HMODULE, *mut usize) {
+        use windows_sys::Win32::System::LibraryLoader::LoadLibraryA;
+        use windows_sys::Win32::System::Memory::{
+            VirtualAlloc, MEM_COMMIT, MEM_RESERVE, PAGE_READWRITE,
+        };
+        let dlls = [c"version.dll", c"winhttp.dll", c"dbghelp.dll", c"setupapi.dll"];
+        let found = dlls.iter().find_map(|dll| {
+            let module = LoadLibraryA(dll.as_ptr().cast());
+            Some((module, slot(module, "CloseHandle")?))
+        });
+        let (module, at) = found.expect("one of them closes handles");
+        let (base, nt) = get_nt_headers(module).unwrap();
+        let size = (*nt).OptionalHeader.SizeOfImage as usize;
+        let copy = VirtualAlloc(ptr::null(), size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+        assert!(!copy.is_null());
+        ptr::copy_nonoverlapping(base, copy.cast::<u8>(), size);
+        let at = copy.cast::<u8>().add(at as usize - base as usize).cast::<usize>();
+        protect(at, PAGE_READONLY);
+        (copy, at)
+    }
+
+    unsafe fn protect(at: *mut usize, how: u32) {
+        let mut old = 0;
+        assert_ne!(VirtualProtect(at.cast(), std::mem::size_of::<usize>(), how, &mut old), 0);
+    }
+
+    extern "system" fn first(_: *mut c_void) -> i32 {
+        1
+    }
+    extern "system" fn second(_: *mut c_void) -> i32 {
+        2
+    }
+
     #[test]
     fn an_entry_that_somebody_else_has_hooked_is_left_to_them() {
-        use windows_sys::Win32::System::LibraryLoader::LoadLibraryA;
-        // As `CloseHandle` is called: whoever calls it while it is in its place, such as a
-        // thread of the DLL itself, gets its stack back as it expects, in an x86 process too.
         type Closes = extern "system" fn(*mut c_void) -> i32;
         extern "system" fn theirs_is(_: *mut c_void) -> i32 {
-            1
-        }
-        extern "system" fn first(_: *mut c_void) -> i32 {
-            1
-        }
-        extern "system" fn second(_: *mut c_void) -> i32 {
-            1
+            3
         }
         unsafe {
-            let dlls = [c"version.dll", c"winhttp.dll", c"dbghelp.dll", c"setupapi.dll"];
-            let found = dlls.iter().find_map(|dll| {
-                let module = LoadLibraryA(dll.as_ptr().cast());
-                Some((module, slot(module, "CloseHandle")?))
-            });
-            let (module, at) = found.expect("one of them closes handles");
+            let (module, at) = module_of_our_own();
             let real = *at;
             let hook =
                 |patch: Closes| [HookSymbol::new("CloseHandle", patch as *const c_void, None)];
             let put = |value: usize| pe_patch(at as *mut u8, &value.to_ne_bytes());
 
-            // Somebody was there first: it stays theirs, also for every table that comes.
+            // Somebody was there first: it stays theirs.
             put(theirs_is as usize);
             assert_eq!(hook_table_apply(module, "kernel32.dll", &hook(first)), 0);
-            apply_all(module, &[("kernel32.dll".to_string(), hook(first).to_vec())]);
             assert_eq!(*at, theirs_is as usize);
 
             // As the loader left it, it gets the hook, and a later hook of srs goes over it.
@@ -528,10 +538,48 @@ mod tests {
             assert_eq!(*at, first as usize);
             assert_eq!(hook_table_apply(module, "kernel32.dll", &hook(second)), 1);
             assert_eq!(*at, second as usize);
+
+            // So it does when they come together, as for a DLL that is loaded later.
             put(real);
-            apply_all(module, &[("kernel32.dll".to_string(), hook(first).to_vec())]);
-            assert_eq!(*at, first as usize);
-            put(real);
+            assert_eq!(
+                apply(module, &[("kernel32.dll", hook(first)), ("kernel32.dll", hook(second))]),
+                1
+            );
+            assert_eq!(*at, second as usize);
+        }
+    }
+
+    /// A DLL is loaded on one thread, while another puts hooks into what is there.
+    #[test]
+    fn hooks_that_threads_put_into_one_page_at_once_all_get_there() {
+        unsafe {
+            let (module, at) = module_of_our_own();
+            let (module, at, real) = (module as usize, at as usize, *at);
+            for _ in 0..500 {
+                pe_patch(at as *mut u8, &real.to_ne_bytes());
+                let mut next: [*const c_void; 2] = [ptr::null(); 2];
+                let links = next.each_mut().map(|link| ptr::from_mut(link) as usize);
+                let start = std::sync::Barrier::new(2);
+                std::thread::scope(|scope| {
+                    for (patch, link) in [first as usize, second as usize].into_iter().zip(links) {
+                        let start = &start;
+                        scope.spawn(move || {
+                            let link = Some(link as *mut *const c_void);
+                            let sym = HookSymbol::new("CloseHandle", patch as *const c_void, link);
+                            start.wait();
+                            let done = hook_table_apply(module as HMODULE, "kernel32.dll", &[sym]);
+                            assert_eq!(done, 1);
+                        });
+                    }
+                });
+                // Whichever came last goes on to the other, and that to the function itself.
+                let (first, second) = (first as usize, second as usize);
+                let next = next.map(|next| next as usize);
+                match *(at as *const usize) {
+                    last if last == first => assert_eq!(next, [second, real]),
+                    last => assert_eq!((last, next), (second, [real, first])),
+                }
+            }
         }
     }
 
