@@ -4,7 +4,7 @@ use std::ptr;
 use std::sync::{Mutex, Once};
 
 use windows_sys::core::HRESULT;
-use windows_sys::Win32::Foundation::{GetLastError, E_FAIL, HANDLE, HMODULE, S_OK};
+use windows_sys::Win32::Foundation::{FreeLibrary, GetLastError, E_FAIL, HANDLE, HMODULE, S_OK};
 use windows_sys::Win32::System::Diagnostics::Debug::{
     FlushInstructionCache, IMAGE_DIRECTORY_ENTRY_IMPORT,
 };
@@ -137,6 +137,24 @@ unsafe fn other_modules() -> Vec<HMODULE> {
     modules
 }
 
+/// A module that stays loaded while this exists, whoever else lets go of it meanwhile.
+struct Held(HMODULE);
+
+impl Held {
+    /// None if there is no module at `module` any more.
+    unsafe fn of(module: HMODULE) -> Option<Self> {
+        let mut held = ptr::null_mut();
+        let flags = GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS;
+        (GetModuleHandleExW(flags, module as *const u16, &mut held) != 0).then_some(Self(held))
+    }
+}
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        unsafe { FreeLibrary(self.0) };
+    }
+}
+
 /// Every function that srs has put into import tables.
 static OURS: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
 
@@ -261,8 +279,9 @@ pub unsafe fn hook_table_apply(target: HMODULE, dll_name: &str, syms: &[HookSymb
             let mut cookie = ptr::null_mut();
             LdrRegisterDllNotification(0, dll_loaded, ptr::null(), &mut cookie);
         });
-        let modules = other_modules();
-        return modules.iter().map(|m| apply(*m, &[(dll_name, syms)])).sum();
+        // Other threads may unload some of them before it is their turn.
+        let held = other_modules().into_iter().filter_map(|module| Held::of(module));
+        return held.map(|module| apply(module.0, &[(dll_name, syms)])).sum();
     }
     apply(target, &[(dll_name, syms)])
 }
@@ -581,6 +600,30 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// The modules are listed and then gone through, while another thread unloads one.
+    #[test]
+    fn a_module_that_is_unloaded_meanwhile_is_no_harm() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use windows_sys::Win32::System::LibraryLoader::LoadLibraryA;
+        // Nothing has it, so nothing is changed: all are only looked at.
+        let sym = HookSymbol::new("NoSuchFunction", first as *const c_void, None);
+        let done = AtomicBool::new(false);
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    // One that nothing else here uses, so that it goes each time.
+                    unsafe { FreeLibrary(LoadLibraryA(c"cabinet.dll".as_ptr().cast())) };
+                }
+            });
+            for _ in 0..300 {
+                assert_eq!(unsafe { hook_table_apply(ptr::null_mut(), "kernel32.dll", &[sym]) }, 0);
+            }
+            done.store(true, Ordering::Relaxed);
+        });
+        // Nor is it kept loaded.
+        assert!(unsafe { GetModuleHandleA(c"cabinet.dll".as_ptr().cast()) }.is_null());
     }
 
     #[test]
