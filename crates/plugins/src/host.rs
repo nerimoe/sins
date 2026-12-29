@@ -1441,7 +1441,7 @@ unsafe extern "C" fn hook_detach_stuck(hook: *mut Handle, min_age_ms: u32) -> u3
         );
         return NOBODY;
     }
-    let Some((plugin, elapsed)) =
+    let Some((plugin, elapsed, of)) =
         hook.inner.hook.detach_stuck(Duration::from_millis(min_age_ms as u64))
     else {
         return NOBODY;
@@ -1449,7 +1449,7 @@ unsafe extern "C" fn hook_detach_stuck(hook: *mut Handle, min_age_ms: u32) -> u3
     dprintf!(
         "Plugins: '{}' timed out in hook {} ({} ms) and is disabled until restarted\n",
         plugin.name,
-        hook.inner.hook.label(),
+        of.label(),
         elapsed.as_millis()
     );
     let id = plugin.id as u32;

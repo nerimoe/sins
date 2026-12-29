@@ -1704,6 +1704,55 @@ mod tests {
         );
     }
 
+    /// A handler that does not return because one that it runs in turn does not is not the one
+    /// to blame: the plugin that keeps the thread is taken off the hook that it is in.
+    #[test]
+    fn a_handler_that_waits_for_one_that_it_runs_is_not_the_one_that_is_stuck() {
+        let bus = Bus::default();
+        let base = bus.add_plugin("base", "base").unwrap();
+        let outer = bus.add_plugin("outer", "outer").unwrap();
+        let inner = bus.add_plugin_ordered("inner", "inner.dll", PluginOrder::external(0, 0));
+        let inner = inner.unwrap();
+        let svc = bus.provide_service(&base, "svc").unwrap();
+        let (command, frame) = (Arc::new(Hook::default()), Arc::new(Hook::default()));
+        assert!(svc.add("command", Member::Hook(command.clone())));
+        assert!(svc.add("frame", Member::Hook(frame.clone())));
+
+        let nested = frame.clone();
+        command.attach(
+            &outer,
+            Arc::new(move |buf| {
+                nested.run(&[]);
+                buf.set(b"outer");
+                HookFlow::Stop
+            }),
+        );
+        let (entered, in_hook) = mpsc::channel();
+        let (release, wait) = mpsc::channel::<()>();
+        let wait = Mutex::new(wait);
+        frame.attach(
+            &inner,
+            Arc::new(move |_| {
+                entered.send(()).unwrap();
+                let _ = wait.lock().unwrap().recv();
+                HookFlow::Continue
+            }),
+        );
+        let running = command.clone();
+        let call = std::thread::spawn(move || running.run(&[]));
+        in_hook.recv().unwrap();
+        std::thread::sleep(Duration::from_millis(60));
+
+        let (stuck, _, of) = command.detach_stuck(Duration::from_millis(40)).expect("one is stuck");
+        assert!(Arc::ptr_eq(&stuck, &inner) && Arc::ptr_eq(&of, &frame));
+        assert_eq!((command.len(), frame.len()), (1, 0));
+        // Whoever asks next gets its answer, as nothing keeps it now.
+        assert_eq!(command.run(&[]).1, b"outer");
+        assert!(command.detach_stuck(Duration::from_millis(40)).is_none());
+        drop(release);
+        call.join().unwrap();
+    }
+
     #[test]
     fn hook_tracks_label_and_detaches_stuck_handler() {
         let bus = Bus::default();
@@ -1743,9 +1792,9 @@ mod tests {
         assert!(hook.detach_stuck(Duration::from_secs(10)).is_none());
 
         std::thread::sleep(Duration::from_millis(60));
-        let (detached, elapsed) =
+        let (detached, elapsed, of) =
             hook.detach_stuck(Duration::from_millis(40)).expect("bad handler is stuck");
-        assert!(Arc::ptr_eq(&detached, &bad));
+        assert!(Arc::ptr_eq(&detached, &bad) && Arc::ptr_eq(&of, &hook));
         assert!(elapsed >= Duration::from_millis(40));
         assert!(hook.detach_stuck(Duration::from_millis(40)).is_none());
 

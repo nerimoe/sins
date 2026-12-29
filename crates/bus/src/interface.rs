@@ -1680,28 +1680,47 @@ struct HookEntry {
 
 struct InFlight {
     token: u64,
+    started: Instant,
+    /// The handlers that the thread which runs it is in, see [`RUNNING`].
+    thread: Running,
+}
+
+/// A handler that a thread is in.
+struct Call {
+    hook: Weak<Hook>,
+    token: u64,
     plugin: Arc<Plugin>,
     started: Instant,
 }
 
+type Running = Arc<Mutex<Vec<Call>>>;
+
+thread_local! {
+    /// The handlers that this thread is in, the innermost last. A handler may run other hooks in
+    /// turn: where the thread is, is the innermost, whoever waits for the outermost.
+    static RUNNING: Running = Arc::default();
+}
+
 struct InFlightGuard<'a> {
-    hook: &'a Hook,
+    hook: &'a Arc<Hook>,
     token: u64,
     plugin: &'a Arc<Plugin>,
     warned_ms: &'a AtomicU64,
     started: Instant,
+    thread: Running,
 }
 
 impl<'a> InFlightGuard<'a> {
-    fn new(hook: &'a Hook, entry: &'a HookEntry) -> Self {
+    fn new(hook: &'a Arc<Hook>, entry: &'a HookEntry) -> Self {
         let token = hook.next_token.fetch_add(1, Ordering::Relaxed);
         let started = Instant::now();
-        hook.in_flight.lock().unwrap().push(InFlight {
-            token,
-            plugin: entry.plugin.clone(),
-            started,
-        });
-        Self { hook, token, plugin: &entry.plugin, warned_ms: &entry.slow_warned_ms, started }
+        let thread = RUNNING.with(Arc::clone);
+        let call =
+            Call { hook: Arc::downgrade(hook), token, plugin: entry.plugin.clone(), started };
+        thread.lock().unwrap().push(call);
+        hook.in_flight.lock().unwrap().push(InFlight { token, started, thread: thread.clone() });
+        let (plugin, warned_ms) = (&entry.plugin, &entry.slow_warned_ms);
+        Self { hook, token, plugin, warned_ms, started, thread }
     }
 }
 
@@ -1711,6 +1730,14 @@ impl Drop for InFlightGuard<'_> {
             let mut in_flight = self.hook.in_flight.lock().unwrap();
             if let Some(pos) = in_flight.iter().position(|f| f.token == self.token) {
                 in_flight.swap_remove(pos);
+            }
+        }
+        {
+            let mut calls = self.thread.lock().unwrap();
+            let ours =
+                |c: &Call| c.token == self.token && c.hook.as_ptr() == Arc::as_ptr(self.hook);
+            if let Some(at) = calls.iter().rposition(ours) {
+                calls.remove(at);
             }
         }
         let took = self.started.elapsed();
@@ -1841,45 +1868,53 @@ impl Hook {
 
     /// Takes the handlers of `plugin` off again, while the plugin goes on.
     pub fn detach(&self, plugin: &Arc<Plugin>) {
+        self.take_off(plugin);
+    }
+
+    /// [`Self::detach`], and whether it had any on it.
+    fn take_off(&self, plugin: &Arc<Plugin>) -> bool {
         let mut entries = self.entries.lock().unwrap();
         let before = entries.len();
         *entries = without(&entries, plugin, |e| &e.plugin);
         self.count.store(entries.len(), Ordering::Relaxed);
-        if entries.len() != before {
+        let had = entries.len() != before;
+        if had {
             self.rev.fetch_add(1, Ordering::Release);
         }
         drop(entries);
         self.changed();
+        had
     }
 
-    /// If a handler on this hook has been running for at least `min_age`, detaches its plugin
-    /// from this hook and returns `(plugin, elapsed)`.
-    pub fn detach_stuck(&self, min_age: Duration) -> Option<(Arc<Plugin>, Duration)> {
-        let mut candidates: Vec<(Arc<Plugin>, Duration)> = {
+    /// If a handler on this hook has not returned for at least `min_age`, finds the plugin that
+    /// keeps it: the handler itself, or one that it runs in turn on another hook and that has not
+    /// returned for as long. Takes the handlers of that plugin off the hook that it is in, and
+    /// gives the plugin, how long it has taken, and that hook.
+    pub fn detach_stuck(
+        self: &Arc<Self>,
+        min_age: Duration,
+    ) -> Option<(Arc<Plugin>, Duration, Arc<Hook>)> {
+        let mut late: Vec<(Duration, u64, Running)> = {
             let in_flight = self.in_flight.lock().unwrap();
-            in_flight
-                .iter()
-                .filter_map(|f| {
-                    let elapsed = f.started.elapsed();
-                    (f.plugin.alive() && elapsed >= min_age).then(|| (f.plugin.clone(), elapsed))
-                })
-                .collect()
+            let late = in_flight.iter().filter(|f| f.started.elapsed() >= min_age);
+            late.map(|f| (f.started.elapsed(), f.token, f.thread.clone())).collect()
         };
-        candidates.sort_by_key(|a| std::cmp::Reverse(a.1));
-        for (plugin, elapsed) in candidates {
-            let mut entries = self.entries.lock().unwrap();
-            if entries.iter().any(|e| Arc::ptr_eq(&e.plugin, &plugin)) {
-                *entries = without(&entries, &plugin, |e| &e.plugin);
-                self.count.store(entries.len(), Ordering::Relaxed);
-                self.rev.fetch_add(1, Ordering::Release);
-                drop(entries);
-                if let Some(w) = self.watch.get() {
-                    w.notify();
-                }
-                if let Some(f) = self.on_change.get() {
-                    f();
-                }
-                return Some((plugin, elapsed));
+        late.sort_by_key(|(elapsed, ..)| std::cmp::Reverse(*elapsed));
+        for (_, token, thread) in late {
+            // Where its thread is by now, as far in as it has been for that long.
+            let innermost = {
+                let calls = thread.lock().unwrap();
+                let ours = |c: &Call| c.token == token && c.hook.as_ptr() == Arc::as_ptr(self);
+                // It may have returned by now.
+                let Some(at) = calls.iter().position(ours) else { continue };
+                let kept = calls[at..].iter().rev().find(|c| c.started.elapsed() >= min_age);
+                kept.map(|c| (c.hook.clone(), c.plugin.clone(), c.started.elapsed()))
+            };
+            let Some((hook, plugin, elapsed)) = innermost else { continue };
+            let Some(hook) = hook.upgrade() else { continue };
+            // One that stops is seen to already.
+            if plugin.alive() && hook.take_off(&plugin) {
+                return Some((plugin, elapsed, hook));
             }
         }
         None
@@ -1921,13 +1956,13 @@ impl Hook {
     }
 
     /// Runs the chain in-place on `buf`. Zero heap allocations when `buf` is `HookBuf::fixed`.
-    pub fn run_buf(&self, buf: &mut HookBuf<'_>) -> HookOutcome {
+    pub fn run_buf(self: &Arc<Self>, buf: &mut HookBuf<'_>) -> HookOutcome {
         self.run_from(None, buf)
     }
 
     /// Same, but the handlers of the plugin with the ID `first`, if there are any, come before all
     /// others.
-    pub fn run_from(&self, first: Option<u32>, buf: &mut HookBuf<'_>) -> HookOutcome {
+    pub fn run_from(self: &Arc<Self>, first: Option<u32>, buf: &mut HookBuf<'_>) -> HookOutcome {
         if self.is_empty() {
             return HookOutcome { stopped_by: None, modified: false };
         }
@@ -1956,7 +1991,7 @@ impl Hook {
     }
 
     /// Convenience wrapper that allocates a `Vec<u8>` seeded with `input`.
-    pub fn run(&self, input: &[u8]) -> (HookOutcome, Vec<u8>) {
+    pub fn run(self: &Arc<Self>, input: &[u8]) -> (HookOutcome, Vec<u8>) {
         let mut data = input.to_vec();
         let mut buf = HookBuf::dynamic(&mut data);
         let outcome = self.run_buf(&mut buf);
