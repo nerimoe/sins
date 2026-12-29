@@ -8,7 +8,7 @@
 //!   it that is there on its own: those on its IO board (`mai2/io`, `chuni/io`) and those on its
 //!   slider (`chuni/slider`). Their members are self-describing references onto the device that
 //!   the plugin has them on, under the caller's own identity and priority, and are known under
-//!   the name of the cabinet whichever device that is (`mai2.test`, `chuni.ir1`,
+//!   the name of the cabinet whichever device that is (`mai2.p1_button1`, `chuni.ir1`,
 //!   `chuni.slider.1.up`), see `bus::known_as`. Both CHUNITHMs have one cabinet, so their
 //!   controls have one name, that of the first. What every cabinet has, `test`, `service` and
 //!   the coins, has one name in all of them: the plugin of each game has these in `cabinet/io`
@@ -47,6 +47,9 @@ trait Game {
     /// What the controls of its cabinet are known under: `<this>/io` is the service of those on
     /// its IO board. The name of the game, unless the game has the cabinet of another.
     const CONTROLS: &'static str;
+    /// The services that the plugin has besides those named after the game, which come with
+    /// `GAME`: that of what every cabinet has, and its controls if the cabinet is of another game.
+    const SERVICES: &'static [&'static str] = &["cabinet/*"];
     const BUTTONS: &'static [ButtonSpec];
     /// Where on the IO board all of that is, for a game that has no files for amdaemon to say
     /// it, written as these have it.
@@ -185,6 +188,9 @@ fn lights(id: &str, kind: &str, port: u32) -> Declared {
 }
 
 macro_rules! game {
+    (@flag SERVICES = $services:expr) => {
+        const SERVICES: &'static [&'static str] = $services;
+    };
     (@flag LEDS = $boards:expr) => {
         const LEDS: Option<Leds> = Some($boards);
     };
@@ -232,9 +238,7 @@ macro_rules! game {
         impl Plugin for $game {
             const NAME: &'static str = $name;
             const CATEGORY: srs_plugin::Category = srs_sega::category::GAME;
-            // Those of its controls, and of what every cabinet has. That of the game itself
-            // comes with `GAME`.
-            const PROVIDES: &'static [&'static str] = &[concat!($controls, "/*"), "cabinet/*"];
+            const PROVIDES: &'static [&'static str] = <Self as Game>::SERVICES;
             const GAME: Option<game::Game> = Some($files);
             type Config = $config;
             // The controls need the devices that they are on: saying what the cabinet has
@@ -355,6 +359,7 @@ game!(
     },
     panels::chusan,
     ChusanSettings::cabinet,
+    SERVICES = &["chuni/*", "cabinet/*"],
     SLIDER,
     LEDS = CHUSAN_LEDS
 );
@@ -1550,6 +1555,11 @@ mod tests {
         Wiring::of(&serde_json::from_str(files).unwrap())
     }
 
+    /// What the plugin declares to provide, with what comes with `GAME`.
+    fn declared<G: Plugin>() -> Vec<String> {
+        crate::loader::builtin_spec(srs_plugin::plugin::register::<G>).provides
+    }
+
     fn setup<G: Plugin + Game>() -> (TestBus, crate::frame::Io4Board, Handles) {
         let t = TestBus::new("");
         let ch = crate::emulate::test::init_io4_for_test(&t);
@@ -1557,7 +1567,9 @@ mod tests {
         if G::SLIDER {
             crate::emulate::test::init_slider_for_test(&t);
         }
-        let (_, ctx) = t.plugin_with(G::NAME, G::PROVIDES, &["io4", "slider"]);
+        let provides = declared::<G>();
+        let provides: Vec<&str> = provides.iter().map(String::as_str).collect();
+        let (_, ctx) = t.plugin_with(G::NAME, &provides, &["io4", "slider"]);
         let game = on_io4::<G>(ctx, ctx.service_as().unwrap(), &wiring::<G>()).unwrap();
         if G::SLIDER {
             on_slider::<G>(ctx, ctx.service_as().unwrap()).unwrap();
@@ -1812,6 +1824,24 @@ mod tests {
         assert_eq!(member("c").as_deref(), Some("adc.3"));
         assert_eq!(wiring.output(("e", 0)), None);
         assert_eq!(Wiring::of(&serde_json::json!({})), Wiring::default());
+    }
+
+    /// The service of the game and those named after it come with `GAME`.
+    #[test]
+    fn a_game_declares_each_of_its_services_once() {
+        fn check<G: Plugin + Game>() {
+            let provides = declared::<G>();
+            let controls = format!("{}/io", G::CONTROLS);
+            for service in [G::FAMILY, &controls, "cabinet/io"] {
+                let of_it = |s: &&String| crate::instances::offers(s, service);
+                let count = provides.iter().filter(of_it).count();
+                assert_eq!(count, 1, "{service} in {provides:?}");
+            }
+        }
+        check::<Mai2Game>();
+        check::<Mu3Game>();
+        check::<ChusanGame>();
+        check::<ChuniGame>();
     }
 
     #[test]
