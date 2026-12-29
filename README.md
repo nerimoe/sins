@@ -8,7 +8,7 @@ Runs arcade games on a normal Windows PC (x64): emulates the cabinet's system an
 - **Everything is a plugin.** Built-in plugins (`srs`, `auto`, `devices`, `launch`, `frame.*`, `mux.*`, `emulate.*`, `game.*`) providing flat runtime services (`devices`, `io4`, `nfc`, `mai2`, ...) and external DLLs run on the same bus with the same ABI (ABI 1). External plugins can feed input, subscribe to events, answer single commands of the game, claim whole devices, or replace any layer in between. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/plugins.md](docs/plugins.md), and [docs/HISTORY.md](docs/HISTORY.md).
 - **segatools DLLs**: `aimeio`, `mai2io`, `mu3io` and `chuniio` DLLs work as plugins via the built-in `legacy` loader plugin, x64 and x86 alike: x86 ones, such as most of those for CHUNITHM, run in a 32-bit process of their own that srs starts. A DLL is set up for everything it exports, whatever the game, so the card reader of a `mu3io` DLL works in maimai DX, too.
 - **Mods for the game**: DLLs in `[launch] game_dlls` / `daemon_dlls` are loaded into the game or amdaemon, as with `-k` of segatools. duolinguo for CHUNITHM only has to be put into `srs_plugins`.
-- **Not ported yet**: the Unity hook and touch (so maimai DX itself is not covered, only amdaemon), e-payment (Thinca), EWF, hwreset, `dns.replaceHost` and custom ports, and saving the keychip / LED EEPROM state to disk.
+- **Not ported yet**: the Unity hook, and the touch panel of maimai DX (srs starts the game and answers for the devices of its cabinet, but touch has to come from a real panel or another tool), e-payment (Thinca), EWF, hwreset, `dns.replaceHost` and custom ports, and saving the keychip / LED EEPROM state to disk.
 
 ## Use
 
@@ -46,7 +46,8 @@ crates/
 ├── bus/          # Connects devices and plugins across processes (IPC)
 ├── dllhost/      # Calls C functions of a DLL by name, here or in a 32-bit process for x86 DLLs
 ├── plugins/      # Plugin loader and built-in plugins (`auto`, `devices`, `frame.*`, `mux.*`, `emulate.*`, `game.*`, `legacy`, ...)
-└── srs-plugin/   # Rust SDK for writing plugins (ABI 1)
+├── srs-plugin/   # Rust SDK for writing plugins (ABI 1)
+└── srs-sega/     # Types for the SEGA devices and games, for plugins that use them
 examples/              # Example plugins
 include/srs_plugin.h   # C/C++ header for writing plugins (ABI 1)
 ```

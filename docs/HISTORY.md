@@ -1,6 +1,6 @@
 # srs 架构演进历史
 
-本文档记录 `segatools-rs` (`srs`) 从初版纯 Rust 街机加载器演进到当前全插件化、ABI v6 架构的设计动机、关键取舍与里程碑。当前架构请直接阅读 [docs/ARCHITECTURE.md](./ARCHITECTURE.md)。
+本文档记录 `segatools-rs` (`srs`) 从初版纯 Rust 街机加载器演进到当前全插件化架构的设计动机、关键取舍与里程碑。当前架构请直接阅读 [docs/ARCHITECTURE.md](./ARCHITECTURE.md)。
 
 ## 1. 推动重构的原始需求
 
