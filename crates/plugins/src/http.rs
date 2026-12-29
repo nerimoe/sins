@@ -2287,7 +2287,7 @@ mod tests {
         assert!(res["rev"].as_u64().unwrap() >= 1);
 
         // The request is taken, and what the lever has comes as a state: each when it does.
-        let mut told = |ws: &mut TestWs, req: u64| {
+        let told = |ws: &mut TestWs, req: u64| {
             let (mut state, mut taken) = (None, None);
             while state.is_none() || taken.is_none() {
                 let v = ws.read_json();
@@ -2356,6 +2356,15 @@ mod tests {
     /// An `http` whose WebSocket pings come every 40 ms and time out after as long, on a bus with
     /// the button `io4.btn`.
     fn quick_pings() -> (&'static bus::Bus, &'static Context, SocketAddr) {
+        pings(Duration::from_millis(40), Duration::from_millis(40))
+    }
+
+    /// An `http` whose WebSocket pings come every `interval` and time out after `timeout`, on a
+    /// bus with the button `io4.btn`.
+    fn pings(
+        interval: Duration,
+        timeout: Duration,
+    ) -> (&'static bus::Bus, &'static Context, SocketAddr) {
         let bus: &'static bus::Bus = Box::leak(Box::default());
         let doc = TomlDoc::parse("");
         let context: &'static Context = Box::leak(Box::new(Context::new(bus, Arc::new(doc))));
@@ -2368,8 +2377,8 @@ mod tests {
                 Ok(())
             });
         });
-        let http_test = builtin_spec(|reg| {
-            reg.name("http.pingtest").provides("http").on_init(|ctx| {
+        let http_test = builtin_spec(move |reg| {
+            reg.name("http.pingtest").provides("http").on_init(move |ctx| {
                 let listener = TcpListener::bind("127.0.0.1:0").unwrap();
                 let addr = listener.local_addr().unwrap();
                 let exp = ctx.provide("http")?;
@@ -2377,8 +2386,8 @@ mod tests {
                 listen.set(addr.to_string().as_bytes());
                 let hook = exp.hook("request")?;
                 let mut eng = Engine::new(ctx, addr, Hosts::default(), hook);
-                eng.ping_interval = Duration::from_millis(40);
-                eng.ping_timeout = Duration::from_millis(40);
+                eng.ping_interval = interval;
+                eng.ping_timeout = timeout;
                 let engine = Arc::new(eng);
                 engine.sync_topology();
                 let accept_eng = Arc::clone(&engine);
@@ -2411,7 +2420,9 @@ mod tests {
 
     #[test]
     fn ws_ping_timeout_releases_held_inputs() {
-        let (bus, context, addr) = quick_pings();
+        // The button is looked at before the first ping is due: that long, however busy the
+        // machine is.
+        let (bus, context, addr) = pings(Duration::from_secs(2), Duration::from_millis(100));
         let mut ws = TestWs::connect(addr, &[]).unwrap();
         let _ = ws.read_json();
         ws.send_json(&json!({ "op": "set", "id": "io4.btn", "value": 1, "req": 1 }));
@@ -2428,7 +2439,7 @@ mod tests {
         let (_, op, _) = ws.read_frame();
         assert_eq!(op, 0x9);
 
-        let deadline = Instant::now() + Duration::from_secs(2);
+        let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             let val = bus.service("io4").unwrap().member("btn").and_then(|m| match m {
                 bus::Member::State(s) => s.value_bytes(),

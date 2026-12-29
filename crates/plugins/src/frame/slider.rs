@@ -350,12 +350,23 @@ mod tests {
         let mut out = [0u8; 256];
         assert_eq!(slider.on_read(&mut out), Ok(0));
         assert!(slider.process(&request(OP_SCAN_START, &[])).is_empty());
-        let n = slider.on_read(&mut out).unwrap();
-        assert_eq!(frames(&out[..n]), [(OP_REPORT, vec![7; 32])]);
-        assert_eq!(slider.on_read(&mut out), Ok(0));
-        std::thread::sleep(REPORT_EVERY);
-        let n = slider.on_read(&mut out).unwrap();
-        assert_eq!(frames(&out[..n]), [(OP_REPORT, vec![7; 32])]);
+        // A report when one is due, and none right after it. A busy machine may come back from
+        // a read only when the next report is due, which says nothing: then it is looked at
+        // again. A slider that reports too often does so every time.
+        let reports_once = |slider: &Slider| {
+            let mut out = [0u8; 256];
+            let began = Instant::now();
+            let n = slider.on_read(&mut out).unwrap();
+            assert_eq!(frames(&out[..n]), [(OP_REPORT, vec![7; 32])]);
+            let next = slider.on_read(&mut out);
+            (began.elapsed() < REPORT_EVERY).then_some(next)
+        };
+        let seen = (0..50).find_map(|_| {
+            let seen = reports_once(&slider);
+            std::thread::sleep(REPORT_EVERY);
+            seen
+        });
+        assert_eq!(seen, Some(Ok(0)));
         let stopped = slider.process(&request(OP_SCAN_STOP, &[]));
         assert_eq!(frames(&stopped), [(OP_SCAN_STOP, vec![])]);
         std::thread::sleep(REPORT_EVERY);

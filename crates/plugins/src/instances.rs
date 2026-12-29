@@ -1710,7 +1710,15 @@ mod tests {
                 assert_eq!(stray, [], "{name}");
                 context.instances.switch(context, name, true);
                 assert_eq!(context.instances.running(), names, "{name}");
-                assert_eq!(settled(context), before, "{name}");
+                // Some of it is set by threads of the plugins, which are not waited for.
+                let back = (0..200).any(|_| {
+                    let back = settled(context) == before;
+                    if !back {
+                        std::thread::sleep(Duration::from_millis(50));
+                    }
+                    back
+                });
+                assert!(back, "{name}: {:?} is not {before:?}", settled(context));
             }
             context.instances.stop_all(context);
             assert_eq!(registrations(context), []);

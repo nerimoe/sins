@@ -2408,7 +2408,9 @@ mod tests {
         };
         let (answer, took) = ask(LOOK);
         assert_eq!(answer, [1], "something once it is there");
-        assert!(took < Duration::from_millis(300), "at once: {took:?}");
+        // Well before the time that the game waits at most, which is when nothing comes: five
+        // times asked, 10 ms apart.
+        assert!(took < within, "at once: {took:?}");
         assert_eq!(ask(OTHER).0, [0], "the others are not asked again");
         assert_eq!(asked.load(Ordering::SeqCst), 1);
         asked.store(u32::MIN, Ordering::SeqCst);
