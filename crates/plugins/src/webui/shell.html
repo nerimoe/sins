@@ -3,9 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>srs</title>
+<title>sins</title>
 <link rel="icon" href="data:,">
-<link rel="stylesheet" href="/ui/srs.css">
+<link rel="stylesheet" href="/ui/sins.css">
 <style>
   /* The side is as the page is, with no line between them. */
   body { block-size: 100dvh; display: flex; overflow: hidden; }
@@ -68,7 +68,7 @@
 <aside class="side" id="side">
   <div class="top">
     <button class="round" id="fold" type="button" aria-controls="side"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18v2H3V6zm0 5h18v2H3v-2zm0 5h18v2H3v-2z"/></svg></button>
-    <span class="brand">srs</span>
+    <span class="brand">sins</span>
   </div>
   <nav id="nav"><ul id="tabs"></ul></nav>
   <div class="foot">
@@ -85,15 +85,15 @@
       <select id="lang"><option value="en">English</option><option value="zh">中文</option><option value="ja">日本語</option></select>
     </div>
   </div>
-  <iframe id="page" title="srs"></iframe>
+  <iframe id="page" title="sins"></iframe>
 </div>
 <script type="module">
-import { bus, declared, el, onLang, pickLang, say, words } from "/ui/srs.js";
+import { bus, declared, el, onLang, pickLang, say, words } from "/ui/sins.js";
 
 const t = words({
   pages: ["Pages", "页面", "ページ"],
   language: ["Language", "语言", "言語"],
-  lost: ["Not connected to srs", "未连接到 srs", "srs に接続していません"],
+  lost: ["Not connected to sins", "未连接到 sins", "sins に接続していません"],
   fold: ["Show or hide the names", "收起或展开侧边栏", "サイドバーを開閉"],
   version: ["Version", "版本", "バージョン"],
   game: ["Game", "游戏", "ゲーム"],
@@ -101,7 +101,7 @@ const t = words({
 const $ = (id) => document.getElementById(id);
 // A page that names no picture gets this one.
 const PLAIN = "M20.5 11H19V7c0-1.1-.9-2-2-2h-4V3.5C13 2.12 11.88 1 10.5 1S8 2.12 8 3.5V5H4c-1.1 0-1.99.9-1.99 2v3.8H3.5c1.49 0 2.7 1.21 2.7 2.7s-1.21 2.7-2.7 2.7H2V20c0 1.1.9 2 2 2h3.8v-1.5c0-1.49 1.21-2.7 2.7-2.7 1.49 0 2.7 1.21 2.7 2.7V22H17c1.1 0 2-.9 2-2v-4h1.5c1.38 0 2.5-1.12 2.5-2.5S21.88 11 20.5 11z";
-const FOLDED = "srs.side";
+const FOLDED = "sins.side";
 let pages = [];
 let shown = null;
 
@@ -126,7 +126,7 @@ function draw() {
     "aria-current": p === page ? "page" : null,
   }, icon(p.icon), el("span", { class: "name" }, name(p))))));
   $("title").textContent = $("page").title = name(page);
-  document.title = `${name(page)} - srs`;
+  document.title = `${name(page)} - sins`;
   if (shown !== page.path) {
     shown = page.path;
     // Not one more step to go back from.
@@ -146,20 +146,20 @@ function fold(narrow) {
 
 function facts() {
   const text = (id) => bus.state(id).value?.text ?? "";
-  $("version").textContent = text("srs.version") || "–";
-  $("game").textContent = `${text("srs.game_id")} ${text("srs.game_version")}`.trim() || "–";
+  $("version").textContent = text("sins.version") || "–";
+  $("game").textContent = `${text("sins.game_id")} ${text("sins.game_version")}`.trim() || "–";
 }
 
 bus.watch("webui.pages", (state) => {
   // A path of this server, not of another one.
   const now = declared(state).filter((p) => p.place !== "settings" && /^\/(?!\/)/.test(p.path));
-  // While srs is away, what was there stays.
+  // While sins is away, what was there stays.
   if (now.length) {
     pages = now;
     draw();
   }
 });
-for (const id of ["srs.version", "srs.game_id", "srs.game_version"]) bus.watch(id, facts);
+for (const id of ["sins.version", "sins.game_id", "sins.game_version"]) bus.watch(id, facts);
 addEventListener("hashchange", draw);
 bus.onStatus(status);
 onLang((l) => {

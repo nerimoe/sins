@@ -1,6 +1,6 @@
-# srs 架构演进历史
+# sins 架构演进历史
 
-本文档记录 `segatools-rs` (`srs`) 从初版纯 Rust 街机加载器演进到当前全插件化架构的设计动机、关键取舍与里程碑。当前架构请直接阅读 [docs/ARCHITECTURE.md](./ARCHITECTURE.md)。
+本文档记录 `sins`（sins is not segatools，0.5.0 及以前名为 `srs`，即 `segatools-rs`）从初版纯 Rust 街机加载器演进到当前全插件化架构的设计动机、关键取舍与里程碑。当前架构请直接阅读 [docs/ARCHITECTURE.md](./ARCHITECTURE.md)。
 
 ## 1. 推动重构的原始需求
 
@@ -14,7 +14,7 @@
 
 ## 2. 关键取舍与反过度设计
 
-`srs` 是随游戏进程启动与退出的低延迟运行时，而非长期运行的热重载容器。在演进过程中刻意排除了以下设计：
+`sins` 是随游戏进程启动与退出的低延迟运行时，而非长期运行的热重载容器。在演进过程中刻意排除了以下设计：
 
 - **不引入四阶段钩子（`Pre / Replace / Default / Post`）**：统一为单条有序 `Hook` 链，回调仅返回 `Flow::Continue` 或 `Flow::Stop`，内置默认实现自然排在链尾。
 - **不引入手写数字优先级**：避免第三方插件互相攀比优先级数字；改由 `PluginOrder` 按加载来源与目录顺序确定性排序。
@@ -27,9 +27,9 @@
 | **初版与兼容层** | `7b2ddb0`, `132b6b0` | 以纯 Rust 实现街机加载器起步；将传统 `aimeio.dll` / `mai2io.dll` 封装为 `legacy` 加载器插件接入总线。 |
 | **三原语与单链 Hook** | `919a714`, `709055e`, `d6a723d` | 将插件总线收敛为 `State / Hook / Event` 三原语，新增 `net`/`launch`/`auto` 与示例插件；移除冗余的 `is_default` / `*_default` 双轨钩子 API；引入 `PluginOrder` 将运行时优先级与拓扑启动顺序解耦。 |
 | **单轮平铺拓扑** | `12c2575` | 拆散单体 `builtin` 共享句柄与两阶段启动特判；将 `auto`、`config`、`devices` 与 7 个内置硬件插件拆为独立平权插件，统一纳入单轮 `start_in_order` 拓扑。 |
-| **纯服务化配置与默认捕获** | `6f2c27f`, `798d8aa`, `94ee7d5` | 移除隐式可选依赖，所有配置查询完全收口到 `Service("config")`；通过 `auto` 的默认捕获钩子与 `Config::hidden()`，统一处理内置与外部插件的缺失默认项并无损写回 `srs.toml`。 |
-| **协议编解码迁入 `srs.exe`** | `b2cfb99`, `3a231e4` | 将 `devices` 更名为 `emulate` 并将设备配置统一到 `[plugin.emulate.*]`；把 `nfc`、`led15070`、`vfd`、`io4` 的线协议帧编解码从 `srs_hook.dll` 迁入 `srs.exe`，由 `emulate` 通过 `RawDevice` `claim` 默认挂载，`srs_hook.dll` 彻底收敛为纯原始 Win32 I/O 代理。 |
-| **ABI v4：登记即发令牌** | `0714d84` | 移除 `plugin!` 静态清单宏、`srs_plugin_info` 以及 `on_init` 中的字符串服务注册/查找；统一为 `srs_plugin_register(reg)` 登记并颁发令牌、`on_init` 仅认令牌的强隔离模型，从接口层面根除“调用了服务却忘记在清单声明”的隐式依赖问题。 |
-| **ABI v5：版本校验与故障隔离** | — | ABI v4 期间函数表曾多次改变布局而未提升版本；v5 起插件导出 `srs_plugin_abi` 并要求完全一致。SDK 边界捕获 panic；`config` 新增 `Hook("keys")`，替换配置源后对 `devices` 与游戏进程内的平台钩子同样生效。 |
-| **ABI v6：生命周期与配置下发** | — | 插件的所有注册归属于插件自身，可随时干净停止并重新启动；SDK 提供可停止的线程与 `on_stop`。依赖变为响应式，`Ctx::when` 取代可选依赖；修改 `srs.toml` 即时生效。插件改为实现 `Plugin` trait：设置声明为结构体，由宿主检查后传入；可替换的 `Service("config")` 与服务令牌移除，同一插件可开多份。`Host` 更名为 `Ctx`：它代表当前作用域，而不是唯一的宿主。 |
+| **纯服务化配置与默认捕获** | `6f2c27f`, `798d8aa`, `94ee7d5` | 移除隐式可选依赖，所有配置查询完全收口到 `Service("config")`；通过 `auto` 的默认捕获钩子与 `Config::hidden()`，统一处理内置与外部插件的缺失默认项并无损写回 `sins.toml`。 |
+| **协议编解码迁入 `sins.exe`** | `b2cfb99`, `3a231e4` | 将 `devices` 更名为 `emulate` 并将设备配置统一到 `[plugin.emulate.*]`；把 `nfc`、`led15070`、`vfd`、`io4` 的线协议帧编解码从 `sins_hook.dll` 迁入 `sins.exe`，由 `emulate` 通过 `RawDevice` `claim` 默认挂载，`sins_hook.dll` 彻底收敛为纯原始 Win32 I/O 代理。 |
+| **ABI v4：登记即发令牌** | `0714d84` | 移除 `plugin!` 静态清单宏、`sins_plugin_info` 以及 `on_init` 中的字符串服务注册/查找；统一为 `sins_plugin_register(reg)` 登记并颁发令牌、`on_init` 仅认令牌的强隔离模型，从接口层面根除“调用了服务却忘记在清单声明”的隐式依赖问题。 |
+| **ABI v5：版本校验与故障隔离** | — | ABI v4 期间函数表曾多次改变布局而未提升版本；v5 起插件导出 `sins_plugin_abi` 并要求完全一致。SDK 边界捕获 panic；`config` 新增 `Hook("keys")`，替换配置源后对 `devices` 与游戏进程内的平台钩子同样生效。 |
+| **ABI v6：生命周期与配置下发** | — | 插件的所有注册归属于插件自身，可随时干净停止并重新启动；SDK 提供可停止的线程与 `on_stop`。依赖变为响应式，`Ctx::when` 取代可选依赖；修改 `sins.toml` 即时生效。插件改为实现 `Plugin` trait：设置声明为结构体，由宿主检查后传入；可替换的 `Service("config")` 与服务令牌移除，同一插件可开多份。`Host` 更名为 `Ctx`：它代表当前作用域，而不是唯一的宿主。 |
 | **四层与显式复用器** | — | 恢复“描述设备 → 帧解析 → 处理器”的拆分（`9e3688d` 曾拆开，`187433e` 合并），并把原本藏在帧解析里的命令通道独立成复用器插件 `mux.*`。核心不再认识“命令”，`CommandChannel` 与 `nfc` 的 `detect` / `transact` 移除；`emulate.*` 成为与第三方平级的处理器。核心只新增独占：什么都没抢到的插件停下待命。 |

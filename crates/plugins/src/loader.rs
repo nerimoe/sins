@@ -14,10 +14,10 @@ use windows_sys::Win32::System::LibraryLoader::{
 };
 
 use bus::{Bus, PluginOrder};
-use srs_plugin::abi::{Api, Handle, InitFn, RegisterFn, Str, E_FAIL};
-use srs_plugin::interface::{self, CInterface};
-use srs_plugin::plugin::register;
-use srs_plugin::Registrar;
+use sins_plugin::abi::{Api, Handle, InitFn, RegisterFn, Str, E_FAIL};
+use sins_plugin::interface::{self, CInterface};
+use sins_plugin::plugin::register;
+use sins_plugin::Registrar;
 use winhook::dprintf;
 use winhook::toml::TomlDoc;
 
@@ -31,8 +31,8 @@ use crate::{
     patch, pcbid, real, relay, system, system_info, update, vfs, webui, windows,
 };
 
-/// What a DLL exports that is a plugin of srs.
-pub const REGISTER: &str = "srs_plugin_register";
+/// What a DLL exports that is a plugin of sins.
+pub const REGISTER: &str = "sins_plugin_register";
 
 /// A loaded plugin DLL. Never unloaded: it may have threads running, or callbacks in flight.
 pub struct Library(HMODULE);
@@ -79,12 +79,12 @@ impl Library {
     }
 }
 
-/// Where the copies of [`Library::load_copy`] are, for this srs. Those of earlier ones are removed,
+/// Where the copies of [`Library::load_copy`] are, for this sins. Those of earlier ones are removed,
 /// as far as they are not in use.
 fn copies() -> PathBuf {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
-        let all = std::env::temp_dir().join("srs-plugins");
+        let all = std::env::temp_dir().join("sins-plugins");
         let stale = std::time::Duration::from_secs(60);
         for old in std::fs::read_dir(&all).into_iter().flatten().flatten() {
             let expired = old
@@ -100,7 +100,7 @@ fn copies() -> PathBuf {
     .clone()
 }
 
-/// A table of the functions of srs that the plugin DLL `file` lists in what it exports, in the
+/// A table of the functions of sins that the plugin DLL `file` lists in what it exports, in the
 /// order of its list. `Err` says why it cannot have them, for the user. All of this is read from
 /// the file, so that nothing of a DLL runs that uses a function that is not there, or that is
 /// another than it takes it for.
@@ -108,7 +108,7 @@ pub fn fits(file: &[u8]) -> Result<Vec<usize>, String> {
     let said = exported(file, interface::EXPORT).and_then(CInterface::read);
     let Some(said) = said else {
         return Err("it does not say what it is in what it exports, as plugins made for an \
-                    earlier srs do not: it needs to be updated"
+                    earlier sins do not: it needs to be updated"
             .into());
     };
     let list = exported(file, interface::FUNCTIONS_EXPORT).and_then(|at| said.read_functions(at));
@@ -119,7 +119,7 @@ pub fn fits(file: &[u8]) -> Result<Vec<usize>, String> {
             (name, version) => format!("it is {name} {version}, which does"),
         };
         return Err(format!(
-            "{what} not say which functions of srs it uses, as plugins made for an earlier srs \
+            "{what} not say which functions of sins it uses, as plugins made for an earlier sins \
              do not: it needs to be updated"
         ));
     };
@@ -134,7 +134,7 @@ fn register_dll(path: &Path, reg: *mut Handle) -> Result<(), String> {
     if !matches!(inspect(&file), Dll::Exports { native: true, .. }) {
         return Err("it is not a 64-bit DLL".into());
     }
-    // Never freed: the DLL is never unloaded, and has it for as long as srs runs.
+    // Never freed: the DLL is never unloaded, and has it for as long as sins runs.
     let api = Vec::leak(fits(&file)?).as_ptr().cast::<Api>();
     let lib = Library::load_copy(path)?;
     let register = unsafe { lib.symbol::<RegisterFn>(REGISTER) }.ok_or("it has no register")?;
@@ -144,9 +144,9 @@ fn register_dll(path: &Path, reg: *mut Handle) -> Result<(), String> {
     }
 }
 
-/// What srs itself makes of `file`: the plugin that registers, if the file is a plugin DLL of srs
-/// (it exports [`REGISTER`]) for the functions that this srs has. Else the file is back, for the
-/// loaders, with why srs does not load it if it is such a DLL. srs knows the plugins that are
+/// What sins itself makes of `file`: the plugin that registers, if the file is a plugin DLL of sins
+/// (it exports [`REGISTER`]) for the functions that this sins has. Else the file is back, for the
+/// loaders, with why sins does not load it if it is such a DLL. sins knows the plugins that are
 /// made for it as it is; of everything else, a loader may know what to do.
 pub fn own(mut file: Unknown) -> Result<Spec, Box<Unknown>> {
     if !file.exports.iter().any(|export| export == REGISTER) {
@@ -162,8 +162,8 @@ pub fn own(mut file: Unknown) -> Result<Spec, Box<Unknown>> {
 }
 
 /// What the plugin DLL at `path` registers, from a copy that is loaded but not started: also for
-/// a new version of a DLL, before it takes the place of the old one (`srs.exe --check-plugin`).
-/// Nothing of a DLL that is not for the functions of this srs is loaded.
+/// a new version of a DLL, before it takes the place of the old one (`sins.exe --check-plugin`).
+/// Nothing of a DLL that is not for the functions of this sins is loaded.
 pub fn register_copy(path: &Path, order: PluginOrder) -> Result<Spec, String> {
     crate::host::bind();
     own(look(path.to_path_buf(), order)?).map_err(|file| file.why().to_string())
@@ -185,12 +185,12 @@ pub struct Source {
     pub stamp: Stamp,
 }
 
-/// DLLs that have been replaced for the next start of srs, as they are now: until then, the
+/// DLLs that have been replaced for the next start of sins, as they are now: until then, the
 /// plugins from them go on as they are, instead of starting again from the new one.
 static DEFERRED: Mutex<Vec<(PathBuf, Stamp)>> = Mutex::new(Vec::new());
 
-/// The DLL at `path` is about to be replaced by one with `stamp`, for the next start of srs. Say so
-/// before replacing it, so that srs never starts the new one before then.
+/// The DLL at `path` is about to be replaced by one with `stamp`, for the next start of sins. Say so
+/// before replacing it, so that sins never starts the new one before then.
 pub fn defer(path: &Path, stamp: Stamp) {
     let mut deferred = DEFERRED.lock().unwrap();
     deferred.retain(|(p, _)| p != path);
@@ -202,12 +202,12 @@ pub fn undefer(path: &Path) {
     DEFERRED.lock().unwrap().retain(|(p, _)| p != path);
 }
 
-/// Whether the DLL at `path`, as it is at `stamp`, is for the next start of srs.
+/// Whether the DLL at `path`, as it is at `stamp`, is for the next start of sins.
 pub fn deferred(path: &Path, stamp: Stamp) -> bool {
     DEFERRED.lock().unwrap().iter().any(|(p, s)| p == path && *s == stamp)
 }
 
-/// A file of the plugins folder. srs makes plugins of the DLLs that are made for it ([`own`]),
+/// A file of the plugins folder. sins makes plugins of the DLLs that are made for it ([`own`]),
 /// and loaders are asked about all others.
 #[derive(Clone)]
 pub struct Unknown {
@@ -216,10 +216,10 @@ pub struct Unknown {
     stamp: Stamp,
     exports: Vec<String>,
     order: PluginOrder,
-    /// For a plugin DLL of srs that srs does not load, why not.
+    /// For a plugin DLL of sins that sins does not load, why not.
     why: Option<String>,
     /// What it says of itself in what it exports, if it is a DLL that does
-    /// ([`srs_plugin::interface`]): srs reads that without running anything of it.
+    /// ([`sins_plugin::interface`]): sins reads that without running anything of it.
     said: Option<CInterface>,
     /// The loaders that have been asked about it, each as the plugin that it runs as.
     asked: Vec<usize>,
@@ -233,7 +233,7 @@ impl Unknown {
         Self { path, stamp, exports, order, why: None, said: None, asked: Vec::new() }
     }
 
-    /// A plugin of srs that no loader takes, which says this of itself in its file.
+    /// A plugin of sins that no loader takes, which says this of itself in its file.
     #[cfg(test)]
     pub fn plugin_for_test(path: impl Into<PathBuf>, said: CInterface) -> Self {
         let why = Some("it is for another interface".to_string());
@@ -297,12 +297,12 @@ impl Unknown {
     }
 }
 
-/// What is made of a file of the plugins folder, by srs or by a loader.
+/// What is made of a file of the plugins folder, by sins or by a loader.
 pub enum Made {
     Plugin(Box<Spec>),
     /// A loader knows the file and makes nothing of it on purpose: nobody else is asked.
     Nothing,
-    /// Nothing is made of it here, and others may know what to do with it. srs says why it does
+    /// Nothing is made of it here, and others may know what to do with it. sins says why it does
     /// not load a plugin DLL of its own.
     Left(Option<String>),
 }
@@ -344,12 +344,12 @@ pub(crate) unsafe extern "C" fn add_plugin(
 fn spec_from_state(order: PluginOrder, file: String, state: Registered) -> Result<Spec, String> {
     let (init, init_data) = state.init.ok_or("it has no init")?;
     let said = manifest::read(&state.manifest)?;
-    if parse_version(&said.min_srs) > crate::host::SRS_VERSION {
-        return Err(format!("it needs srs {} or newer", said.min_srs));
+    if parse_version(&said.min_sins) > crate::host::SINS_VERSION {
+        return Err(format!("it needs sins {} or newer", said.min_sins));
     }
     let file = if file.is_empty() { said.name.clone() } else { file };
     for key in &said.unknown {
-        dprintf!("Plugins: {file} says '{key}' of itself, which this srs does not know\n");
+        dprintf!("Plugins: {file} says '{key}' of itself, which this sins does not know\n");
     }
     Ok(Spec {
         order,
@@ -358,7 +358,7 @@ fn spec_from_state(order: PluginOrder, file: String, state: Registered) -> Resul
         copy_of: None,
         settings: said.settings.into(),
         version: said.version,
-        min_srs: said.min_srs,
+        min_sins: said.min_sins,
         provides: said.provides,
         uses: said.uses,
         resident: said.resident,
@@ -407,7 +407,7 @@ fn said(file: &[u8]) -> Option<CInterface> {
 }
 
 /// `spec` with what the DLL says of itself in what it exports: its name, its version and where
-/// its updates are. srs reads them there without running anything of the DLL, so that is where
+/// its updates are. sins reads them there without running anything of the DLL, so that is where
 /// they are said; what it registers may say them too, and then the same.
 fn identified(mut spec: Spec, said: &CInterface) -> Result<Spec, String> {
     if said.name().is_empty() {
@@ -452,7 +452,7 @@ pub(crate) fn made_of(
     let spec = spec_from_state(file.order, file_name(&file.path), state);
     let spec = spec.and_then(|spec| match &file.said {
         Some(said) => identified(spec, said),
-        // Where updates are counts as the file says it, which srs reads without running it.
+        // Where updates are counts as the file says it, which sins reads without running it.
         None => Ok(Spec { update_url: String::new(), ..spec }),
     });
     match spec {
@@ -527,9 +527,9 @@ pub(crate) fn objection_by(plugin: &Spec, doc: &TomlDoc) -> Option<String> {
     if !valid {
         return Some(format!("'{}' is not a valid name", plugin.name));
     }
-    // `[srs.*]` are the settings of srs itself.
+    // `[sins.*]` are the settings of sins itself.
     if plugin.order.external && config::is_core(&plugin.name) {
-        return Some(format!("the name '{}' belongs to srs itself", plugin.name));
+        return Some(format!("the name '{}' belongs to sins itself", plugin.name));
     }
     if !enabled(plugin, doc) {
         return Some(DISABLED.into());
@@ -567,7 +567,7 @@ pub fn look(path: PathBuf, order: PluginOrder) -> std::result::Result<Unknown, S
     Ok(Unknown { path, stamp, exports, order, why: None, said, asked: Vec::new() })
 }
 
-/// The files of the plugins folder as they were when srs looked at them, and those among them
+/// The files of the plugins folder as they were when sins looked at them, and those among them
 /// that were no use as they were, which may have been half written.
 #[derive(Default)]
 pub struct Seen {
@@ -575,7 +575,7 @@ pub struct Seen {
     pub useless: BTreeSet<PathBuf>,
 }
 
-/// Looks at everything in the plugins folder, which has `files`: the plugins that srs makes of
+/// Looks at everything in the plugins folder, which has `files`: the plugins that sins makes of
 /// them itself, and the files that loaders may know.
 fn scan(files: &[PathBuf]) -> (Vec<Spec>, Vec<Unknown>, Seen) {
     let (mut plugins, mut unknown, mut seen) = (Vec::new(), Vec::new(), Seen::default());
@@ -593,12 +593,12 @@ fn scan(files: &[PathBuf]) -> (Vec<Spec>, Vec<Unknown>, Seen) {
     (plugins, unknown, seen)
 }
 
-/// The plugins that are part of srs, in no particular order: what starts when is only a matter of the
+/// The plugins that are part of sins, in no particular order: what starts when is only a matter of the
 /// services they use.
 fn builtin() -> impl Iterator<Item = fn(&mut Registrar<'_>)> {
     let all: [&[fn(&mut Registrar<'_>)]; 11] = [
         &[
-            register::<core::Srs>,
+            register::<core::Sins>,
             register::<auto::Auto>,
             register::<update::Updater>,
             register::<patch::Patch>,
@@ -633,7 +633,7 @@ fn builtin() -> impl Iterator<Item = fn(&mut Registrar<'_>)> {
     all.into_iter().flatten().copied()
 }
 
-/// srs, as far as plugins are concerned.
+/// sins, as far as plugins are concerned.
 #[derive(Clone, Copy)]
 pub struct Host {
     context: &'static Context,
@@ -651,7 +651,7 @@ impl Host {
             Box::leak(Box::new(Context::new(bus, Arc::new(TomlDoc::default()))));
         let settled_bridge = Arc::clone(bridge);
         context.set_on_settled(move |ctx| {
-            let lang = config::language(&ctx.doc().get_str("srs.language", ""));
+            let lang = config::language(&ctx.doc().get_str("sins.language", ""));
             settled_bridge.settings_unused(&ctx.instances.unused(ctx));
             settled_bridge.settings_dropped(&ctx.instances.dropped(ctx));
             settled_bridge.settings_declared(&ctx.instances.declared(lang));
@@ -701,10 +701,10 @@ impl Host {
         self.bridge.file_written(path);
     }
 
-    /// What a process with the hook gets: the settings of `srs`, and what plugins say of the
+    /// What a process with the hook gets: the settings of `sins`, and what plugins say of the
     /// cabinet, such as its DIP switches.
     pub fn hook_settings(&self) -> TomlDoc {
-        let values = self.context.instances.settings_of(self.context, "srs").unwrap_or_default();
+        let values = self.context.instances.settings_of(self.context, "sins").unwrap_or_default();
         TomlDoc::from_entries(self.bridge.hook_settings(values))
     }
 
@@ -715,7 +715,7 @@ impl Host {
         let context = self.context;
         // Whoever waits for plugins, such as the game, waits for all of them.
         let _changing = context.changing();
-        let folder = self.bridge.plugins_dir(&self.doc().get_str("srs.plugins", ""));
+        let folder = self.bridge.plugins_dir(&self.doc().get_str("sins.plugins", ""));
         let folder = std::path::absolute(&folder).unwrap_or(folder);
         dprintf!("Plugins: looking in {}\n", folder.display());
         // As it is before any plugin runs: what comes later is taken when it comes.
@@ -728,7 +728,7 @@ impl Host {
             };
             plugins.push(spec);
         }
-        // Like `srs`, more than a plugin of its own: it can see and change the settings of all.
+        // Like `sins`, more than a plugin of its own: it can see and change the settings of all.
         let position = plugins.len();
         let config = self.config;
         plugins.push(webui::settings_page(PluginOrder::builtin(0, position), move |request| {
@@ -758,7 +758,7 @@ impl Host {
         instances::watch(context, self.config.to_path_buf(), folder, seen);
     }
 
-    /// Lets plugins clean up before srs exits.
+    /// Lets plugins clean up before sins exits.
     pub fn stop(&self) {
         self.context.instances.stop_all(self.context);
     }
@@ -780,20 +780,20 @@ mod tests {
         })
     }
 
-    /// A plugin says from which srs on it runs, and one that is for a later srs is not taken:
+    /// A plugin says from which sins on it runs, and one that is for a later sins is not taken:
     /// like a DLL that uses a function that is not there, it may come back as an update.
     #[test]
-    fn a_plugin_that_needs_a_later_srs_is_not_taken() {
+    fn a_plugin_that_needs_a_later_sins_is_not_taken() {
         crate::host::bind();
-        let registered = |min_srs: &str| {
+        let registered = |min_sins: &str| {
             collect_registration(PluginOrder::external(0, 0), "x.dll".into(), |reg| {
                 let mut reg = unsafe { Registrar::from_raw(reg) };
-                reg.name("x").min_srs(min_srs);
+                reg.name("x").min_sins(min_sins);
                 reg.on_init(|_| Ok(()));
                 reg.finish()
             })
         };
-        assert_eq!(registered("99.0.0").err().as_deref(), Some("it needs srs 99.0.0 or newer"));
+        assert_eq!(registered("99.0.0").err().as_deref(), Some("it needs sins 99.0.0 or newer"));
         assert_eq!(registered(env!("CARGO_PKG_VERSION")).map(|spec| spec.name), Ok("x".into()));
         assert!(registered("").is_ok());
     }

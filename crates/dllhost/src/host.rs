@@ -1,8 +1,8 @@
-//! The process that hosts a DLL for srs, which srs starts as
+//! The process that hosts a DLL for sins, which sins starts as
 //! `rundll32 <hook>,DllHost <pipe name> <DLL path>`, which calls `DllHostW` of the hook with
 //! the rest of the command line with the hook of the kind of the DLL. It
-//! makes two pipes: on `<name>.calls` srs calls and it answers, on `<name>.events` it sends what
-//! callbacks deliver. When srs is gone, so is it.
+//! makes two pipes: on `<name>.calls` sins calls and it answers, on `<name>.events` it sends what
+//! callbacks deliver. When sins is gone, so is it.
 
 use std::path::Path;
 use std::ptr;
@@ -34,14 +34,14 @@ fn listen(base: &str, which: &str, access: u32) -> Option<HANDLE> {
     (pipe != INVALID_HANDLE_VALUE).then_some(pipe)
 }
 
-/// Waits for srs to connect.
+/// Waits for sins to connect.
 fn accept(pipe: HANDLE) -> bool {
     unsafe {
         ConnectNamedPipe(pipe, ptr::null_mut()) != 0 || GetLastError() == ERROR_PIPE_CONNECTED
     }
 }
 
-/// Serves srs until it is gone, then ends the process. `args` is what follows the entry point on
+/// Serves sins until it is gone, then ends the process. `args` is what follows the entry point on
 /// the command line of rundll32.
 pub fn serve(args: &str) -> ! {
     let _ = run(args);

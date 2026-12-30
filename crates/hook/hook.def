@@ -1,4 +1,4 @@
-LIBRARY srs_hook
+LIBRARY sins_hook
 
 EXPORTS
     DllHostW

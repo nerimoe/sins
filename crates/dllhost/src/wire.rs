@@ -1,4 +1,4 @@
-//! What goes over the pipes between srs and a host: a call and its answer on one pipe, what
+//! What goes over the pipes between sins and a host: a call and its answer on one pipe, what
 //! callbacks deliver on another. One message each; numbers are little endian.
 //!
 //! - Hello, from the host once the DLL is loaded: `ok: u8`, then why not, as text.
@@ -36,14 +36,14 @@ impl Owned {
 
 /// A call as the host has it.
 pub struct Call {
-    /// The thread of srs that calls runs raised: it is on the game's path, and the host, which
+    /// The thread of sins that calls runs raised: it is on the game's path, and the host, which
     /// runs the call for it, is then, too.
     pub raised: bool,
     pub name: String,
     pub args: Vec<Owned>,
 }
 
-/// For srs, which calls.
+/// For sins, which calls.
 #[cfg_attr(target_pointer_width = "32", allow(dead_code))]
 pub fn call(raised: bool, name: &str, args: &[Arg<'_>]) -> Vec<u8> {
     let mut out = Vec::with_capacity(64);

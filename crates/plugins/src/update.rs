@@ -1,15 +1,15 @@
 //! Built-in `update` plugin (`provides = ["update"]`, config section `[update]`).
 //!
-//! In the background after startup, it checks `srs.exe` (manifest at `[update] url`) and each plugin
-//! DLL that says where its updates are (`Plugin::UPDATE_URL`, `SRS_PLUGIN_UPDATE_URL`), all the same
+//! In the background after startup, it checks `sins.exe` (manifest at `[update] url`) and each plugin
+//! DLL that says where its updates are (`Plugin::UPDATE_URL`, `SINS_PLUGIN_UPDATE_URL`), all the same
 //! way: fetches the JSON update manifest, compares versions (plus commit/hash for rolling
 //! pre-release manifests), downloads the new file, verifies its SHA-256 digest and x64 PE header,
 //! for a plugin also the name it registers with (from a copy that is loaded but not started), and
 //! swaps it into place so the next launch uses it. For a
-//! plugin that is the DLL in the plugins folder; srs runs a copy of it, which is left alone.
+//! plugin that is the DLL in the plugins folder; sins runs a copy of it, which is left alone.
 //!
-//! A plugin DLL that srs does not load, as it is for another interface of srs, is checked like
-//! the others if it says in its file where its updates are: a new version may be one for this srs.
+//! A plugin DLL that sins does not load, as it is for another interface of sins, is checked like
+//! the others if it says in its file where its updates are: a new version may be one for this sins.
 //!
 //! Any external plugin declaring `provides = ["update"]` replaces it.
 
@@ -22,10 +22,10 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::Value;
-use srs_plugin::settings::{Setting, Table};
-use srs_plugin::srs::{Srs, Updatable};
-use srs_plugin::web::{Http, Page, Response, WebUi};
-use srs_plugin::{
+use sins_plugin::settings::{Setting, Table};
+use sins_plugin::sins::{Sins, Updatable};
+use sins_plugin::web::{Http, Page, Response, WebUi};
+use sins_plugin::{
     config, text, Ctx, MergeMode, Plugin, Result, State, Stop, Subscription, Update as PluginUpdate,
 };
 use windows_sys::Win32::Networking::WinHttp::{
@@ -50,8 +50,8 @@ const MAX_MANIFEST_BYTES: usize = 64 * 1024;
 const MAX_BINARY_BYTES: usize = 64 * 1024 * 1024;
 const SELF_CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 const MAX_SELF_CHECK_OUTPUT: usize = 8 * 1024;
-/// What `[update] skip` calls srs.exe itself. No plugin can have that name.
-const SRS: &str = "srs";
+/// What `[update] skip` calls sins.exe itself. No plugin can have that name.
+const SINS: &str = "sins";
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -61,21 +61,21 @@ static UPDATE_SEQ: AtomicU32 = AtomicU32::new(1);
 config! {
     #[name(en = "Updates", zh = "自动更新", ja = "自動更新")]
     #[doc(
-        en = "Checks in the background for new versions of srs.exe and of plugins that declare an update address, then downloads and installs them. They take effect at the next start.
-              When turned off, srs never connects to check for updates.",
-        zh = "启动后在后台检查 srs.exe 和已声明更新地址的插件的新版本，下载并替换，下次启动时生效。
+        en = "Checks in the background for new versions of sins.exe and of plugins that declare an update address, then downloads and installs them. They take effect at the next start.
+              When turned off, sins never connects to check for updates.",
+        zh = "启动后在后台检查 sins.exe 和已声明更新地址的插件的新版本，下载并替换，下次启动时生效。
               关闭时不会联网检查更新。",
-        ja = "起動後にバックグラウンドで srs.exe と、更新元を宣言しているプラグインの新しいバージョンを確認し、ダウンロードして置き換えます。次回起動時に反映されます。
+        ja = "起動後にバックグラウンドで sins.exe と、更新元を宣言しているプラグインの新しいバージョンを確認し、ダウンロードして置き換えます。次回起動時に反映されます。
               オフにすると更新を確認しません。",
     )]
     pub struct Settings {
         #[name(en = "Manifest URL", zh = "更新清单地址", ja = "更新マニフェスト URL")]
         #[doc(
-            en = "The address of the update manifest (JSON) of srs.exe, such as update.json of GitHub Releases. Must be an https:// address. Empty: srs.exe is not updated; plugins are unaffected.",
-            zh = "srs.exe 更新清单（JSON）的地址，例如 GitHub Releases 中的 update.json，须为 https:// 地址。留空则不更新 srs.exe，插件不受影响。",
-            ja = "最新の srs.exe を示す JSON マニフェストの URL（GitHub Releases の update.json など）。https:// のアドレスに限ります。空欄にすると srs.exe は更新せず、プラグインは更新します。",
+            en = "The address of the update manifest (JSON) of sins.exe, such as update.json of GitHub Releases. Must be an https:// address. Empty: sins.exe is not updated; plugins are unaffected.",
+            zh = "sins.exe 更新清单（JSON）的地址，例如 GitHub Releases 中的 update.json，须为 https:// 地址。留空则不更新 sins.exe，插件不受影响。",
+            ja = "最新の sins.exe を示す JSON マニフェストの URL（GitHub Releases の update.json など）。https:// のアドレスに限ります。空欄にすると sins.exe は更新せず、プラグインは更新します。",
         )]
-        url: String = "https://github.com/nerimoe/srs/releases/latest/download/update.json",
+        url: String = "https://github.com/nerimoe/sins/releases/latest/download/update.json",
         #[name(en = "Mirror", zh = "镜像", ja = "ミラー")]
         #[doc(
             en = "A prefix added to every download address, such as the GitHub proxy https://ghproxy.net/. Must be an https:// address. Empty: direct download.",
@@ -85,16 +85,16 @@ config! {
         mirror: String = "",
         #[name(en = "Not to update", zh = "不更新", ja = "更新しない")]
         #[doc(
-            en = "Items that are not updated: srs for srs.exe, otherwise the name of a plugin.",
-            zh = "不更新的项目：srs 代表 srs.exe，其余为插件名。",
-            ja = "更新しないもの：srs は srs.exe 自身、それ以外はプラグインの名前です。",
+            en = "Items that are not updated: sins for sins.exe, otherwise the name of a plugin.",
+            zh = "不更新的项目：sins 代表 sins.exe，其余为插件名。",
+            ja = "更新しないもの：sins は sins.exe 自身、それ以外はプラグインの名前です。",
         )]
         skip: Vec<String> = [] as [&str; 0],
         #[name(en = "Manifests of plugins", zh = "插件的更新清单", ja = "プラグインの更新マニフェスト")]
         #[doc(
-            en = "The address of the update manifest of each plugin, by the name of the plugin. Every plugin that declares an update address is listed below with that address; set another one to change where its updates come from, for example its beta manifest. Must be an https:// address. The address for srs.exe is set in \"Manifest URL\".",
-            zh = "各插件的更新清单地址，键名为插件名。已声明更新地址的插件都列在下面，值是插件自身声明的地址；改成别的地址即可更换该插件的更新来源，例如改用测试版清单。须为 https:// 地址。srs.exe 的地址在“更新清单地址”中设置。",
-            ja = "各プラグインの更新マニフェストのアドレス。キーはプラグインの名前です。更新元を宣言しているプラグインは、その宣言したアドレスとともに以下に並びます。別のアドレスにすると、そのプラグインの更新元が変わります（ベータ版のマニフェストなど）。https:// のアドレスに限ります。srs.exe のものは上の url です。",
+            en = "The address of the update manifest of each plugin, by the name of the plugin. Every plugin that declares an update address is listed below with that address; set another one to change where its updates come from, for example its beta manifest. Must be an https:// address. The address for sins.exe is set in \"Manifest URL\".",
+            zh = "各插件的更新清单地址，键名为插件名。已声明更新地址的插件都列在下面，值是插件自身声明的地址；改成别的地址即可更换该插件的更新来源，例如改用测试版清单。须为 https:// 地址。sins.exe 的地址在“更新清单地址”中设置。",
+            ja = "各プラグインの更新マニフェストのアドレス。キーはプラグインの名前です。更新元を宣言しているプラグインは、その宣言したアドレスとともに以下に並びます。別のアドレスにすると、そのプラグインの更新元が変わります（ベータ版のマニフェストなど）。https:// のアドレスに限ります。sins.exe のものは上の url です。",
         )]
         urls: Table<String>,
     }
@@ -129,11 +129,11 @@ fn manifest_setting(name: &str, url: &str) -> Setting {
 
 /// Tells the user, in the config, of a setting in `urls` for each plugin that says where its
 /// updates are, so that its name and its address are there to read and to change.
-fn describe(ctx: Ctx, srs: &Srs) -> Result<Subscription> {
-    // srs says the same list again whenever plugins have settled, also after this has described.
+fn describe(ctx: Ctx, sins: &Sins) -> Result<Subscription> {
+    // sins says the same list again whenever plugins have settled, also after this has described.
     let told: Mutex<Option<Vec<(String, String)>>> = Mutex::default();
-    srs.on_updatable(move |plugins| {
-        let plugins = plugins.into_iter().filter(|p| p.name != SRS);
+    sins.on_updatable(move |plugins| {
+        let plugins = plugins.into_iter().filter(|p| p.name != SINS);
         let now: Vec<(String, String)> = plugins.map(|p| (p.name, p.url)).collect();
         let mut told = told.lock().unwrap();
         if told.as_ref() != Some(&now) {
@@ -147,24 +147,24 @@ fn describe(ctx: Ctx, srs: &Srs) -> Result<Subscription> {
 
 impl Plugin for Updater {
     const NAME: &'static str = "update";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::SRS;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::SINS;
     const PROVIDES: &'static [&'static str] = &["update"];
     type Config = Settings;
-    type Uses = Srs;
+    type Uses = Sins;
 
-    fn start(ctx: Ctx, settings: Settings, srs: Srs) -> Result<Self> {
+    fn start(ctx: Ctx, settings: Settings, sins: Sins) -> Result<Self> {
         let svc = ctx.provide("update")?;
         let key = settings.key();
-        let described = describe(ctx, &srs)?;
-        if srs.describing()? || !allowed("UPDATE") {
+        let described = describe(ctx, &sins)?;
+        if sins.describing()? || !allowed("UPDATE") {
             return Ok(Self { settings: key, _described: described });
         }
         let exe = Exe {
             manifest: key.0.clone(),
-            version: srs.version().unwrap_or_default(),
-            commit: srs.commit().unwrap_or_default(),
+            version: sins.version().unwrap_or_default(),
+            commit: sins.commit().unwrap_or_default(),
         };
-        let lang = srs.language().unwrap_or_default();
+        let lang = sins.language().unwrap_or_default();
         let cancel = Arc::new(Cancel::new());
         let worker_cancel = Arc::clone(&cancel);
         let (mirror, skip, urls) = (key.1.clone(), key.2.clone(), key.3.clone());
@@ -204,7 +204,7 @@ impl Plugin for Updater {
             let said: Mutex<BTreeMap<String, String>> = Mutex::default();
             loop {
                 let exe = std::env::current_exe().ok().map(|path| (exe.clone(), path));
-                let plugins = srs.updatable().unwrap_or_default();
+                let plugins = sins.updatable().unwrap_or_default();
                 let all = targets(exe.clone(), plugins.clone(), &[], &urls);
                 let wanted = targets(exe, plugins, &skip, &urls);
                 if only.is_none() {
@@ -238,8 +238,8 @@ impl Plugin for Updater {
                             dprintf!("Update: {}\n", staged_message(&target.name, &version, &lang));
                             board.set(&target.name, "ready", &version);
                         }
-                        // No version for this srs is there yet: it is checked again when
-                        // srs starts again, or when the user asks.
+                        // No version for this sins is there yet: it is checked again when
+                        // sins starts again, or when the user asks.
                         Ok(None) if target.unused => {
                             let said = unused_message(&target.name, &target.version, &lang);
                             dprintf!("Update: {said}\n");
@@ -323,7 +323,7 @@ enum Wake {
 /// What the page shows, as the state `items`: a line `<name>\t<version>\t<state>\t<note>` for
 /// each thing that could be updated. The state is `waiting`, `checking`, `latest`, `ready` (the
 /// note is the new version, there from the next start), `failed` (the note says why), `unused` (a
-/// plugin that is not for this srs, and of which there is no later version) or `off`.
+/// plugin that is not for this sins, and of which there is no later version) or `off`.
 struct Board {
     items: Mutex<Vec<[String; 4]>>,
     /// Not there in tests.
@@ -396,7 +396,7 @@ impl Board {
 }
 
 fn allowed(name: &str) -> bool {
-    std::env::var(format!("SRS_{name}"))
+    std::env::var(format!("SINS_{name}"))
         .map(|v| !matches!(v.to_ascii_lowercase().as_str(), "0" | "false" | "no"))
         .unwrap_or(true)
 }
@@ -422,16 +422,16 @@ fn latest_message(name: &str, version: &str, lang: &str) -> String {
 fn unused_message(name: &str, version: &str, lang: &str) -> String {
     text!(
         lang,
-        en = "{name} {version} is not for this version of srs, and no version of it that is for it is there yet",
-        zh = "{name} {version} 不适用于此版本的 srs，目前还没有适用的版本",
-        ja = "{name} {version} はこのバージョンの srs では使えず、使えるバージョンもまだありません",
+        en = "{name} {version} is not for this version of sins, and no version of it that is for it is there yet",
+        zh = "{name} {version} 不适用于此版本的 sins，目前还没有适用的版本",
+        ja = "{name} {version} はこのバージョンの sins では使えず、使えるバージョンもまだありません",
     )
 }
 
-/// What srs knows of itself for an update.
+/// What sins knows of itself for an update.
 #[derive(Clone)]
 struct Exe {
-    /// Empty if srs.exe is not to be updated.
+    /// Empty if sins.exe is not to be updated.
     manifest: String,
     version: String,
     commit: String,
@@ -440,7 +440,7 @@ struct Exe {
 /// What an update is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
-    /// srs.exe.
+    /// sins.exe.
     Exe,
     /// A plugin DLL, which says what it is when it registers.
     Plugin,
@@ -460,21 +460,21 @@ impl Kind {
 /// Something to update.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Target {
-    /// `srs`, or the name of the plugin.
+    /// `sins`, or the name of the plugin.
     name: String,
     kind: Kind,
-    /// The file to replace: srs.exe, or the DLL in the plugins folder.
+    /// The file to replace: sins.exe, or the DLL in the plugins folder.
     path: PathBuf,
     manifest: String,
     /// As it says itself.
     version: String,
     /// Empty if not known.
     commit: String,
-    /// A plugin that srs does not load as it is, see [`Updatable::unused`].
+    /// A plugin that sins does not load as it is, see [`Updatable::unused`].
     unused: bool,
 }
 
-/// What to check for updates: srs.exe if it has a manifest, then the plugins, except for those
+/// What to check for updates: sins.exe if it has a manifest, then the plugins, except for those
 /// that `skip` names.
 fn targets(
     exe: Option<(Exe, PathBuf)>,
@@ -484,9 +484,9 @@ fn targets(
 ) -> Vec<Target> {
     let skipped = |name: &str| skip.iter().any(|s| s.trim() == name);
     let exe =
-        exe.filter(|(exe, _)| !exe.manifest.is_empty() && !skipped(SRS)).map(|(exe, path)| {
+        exe.filter(|(exe, _)| !exe.manifest.is_empty() && !skipped(SINS)).map(|(exe, path)| {
             Target {
-                name: SRS.into(),
+                name: SINS.into(),
                 kind: Kind::Exe,
                 path,
                 manifest: exe.manifest,
@@ -496,7 +496,7 @@ fn targets(
             }
         });
     let plugins =
-        plugins.into_iter().filter(|p| p.name != SRS && !skipped(&p.name)).map(|p| Target {
+        plugins.into_iter().filter(|p| p.name != SINS && !skipped(&p.name)).map(|p| Target {
             // What the user says comes before what the plugin says.
             manifest: urls.get(&p.name).unwrap_or(&p.url).trim().to_string(),
             name: p.name,
@@ -579,14 +579,14 @@ struct Manifest {
     sha256: String,
     target: Option<String>,
     commit: String,
-    /// The first version of srs that runs it, if it says. Empty: any.
-    min_srs: String,
+    /// The first version of sins that runs it, if it says. Empty: any.
+    min_sins: String,
 }
 
 impl Manifest {
     /// The builds that a manifest offers, in its order: the one that it is itself, and then
     /// those of its `builds`, each with the same keys. What cannot be read of them is left out,
-    /// as a later srs may know more of it; `Err` if nothing is left.
+    /// as a later sins may know more of it; `Err` if nothing is left.
     fn parse(raw: &[u8], kind: Kind) -> std::result::Result<Vec<Self>, String> {
         let json: Value =
             serde_json::from_slice(raw).map_err(|e| format!("invalid manifest JSON: {e}"))?;
@@ -629,14 +629,14 @@ impl Manifest {
             }
         }
         let commit = get_str("commit").unwrap_or_default().to_string();
-        let min_srs = get_str("min_srs").unwrap_or_default().to_string();
-        Ok(Self { version, url, sha256, target, commit, min_srs })
+        let min_sins = get_str("min_sins").unwrap_or_default().to_string();
+        Ok(Self { version, url, sha256, target, commit, min_sins })
     }
 
-    /// The one of `builds` to have with the srs of version `srs`: the latest that it runs, and
+    /// The one of `builds` to have with the sins of version `sins`: the latest that it runs, and
     /// of two of the same version the one that the manifest has first.
-    fn choose(builds: Vec<Self>, srs: crate::host::Version) -> Option<Self> {
-        let runs = |build: &Self| crate::loader::parse_version(&build.min_srs) <= srs;
+    fn choose(builds: Vec<Self>, sins: crate::host::Version) -> Option<Self> {
+        let runs = |build: &Self| crate::loader::parse_version(&build.min_sins) <= sins;
         let version = |build: &Self| SemVer::parse(&build.version).ok().map(|v| v.base());
         let mut best: Option<Self> = None;
         for build in builds.into_iter().filter(runs) {
@@ -929,7 +929,7 @@ fn is_stopped(cancel: &Cancel, stop: Option<&Stop>) -> bool {
 struct Download<'a> {
     /// What is there so far. When a try fails, it keeps what it got.
     bytes: Vec<u8>,
-    /// Where that is kept as well, to go on after srs has started again.
+    /// Where that is kept as well, to go on after sins has started again.
     file: Option<PathBuf>,
     /// Where in the file the piece begins, and its last byte: `(0, None)` for the whole file.
     piece: (usize, Option<usize>),
@@ -1096,7 +1096,7 @@ fn http_fetch(
         return Err("update cancelled".to_string());
     }
     let parsed = ParsedUrl::parse(url)?;
-    let agent = to_wide("srs-updater/1.0");
+    let agent = to_wide("sins-updater/1.0");
     let mut session_raw = unsafe {
         WinHttpOpen(
             agent.as_ptr(),
@@ -1391,14 +1391,14 @@ fn verify_pe(bytes: &[u8], kind: Kind) -> std::result::Result<(), String> {
             Dll::Exports { names, .. } if names.iter().any(|n| n == crate::loader::REGISTER) => {
                 Ok(())
             }
-            _ => Err("downloaded DLL is not an srs plugin".to_string()),
+            _ => Err("downloaded DLL is not a sins plugin".to_string()),
         },
     }
 }
 
 /// Whether the plugin DLL at `candidate` is a new version of the plugin `name`: it registers with
-/// that name and `expected_ver`. A separate srs process loads it to ask, as `--self-check` asks a
-/// new srs.exe: code of the download never runs in the srs that runs the game, and nothing of it
+/// that name and `expected_ver`. A separate sins process loads it to ask, as `--self-check` asks a
+/// new sins.exe: code of the download never runs in the sins that runs the game, and nothing of it
 /// stays loaded.
 fn check_plugin(
     candidate: &Path,
@@ -1406,8 +1406,8 @@ fn check_plugin(
     expected_ver: &SemVer,
     stop: Option<&Stop>,
 ) -> std::result::Result<(), String> {
-    let srs = std::env::current_exe().map_err(|e| format!("cannot find srs.exe: {e}"))?;
-    let text = run_check(&srs, &[CHECK_PLUGIN_ARG.as_ref(), candidate.as_os_str()], stop)?;
+    let sins = std::env::current_exe().map_err(|e| format!("cannot find sins.exe: {e}"))?;
+    let text = run_check(&sins, &[CHECK_PLUGIN_ARG.as_ref(), candidate.as_os_str()], stop)?;
     let json: Value = serde_json::from_str(text.trim())
         .map_err(|e| format!("invalid {CHECK_PLUGIN_ARG} JSON: {e}"))?;
     let get = |k: &str| json.get(k).and_then(Value::as_str).unwrap_or("");
@@ -1417,17 +1417,17 @@ fn check_plugin(
     }
 }
 
-/// The argument of srs.exe that prints what a plugin DLL registers, see [`describe_plugin`].
+/// The argument of sins.exe that prints what a plugin DLL registers, see [`describe_plugin`].
 pub const CHECK_PLUGIN_ARG: &str = "--check-plugin";
 
-/// What srs.exe prints for [`CHECK_PLUGIN_ARG`], as JSON: the name and version the plugin DLL at
-/// `path` registers, and the first version of srs that it says it runs with (`min_srs`, empty
-/// if it says none), from a copy that is loaded but not started, or as `error` why this srs does
+/// What sins.exe prints for [`CHECK_PLUGIN_ARG`], as JSON: the name and version the plugin DLL at
+/// `path` registers, and the first version of sins that it says it runs with (`min_sins`, empty
+/// if it says none), from a copy that is loaded but not started, or as `error` why this sins does
 /// not load it. Whoever publishes the plugin has what its update manifest is to say from this.
 pub fn describe_plugin(path: &Path) -> String {
     match crate::loader::register_copy(path, bus::PluginOrder::external(0, 0)) {
         Ok(spec) => serde_json::json!({
-            "name": spec.name, "version": spec.version, "min_srs": spec.min_srs
+            "name": spec.name, "version": spec.version, "min_sins": spec.min_sins
         }),
         Err(why) => serde_json::json!({ "error": why }),
     }
@@ -1540,11 +1540,11 @@ fn replace_from_staged(exe: &Path, staged: &Path) -> std::io::Result<PathBuf> {
 }
 
 /// The folder in the plugins folder where downloads of plugin DLLs wait until they are put in
-/// place. srs takes plugins only from files directly in the plugins folder, so one that an update
-/// left behind when srs ended half-way is never taken for a plugin, nor offered to loaders.
-const STAGING: &str = ".srs-update";
+/// place. sins takes plugins only from files directly in the plugins folder, so one that an update
+/// left behind when sins ended half-way is never taken for a plugin, nor offered to loaders.
+const STAGING: &str = ".sins-update";
 
-/// Where the download for `target` waits until it is put in its place: next to srs.exe, where srs
+/// Where the download for `target` waits until it is put in its place: next to sins.exe, where sins
 /// removes what is left when it starts, or for a plugin in [`STAGING`], on the same volume as its
 /// DLL.
 fn staging_path(target: &Target) -> PathBuf {
@@ -1602,8 +1602,8 @@ fn unstage(staged: &Path) {
 }
 
 /// Puts the plugin DLL `staged` in place of `dll` in the plugins folder, for the next start of
-/// srs: until then, the plugins from it go on running from their copy of the old one. Nothing has
-/// `dll` open, as srs runs a copy of it, so it is replaced at once, with no old file left behind.
+/// sins: until then, the plugins from it go on running from their copy of the old one. Nothing has
+/// `dll` open, as sins runs a copy of it, so it is replaced at once, with no old file left behind.
 fn install_plugin(dll: &Path, staged: &Path) -> std::io::Result<()> {
     crate::loader::defer(dll, crate::loader::stamp(staged));
     std::fs::rename(staged, dll).inspect_err(|_| crate::loader::undefer(dll))
@@ -1620,7 +1620,7 @@ enum Progress<'a> {
 }
 
 /// Where what is there of a download is kept, so that it goes on from there when it is tried
-/// again, also after srs has started again: next to where the file is staged, under the hash that
+/// again, also after sins has started again: next to where the file is staged, under the hash that
 /// the whole file has to have.
 fn part_path(target: &Target, sha256: &str) -> PathBuf {
     append_suffix(&staging_path(target), &format!(".{}.part", &sha256[..sha256.len().min(16)]))
@@ -1638,12 +1638,12 @@ fn apply_update(
     let raw_manifest =
         http_get(&mirrored(mirror, &target.manifest), MAX_MANIFEST_BYTES, cancel, stop)?;
     let builds = Manifest::parse(&raw_manifest, target.kind)?;
-    // What needs a later srs is not downloaded at all.
-    let Some(manifest) = Manifest::choose(builds, crate::host::SRS_VERSION) else {
+    // What needs a later sins is not downloaded at all.
+    let Some(manifest) = Manifest::choose(builds, crate::host::SINS_VERSION) else {
         return Ok(None);
     };
     let remote_ver = SemVer::parse(&manifest.version)?;
-    // In place of a plugin that this srs does not load, an earlier version that it does.
+    // In place of a plugin that this sins does not load, an earlier version that it does.
     let earlier = target.unused && remote_ver.base() < current_ver.base();
     let update = earlier
         || should_update(&manifest, &remote_ver, &current_ver, &target.commit, Some(&target.path));
@@ -1715,7 +1715,7 @@ mod tests {
 
     fn temp_dir(name: &str) -> PathBuf {
         let seq = UPDATE_SEQ.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("srs-{name}-{}-{seq}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sins-{name}-{}-{seq}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -1813,27 +1813,27 @@ mod tests {
         assert!(ParsedUrl::parse("https://user@example.com/a").is_err());
 
         // Outside of tests, nothing over plain HTTP: not a manifest, not a file, not a mirror.
-        let srs = |url: &str| ParsedUrl::parse_allowing(url, false);
-        assert!(srs("https://example.com/u.json").is_ok());
-        let err = srs("http://example.com/u.json").unwrap_err();
+        let sins = |url: &str| ParsedUrl::parse_allowing(url, false);
+        assert!(sins("https://example.com/u.json").is_ok());
+        let err = sins("http://example.com/u.json").unwrap_err();
         assert!(err.contains("https"), "{err}");
-        assert!(srs("http://127.0.0.1:8080/ext.dll").is_err());
-        assert!(srs(&mirrored("http://ghproxy.example/", "https://example.com/u.json")).is_err());
+        assert!(sins("http://127.0.0.1:8080/ext.dll").is_err());
+        assert!(sins(&mirrored("http://ghproxy.example/", "https://example.com/u.json")).is_err());
         let file = resolve_url("https://example.com/a/u.json", "http://example.com/ext.dll");
-        assert!(srs(&file.unwrap()).is_err());
+        assert!(sins(&file.unwrap()).is_err());
 
-        let base = "https://github.com/nerimoe/srs/releases/download/v0.1.0/update.json?x=1";
+        let base = "https://github.com/nerimoe/sins/releases/download/v0.1.0/update.json?x=1";
         assert_eq!(
-            resolve_url(base, "srs.exe").unwrap(),
-            "https://github.com/nerimoe/srs/releases/download/v0.1.0/srs.exe"
+            resolve_url(base, "sins.exe").unwrap(),
+            "https://github.com/nerimoe/sins/releases/download/v0.1.0/sins.exe"
         );
         assert_eq!(
-            resolve_url(base, "/nerimoe/srs/releases/download/v0.2.0/srs.exe").unwrap(),
-            "https://github.com/nerimoe/srs/releases/download/v0.2.0/srs.exe"
+            resolve_url(base, "/nerimoe/sins/releases/download/v0.2.0/sins.exe").unwrap(),
+            "https://github.com/nerimoe/sins/releases/download/v0.2.0/sins.exe"
         );
         assert_eq!(
-            resolve_url(base, "//cdn.example.com/srs.exe").unwrap(),
-            "https://cdn.example.com/srs.exe"
+            resolve_url(base, "//cdn.example.com/sins.exe").unwrap(),
+            "https://cdn.example.com/sins.exe"
         );
     }
 
@@ -1842,11 +1842,11 @@ mod tests {
         let cur = SemVer::parse("0.1.0").unwrap();
         let make = |version: &str, commit: &str, sha256: &str| Manifest {
             version: version.into(),
-            url: "https://example.com/srs.exe".into(),
+            url: "https://example.com/sins.exe".into(),
             sha256: sha256.into(),
             target: Some(CURRENT_TARGET.into()),
             commit: commit.into(),
-            min_srs: String::new(),
+            min_sins: String::new(),
         };
 
         assert!(!should_update(
@@ -1877,9 +1877,9 @@ mod tests {
         assert!(should_update(&pre, &pre_ver, &cur, "aaaaaaa123", None));
         assert!(!should_update(&pre, &pre_ver, &cur, "bbbbbbb123", None));
 
-        let dir = std::env::temp_dir().join(format!("srs-upd-decision-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sins-upd-decision-{}", std::process::id()));
         let _ = std::fs::create_dir_all(&dir);
-        let exe = dir.join("srs.exe");
+        let exe = dir.join("sins.exe");
         std::fs::write(&exe, b"same-binary").unwrap();
         let same_hash = sha256_hex(b"same-binary");
         let same_pre = make("0.1.0-dev.ccccccc", "ccccccc", &same_hash);
@@ -1893,12 +1893,12 @@ mod tests {
         assert!(verify_pe(&minimal_pe(0x014c), Kind::Exe).is_err());
         assert!(verify_pe(b"not-a-pe", Kind::Exe).is_err());
 
-        let good = br#"{"version":"0.2.0","url":"https://example.com/srs.exe","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","target":"x86_64-pc-windows-msvc","commit":"abcdef12"}"#;
+        let good = br#"{"version":"0.2.0","url":"https://example.com/sins.exe","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","target":"x86_64-pc-windows-msvc","commit":"abcdef12"}"#;
         let m = &Manifest::parse(good, Kind::Exe).unwrap()[0];
         assert_eq!(m.version, "0.2.0");
         assert_eq!(m.commit, "abcdef12");
 
-        let bad_target = br#"{"version":"0.2.0","url":"https://example.com/srs.exe","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","target":"i686-pc-windows-msvc"}"#;
+        let bad_target = br#"{"version":"0.2.0","url":"https://example.com/sins.exe","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef","target":"i686-pc-windows-msvc"}"#;
         assert!(Manifest::parse(bad_target, Kind::Exe).is_err());
     }
 
@@ -1913,7 +1913,7 @@ mod tests {
         assert!(Manifest::parse(&msvc, Kind::Plugin).is_ok());
         let x86 = manifest_json("1.2.0", "ext.dll", &sha, "i686-pc-windows-msvc");
         assert!(Manifest::parse(&x86, Kind::Plugin).is_err());
-        // No target says nothing, as for srs.exe.
+        // No target says nothing, as for sins.exe.
         let none = br#"{"version":"1.2.0","url":"ext.dll","sha256":"0000000000000000000000000000000000000000000000000000000000000000"}"#;
         assert!(Manifest::parse(none, Kind::Plugin).is_ok());
         let short = br#"{"version":"1.2.0","url":"ext.dll","sha256":"abc"}"#;
@@ -1921,31 +1921,31 @@ mod tests {
     }
 
     #[test]
-    fn of_the_builds_of_a_manifest_the_latest_that_this_srs_runs_is_taken() {
+    fn of_the_builds_of_a_manifest_the_latest_that_this_sins_runs_is_taken() {
         let sha = "0".repeat(64);
         let manifest = serde_json::json!({
-            "version": "2.0.0", "url": "new.dll", "sha256": sha, "min_srs": "1.3.0",
+            "version": "2.0.0", "url": "new.dll", "sha256": sha, "min_sins": "1.3.0",
             "builds": [
-                { "version": "1.2.1", "url": "fix.dll", "sha256": sha, "min_srs": "1.0.0" },
+                { "version": "1.2.1", "url": "fix.dll", "sha256": sha, "min_sins": "1.0.0" },
                 { "version": "1.2.0", "url": "old.dll", "sha256": sha },
-                // One for another machine, and one that says something this srs cannot read.
+                // One for another machine, and one that says something this sins cannot read.
                 { "version": "9.0.0", "url": "x86.dll", "sha256": sha, "target": "i686-pc-windows-msvc" },
                 { "version": "9.1.0", "sha256": sha, "from": ["a", "b"] },
                 "and what is no build at all"
             ],
-            "what a later srs knows": true
+            "what a later sins knows": true
         })
         .to_string();
         let builds = Manifest::parse(manifest.as_bytes(), Kind::Plugin).unwrap();
         let versions: Vec<&str> = builds.iter().map(|build| build.version.as_str()).collect();
         assert_eq!(versions, ["2.0.0", "1.2.1", "1.2.0"]);
-        let taken = |srs| Manifest::choose(builds.clone(), srs).map(|build| build.url);
+        let taken = |sins| Manifest::choose(builds.clone(), sins).map(|build| build.url);
         assert_eq!(taken((1, 3, 0)).as_deref(), Some("new.dll"));
         assert_eq!(taken((1, 2, 9)).as_deref(), Some("fix.dll"));
         assert_eq!(taken((0, 9, 0)).as_deref(), Some("old.dll"));
         // None of them: nothing is downloaded.
         let needs =
-            serde_json::json!({ "version": "2", "url": "a", "sha256": sha, "min_srs": "9.0.0" });
+            serde_json::json!({ "version": "2", "url": "a", "sha256": sha, "min_sins": "9.0.0" });
         let builds = Manifest::parse(needs.to_string().as_bytes(), Kind::Plugin).unwrap();
         assert_eq!(Manifest::choose(builds, (1, 0, 0)), None);
         // A manifest that only has what cannot be read says so.
@@ -1961,7 +1961,7 @@ mod tests {
             sha256: sha256.into(),
             target: None,
             commit: String::new(),
-            min_srs: String::new(),
+            min_sins: String::new(),
         };
         let current = SemVer::parse("1.2.4").unwrap();
         let check = |m: &Manifest, dll: Option<&Path>| {
@@ -1986,13 +1986,13 @@ mod tests {
         assert!(verify_pe(&pe(0x8664, DLL), Kind::Exe).is_err());
         assert!(verify_pe(&pe(0x8664, 0), Kind::Plugin).unwrap_err().contains("not a DLL"));
         assert!(verify_pe(&pe(0x014c, DLL), Kind::Plugin).unwrap_err().contains("architecture"));
-        // A DLL that does not export srs_plugin_register is not even loaded.
+        // A DLL that does not export sins_plugin_register is not even loaded.
         assert!(verify_pe(&pe(0x8664, DLL), Kind::Plugin)
             .unwrap_err()
-            .contains("not an srs plugin"));
+            .contains("not a sins plugin"));
         let root = std::env::var("SystemRoot").unwrap();
         let version_dll = std::fs::read(format!(r"{root}\System32\version.dll")).unwrap();
-        assert!(verify_pe(&version_dll, Kind::Plugin).unwrap_err().contains("not an srs plugin"));
+        assert!(verify_pe(&version_dll, Kind::Plugin).unwrap_err().contains("not a sins plugin"));
 
         let ver = SemVer::parse("1.2.5").unwrap();
         assert!(verify_registration("ext", "1.2.5", "ext", &ver).is_ok());
@@ -2057,17 +2057,18 @@ mod tests {
     }
 
     #[test]
-    fn what_needs_a_later_srs_is_left_and_an_earlier_build_comes_for_a_plugin_that_is_not_loaded() {
+    fn what_needs_a_later_sins_is_left_and_an_earlier_build_comes_for_a_plugin_that_is_not_loaded()
+    {
         let dir = temp_dir("upd-plugin-builds");
         let dll = dir.join("ext.dll");
         std::fs::write(&dll, b"old-dll").unwrap();
         let x64 = pe(0x8664, 0x2000);
         let sha = sha256_hex(&x64);
         let later = serde_json::json!({
-            "version": "3.0.0", "url": "x64.dll", "sha256": sha, "min_srs": "99.0.0"
+            "version": "3.0.0", "url": "x64.dll", "sha256": sha, "min_sins": "99.0.0"
         });
         let both = serde_json::json!({
-            "version": "3.0.0", "url": "x64.dll", "sha256": sha, "min_srs": "99.0.0",
+            "version": "3.0.0", "url": "x64.dll", "sha256": sha, "min_sins": "99.0.0",
             "builds": [{ "version": "1.2.1", "url": "x64.dll", "sha256": sha }]
         });
         let files = vec![
@@ -2082,15 +2083,15 @@ mod tests {
             let target = plugin_target(&dir, format!("{base}/{manifest}"), version);
             apply_update(&Target { unused, ..target }, "", &cancel, None, &|_| {})
         };
-        // Nothing for this srs: nothing is downloaded, whether the plugin runs or not.
+        // Nothing for this sins: nothing is downloaded, whether the plugin runs or not.
         assert_eq!(run("later.json", "1.2.4", false), Ok(None));
         assert_eq!(run("later.json", "2.0.0", true), Ok(None));
-        // One that runs stays, when what there is for this srs is earlier than it.
+        // One that runs stays, when what there is for this sins is earlier than it.
         assert_eq!(run("both.json", "2.0.0", false), Ok(None));
-        // One that srs does not load gets the earlier build. It is no plugin here, which is
+        // One that sins does not load gets the earlier build. It is no plugin here, which is
         // as far as this goes.
         let err = run("both.json", "2.0.0", true).unwrap_err();
-        assert!(err.contains("not an srs plugin"), "{err}");
+        assert!(err.contains("not a sins plugin"), "{err}");
         assert_eq!(std::fs::read(&dll).unwrap(), b"old-dll");
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -2131,12 +2132,12 @@ mod tests {
     }
 
     #[test]
-    fn a_plugin_dll_is_replaced_while_its_copy_runs_and_restarts_with_srs() {
+    fn a_plugin_dll_is_replaced_while_its_copy_runs_and_restarts_with_sins() {
         let dir = temp_dir("upd-plugin-swap");
         let dll = dir.join("ext.dll");
         let root = std::env::var("SystemRoot").unwrap();
         std::fs::copy(format!(r"{root}\System32\version.dll"), &dll).unwrap();
-        // srs runs a copy of it, as it does of every plugin DLL.
+        // sins runs a copy of it, as it does of every plugin DLL.
         let _running = crate::loader::Library::load_copy(&dll).unwrap();
         let before = crate::loader::stamp(&dll);
         let files = || {
@@ -2148,7 +2149,7 @@ mod tests {
         let staged = staging_path(&target);
         let staging = Staging::of(&target);
         stage(&staged, b"new-dll").unwrap();
-        // Not where srs looks for plugins, should srs end now.
+        // Not where sins looks for plugins, should sins end now.
         assert_eq!(staged.parent().unwrap().parent(), Some(dir.as_path()));
         let plugins: Vec<_> = files().into_iter().filter(|f| dir.join(f).is_file()).collect();
         assert_eq!(plugins, ["ext.dll"]);
@@ -2157,13 +2158,13 @@ mod tests {
         drop(staging);
         assert_eq!(std::fs::read(&dll).unwrap(), b"new-dll");
         assert_eq!(files(), ["ext.dll"], "the old one is gone, and nothing is staged");
-        // srs does not start the new one until it starts again.
+        // sins does not start the new one until it starts again.
         let after = crate::loader::stamp(&dll);
         assert_ne!(after, before);
         assert!(crate::loader::deferred(&dll, after));
         assert!(!crate::loader::deferred(&dll, before));
 
-        // If it cannot be put in place, srs goes on as before.
+        // If it cannot be put in place, sins goes on as before.
         let missing = staging_path(&target);
         assert!(install_plugin(&dll, &missing).is_err());
         assert!(!crate::loader::deferred(&dll, after));
@@ -2291,14 +2292,14 @@ mod tests {
     }
 
     #[test]
-    fn updates_can_be_turned_off_for_each_plugin_srs_or_all() {
+    fn updates_can_be_turned_off_for_each_plugin_sins_or_all() {
         let exe = || {
             let exe = Exe {
                 manifest: "https://example.com/u.json".into(),
                 version: "0.1.0".into(),
                 commit: "abc".into(),
             };
-            Some((exe, PathBuf::from("srs.exe")))
+            Some((exe, PathBuf::from("sins.exe")))
         };
         let plugin = |name: &str| Updatable {
             name: name.into(),
@@ -2310,18 +2311,18 @@ mod tests {
         let names = |t: Vec<Target>| t.into_iter().map(|t| t.name).collect::<Vec<_>>();
         let plugins = || vec![plugin("a"), plugin("b")];
         let targets = |exe, plugins, skip: &[String]| targets(exe, plugins, skip, &BTreeMap::new());
-        assert_eq!(names(targets(exe(), plugins(), &[])), ["srs", "a", "b"]);
-        assert_eq!(names(targets(exe(), plugins(), &["b".into()])), ["srs", "a"]);
-        assert_eq!(names(targets(exe(), plugins(), &[" srs ".into()])), ["a", "b"]);
+        assert_eq!(names(targets(exe(), plugins(), &[])), ["sins", "a", "b"]);
+        assert_eq!(names(targets(exe(), plugins(), &["b".into()])), ["sins", "a"]);
+        assert_eq!(names(targets(exe(), plugins(), &[" sins ".into()])), ["a", "b"]);
         let no_url =
             Exe { manifest: String::new(), version: "0.1.0".into(), commit: String::new() };
-        assert_eq!(names(targets(Some((no_url, "srs.exe".into())), plugins(), &[])), ["a", "b"]);
+        assert_eq!(names(targets(Some((no_url, "sins.exe".into())), plugins(), &[])), ["a", "b"]);
         let a = &targets(None, plugins(), &[])[0];
         assert_eq!(
             (a.kind, a.path.as_path(), a.version.as_str(), a.unused),
             (Kind::Plugin, Path::new("a.dll"), "1.0.0", false)
         );
-        // One that srs does not load is checked as the others, and can be left out as they.
+        // One that sins does not load is checked as the others, and can be left out as they.
         let unused = || vec![plugin("a"), Updatable { unused: true, ..plugin("b") }];
         let all = targets(None, unused(), &[]);
         assert_eq!(all.iter().map(|t| t.unused).collect::<Vec<_>>(), [false, true]);
@@ -2335,7 +2336,7 @@ mod tests {
         let doc = winhook::toml::TomlDoc::parse(
             "[update.urls]\nhinata = \"https://example.com/beta.json\"\n[update]\nurl = 5\nurlz = 1\n",
         );
-        let spec = crate::loader::builtin_spec(srs_plugin::plugin::register::<Updater>);
+        let spec = crate::loader::builtin_spec(sins_plugin::plugin::register::<Updater>);
         let names = ["update".to_string()].into();
         let (values, complaints) = crate::config::resolve("update", &spec.settings, &doc, &names);
         assert_eq!(
@@ -2345,7 +2346,7 @@ mod tests {
         assert_eq!(complaints.len(), 2, "{complaints:?}");
 
         // `[update] enable = false` turns all of it off.
-        let spec = crate::loader::builtin_spec(srs_plugin::plugin::register::<Updater>);
+        let spec = crate::loader::builtin_spec(sins_plugin::plugin::register::<Updater>);
         let off = winhook::toml::TomlDoc::parse("[update]\nenable = false\n");
         assert!(crate::loader::objection_by(&spec, &off).is_some());
         let on = winhook::toml::TomlDoc::parse("");
@@ -2396,22 +2397,22 @@ mod tests {
 
     #[test]
     fn replace_from_staged_swaps_running_executable() {
-        if let Ok(marker) = std::env::var("SRS_UPDATE_TEST_MARKER") {
+        if let Ok(marker) = std::env::var("SINS_UPDATE_TEST_MARKER") {
             std::fs::write(marker, b"ready").unwrap();
             std::thread::sleep(Duration::from_secs(30));
             return;
         }
-        let dir = std::env::temp_dir().join(format!("srs-live-update-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sins-live-update-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        let exe = dir.join("srs.exe");
+        let exe = dir.join("sins.exe");
         let staged = append_suffix(&exe, ".tmp");
         let marker = dir.join("ready");
         std::fs::copy(std::env::current_exe().unwrap(), &exe).unwrap();
 
         let mut child = Command::new(&exe)
             .args(["--exact", "update::tests::replace_from_staged_swaps_running_executable"])
-            .env("SRS_UPDATE_TEST_MARKER", &marker)
+            .env("SINS_UPDATE_TEST_MARKER", &marker)
             .spawn()
             .unwrap();
         for _ in 0..100 {
@@ -2422,14 +2423,14 @@ mod tests {
         }
         assert!(marker.exists());
 
-        std::fs::write(&staged, b"new-srs-exe").unwrap();
+        std::fs::write(&staged, b"new-sins-exe").unwrap();
         replace_from_staged(&exe, &staged).unwrap();
         let alive = child.try_wait().unwrap().is_none();
         let _ = child.kill();
         let _ = child.wait();
 
         assert!(alive);
-        assert_eq!(std::fs::read(&exe).unwrap(), b"new-srs-exe");
+        assert_eq!(std::fs::read(&exe).unwrap(), b"new-sins-exe");
         assert!(append_suffix(&exe, ".old").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }

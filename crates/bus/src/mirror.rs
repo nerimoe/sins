@@ -1,6 +1,6 @@
 //! Declarative request matching, reply patching, and generic wire framing for device mirrors.
 //!
-//! Used by `bus::Device` (on `srs.exe`) and `hook` (in the game process) so requests can be
+//! Used by `bus::Device` (on `sins.exe`) and `hook` (in the game process) so requests can be
 //! matched and patched from mirrored `State` values in shared memory without running plugin code.
 
 pub const MAX_MIRROR_SLOTS: usize = 16;
@@ -13,7 +13,7 @@ pub const MIRROR_SPEC_WORDS: usize = 13;
 pub const MIRROR_RING_CAP: usize = 512;
 
 /// How long a read of a [pending](crate::State::is_pending) answer waits for the new one before
-/// it takes the current one. About what a rebuild takes; it also bounds the wait if `srs.exe`
+/// it takes the current one. About what a rebuild takes; it also bounds the wait if `sins.exe`
 /// stops answering.
 pub const MIRROR_PENDING_WAIT: std::time::Duration = std::time::Duration::from_micros(100);
 
@@ -21,7 +21,7 @@ pub const MIRROR_PENDING_WAIT: std::time::Duration = std::time::Duration::from_m
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct MalformedFrame;
 
-/// One locally-answered mirror or write-behind event drained asynchronously by `srs.exe`.
+/// One locally-answered mirror or write-behind event drained asynchronously by `sins.exe`.
 #[derive(Clone, Copy, Debug)]
 pub struct MirrorEvent<'a> {
     pub slot_idx: usize,

@@ -146,7 +146,7 @@ pub fn reg_hook_push_tree(root: HKEY, subkey: &str) {
     }
 }
 
-/// A value of the virtual registry as one line of text, which is how srs.exe tells of them:
+/// A value of the virtual registry as one line of text, which is how sins.exe tells of them:
 /// `<root>\<key>\<name> <kind> <data>`, such as `HKLM\SYSTEM\SEGA\SystemProperty\keychip\region
 /// dword 1`. The root is `HKLM` or `HKCU`. In the path, `%20` is a space and `%25` a `%`. The
 /// kinds: `dword` with a number (`0x` for hex), `sz` with the text up to the end of the line,
@@ -362,7 +362,7 @@ unsafe extern "system" fn hook_reg_create_w(
 
 /// Says that Windows did not let the game make a key, which games take badly: amdaemon goes on
 /// with an error of its own and then takes no coins. It is mostly a key under
-/// `HKEY_LOCAL_MACHINE`, which needs srs to be run as administrator.
+/// `HKEY_LOCAL_MACHINE`, which needs sins to be run as administrator.
 fn refused(root: HKEY, subkey: &str, error: u32) {
     let root = match root {
         HKEY_LOCAL_MACHINE => "HKEY_LOCAL_MACHINE".to_string(),

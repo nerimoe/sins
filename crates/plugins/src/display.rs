@@ -1,9 +1,9 @@
 //! Built-in `display` plugin: how the game shows, in a window or on the whole screen, and how big
-//! (`Srs::set_display`). It knows no game: the plugin of each game reads it and has its game show
+//! (`Sins::set_display`). It knows no game: the plugin of each game reads it and has its game show
 //! so in the way that game takes.
 
-use srs_plugin::srs::Display;
-use srs_plugin::{config, Ctx, Plugin, Result, Srs};
+use sins_plugin::sins::Display;
+use sins_plugin::{config, Ctx, Plugin, Result, Sins};
 
 config! {
     #[name(en = "Display", zh = "画面", ja = "画面表示")]
@@ -69,14 +69,14 @@ pub struct DisplayPlugin;
 
 impl Plugin for DisplayPlugin {
     const NAME: &'static str = "display";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::CABINET;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::CABINET;
     type Config = Settings;
-    type Uses = Srs;
+    type Uses = Sins;
 
-    fn start(_ctx: Ctx, settings: Settings, srs: Srs) -> Result<Self> {
+    fn start(_ctx: Ctx, settings: Settings, sins: Sins) -> Result<Self> {
         let size = (settings.width > 0 && settings.height > 0)
             .then_some((settings.width, settings.height));
-        srs.set_display(&Display {
+        sins.set_display(&Display {
             windowed: settings.windowed,
             framed: settings.framed,
             size,

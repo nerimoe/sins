@@ -22,7 +22,7 @@ struct Paths {
     bench_io_x64: PathBuf,
     bench_io_x86: PathBuf,
     bench_plugin: PathBuf,
-    srs_exe: PathBuf,
+    sins_exe: PathBuf,
     inject_exe: PathBuf,
     mai2hook_dll: PathBuf,
 }
@@ -30,12 +30,12 @@ struct Paths {
 fn find_repo_root() -> Result<PathBuf, String> {
     let mut cur = std::env::current_dir().map_err(|e| e.to_string())?;
     loop {
-        if cur.join("crates").join("srs").exists() && cur.join("tools").join("iobench").exists() {
+        if cur.join("crates").join("sins").exists() && cur.join("tools").join("iobench").exists() {
             return Ok(cur);
         }
         if cur.join("Cargo.toml").exists() && cur.join("shared").exists() && cur.join("iobench").exists() {
             if let Some(root) = cur.parent().and_then(|p| p.parent()) {
-                if root.join("crates").join("srs").exists() {
+                if root.join("crates").join("sins").exists() {
                     return Ok(root.to_path_buf());
                 }
             }
@@ -47,13 +47,13 @@ fn find_repo_root() -> Result<PathBuf, String> {
     if let Ok(exe) = std::env::current_exe() {
         let mut p = exe.as_path();
         while let Some(parent) = p.parent() {
-            if parent.join("crates").join("srs").exists() {
+            if parent.join("crates").join("sins").exists() {
                 return Ok(parent.to_path_buf());
             }
             p = parent;
         }
     }
-    Err("cannot locate srs repository root".into())
+    Err("cannot locate sins repository root".into())
 }
 
 fn resolve_paths() -> Result<Paths, String> {
@@ -66,8 +66,8 @@ fn resolve_paths() -> Result<Paths, String> {
         bench_game: rel.join("bench_game.exe"),
         bench_io_x64: rel.join("bench_io.dll"),
         bench_io_x86: target_dir.join("i686-pc-windows-msvc").join("release").join("bench_io.dll"),
-        bench_plugin: rel.join("bench_srs_plugin.dll"),
-        srs_exe: root.join("target").join("release").join("srs.exe"),
+        bench_plugin: rel.join("bench_sins_plugin.dll"),
+        sins_exe: root.join("target").join("release").join("sins.exe"),
         inject_exe: sdez.join("inject.exe"),
         mai2hook_dll: sdez.join("mai2hook.dll"),
     };
@@ -75,8 +75,8 @@ fn resolve_paths() -> Result<Paths, String> {
         ("bench_game.exe", &paths.bench_game),
         ("bench_io.dll (x64)", &paths.bench_io_x64),
         ("bench_io.dll (x86)", &paths.bench_io_x86),
-        ("bench_srs_plugin.dll", &paths.bench_plugin),
-        ("srs.exe", &paths.srs_exe),
+        ("bench_sins_plugin.dll", &paths.bench_plugin),
+        ("sins.exe", &paths.sins_exe),
         ("inject.exe", &paths.inject_exe),
         ("mai2hook.dll", &paths.mai2hook_dll),
     ] {
@@ -160,11 +160,11 @@ struct Scenario {
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScenarioKind {
     SegatoolsMai2,
-    SrsMai2Legacy,
-    SrsMai2Native,
-    SrsMai2FastRead,
-    SrsChusanLegacyX86,
-    SrsChusanNative,
+    SinsMai2Legacy,
+    SinsMai2Native,
+    SinsMai2FastRead,
+    SinsChusanLegacyX86,
+    SinsChusanNative,
 }
 
 struct RunResult {
@@ -240,11 +240,11 @@ path=bench_io.dll
 "#
 }
 
-/// What the files of a game for amdaemon say of its IO board: srs has from there which switch of
+/// What the files of a game for amdaemon say of its IO board: sins has from there which switch of
 /// the board each button is, so a folder without them has no buttons.
 fn wiring(kind: ScenarioKind) -> &'static str {
     match kind {
-        ScenarioKind::SrsChusanLegacyX86 | ScenarioKind::SrsChusanNative => r#"{
+        ScenarioKind::SinsChusanLegacyX86 | ScenarioKind::SinsChusanNative => r#"{
     "input": {
         "system": [
             {"id": "test", "type": "usb_switch", "usb_player": -1, "index": 0},
@@ -306,9 +306,9 @@ fn wiring(kind: ScenarioKind) -> &'static str {
     }
 }
 
-fn srs_toml(kind: ScenarioKind) -> String {
+fn sins_toml(kind: ScenarioKind) -> String {
     match kind {
-        ScenarioKind::SrsMai2Legacy | ScenarioKind::SrsMai2Native => r#"[srs.platform]
+        ScenarioKind::SinsMai2Legacy | ScenarioKind::SinsMai2Native => r#"[sins.platform]
 game = "mai2"
 game_id = "SDEZ"
 platform_id = "ACA1"
@@ -332,7 +332,7 @@ enable = false
 enable = false
 "#
         .into(),
-        ScenarioKind::SrsMai2FastRead => r#"[srs.platform]
+        ScenarioKind::SinsMai2FastRead => r#"[sins.platform]
 game = "mai2"
 game_id = "SDEZ"
 platform_id = "ACA1"
@@ -359,7 +359,7 @@ enable = false
 enable = false
 "#
         .into(),
-        ScenarioKind::SrsChusanLegacyX86 | ScenarioKind::SrsChusanNative => r#"[srs.platform]
+        ScenarioKind::SinsChusanLegacyX86 | ScenarioKind::SinsChusanNative => r#"[sins.platform]
 game = "chusan"
 game_id = "SDHD"
 platform_id = "ACA2"
@@ -444,7 +444,7 @@ fn run_scenario(
     }
     fs::create_dir_all(&run_dir).map_err(|e| e.to_string())?;
 
-    let shm_name = format!(r"Local\srs_iobench_{}_{}", std::process::id(), run_idx);
+    let shm_name = format!(r"Local\sins_iobench_{}_{}", std::process::id(), run_idx);
     let _shm = ShmHandle::create(&shm_name)?;
     let _ev_io4 = NamedEvent::create(&shm_name, "io4")?;
     let _ev_nfc = NamedEvent::create(&shm_name, "nfc")?;
@@ -470,37 +470,37 @@ fn run_scenario(
             .args(opts.game_args());
         c
     } else {
-        let plugins_dir = run_dir.join("srs_plugins");
+        let plugins_dir = run_dir.join(r"sins\plugins");
         fs::create_dir_all(&plugins_dir).map_err(|e| e.to_string())?;
         match sc.kind {
-            ScenarioKind::SrsMai2Legacy => {
+            ScenarioKind::SinsMai2Legacy => {
                 fs::copy(&paths.bench_io_x64, plugins_dir.join("bench_io.dll"))
                     .map_err(|e| e.to_string())?;
             }
-            ScenarioKind::SrsChusanLegacyX86 => {
+            ScenarioKind::SinsChusanLegacyX86 => {
                 fs::copy(&paths.bench_io_x86, plugins_dir.join("bench_io.dll"))
                     .map_err(|e| e.to_string())?;
             }
-            ScenarioKind::SrsMai2Native
-            | ScenarioKind::SrsMai2FastRead
-            | ScenarioKind::SrsChusanNative => {
-                fs::copy(&paths.bench_plugin, plugins_dir.join("bench_srs_plugin.dll"))
+            ScenarioKind::SinsMai2Native
+            | ScenarioKind::SinsMai2FastRead
+            | ScenarioKind::SinsChusanNative => {
+                fs::copy(&paths.bench_plugin, plugins_dir.join("bench_sins_plugin.dll"))
                     .map_err(|e| e.to_string())?;
             }
             ScenarioKind::SegatoolsMai2 => unreachable!(),
         }
         // As the folder of a game: amdaemon and what it reads, which says how the cabinet is
-        // wired. Nothing starts it here, as srs is told what to start.
+        // wired. Nothing starts it here, as sins is told what to start.
         fs::write(run_dir.join("amdaemon.exe"), b"").map_err(|e| e.to_string())?;
         fs::write(run_dir.join("config_common.json"), wiring(sc.kind)).map_err(|e| e.to_string())?;
-        let toml_path = run_dir.join("srs.toml");
-        let extra = std::env::var("IOBENCH_SRS_EXTRA").unwrap_or_default().replace("\\n", "\n");
-        fs::write(&toml_path, srs_toml(sc.kind) + "\n" + &extra).map_err(|e| e.to_string())?;
+        let toml_path = run_dir.join("sins.toml");
+        let extra = std::env::var("IOBENCH_SINS_EXTRA").unwrap_or_default().replace("\\n", "\n");
+        fs::write(&toml_path, sins_toml(sc.kind) + "\n" + &extra).map_err(|e| e.to_string())?;
 
-        let mut c = Command::new(&paths.srs_exe);
-        c.env("SRS_UPDATE", "0")
-            .env("SRS_CONFIG", &toml_path)
-            .env("SRS_PLUGINS", &plugins_dir)
+        let mut c = Command::new(&paths.sins_exe);
+        c.env("SINS_UPDATE", "0")
+            .env("SINS_CONFIG", &toml_path)
+            .env("SINS_PLUGINS", &plugins_dir)
             .arg(&paths.bench_game)
             .args(["--profile", sc.profile, "--out"])
             .arg(&out_file)
@@ -526,9 +526,9 @@ fn run_scenario(
         unsafe { TerminateProcess(hproc, 1) };
         unsafe { CloseHandle(hproc) };
         let output = out_wait.join().ok().and_then(|r| r.ok());
-        let log_tail = fs::read_to_string(run_dir.join("srs.log")).unwrap_or_default();
+        let log_tail = fs::read_to_string(run_dir.join("sins.log")).unwrap_or_default();
         return Err(format!(
-            "scenario '{}' timed out after {timeout_s}s.\nsrs.log:\n{}\nstderr:\n{}",
+            "scenario '{}' timed out after {timeout_s}s.\nsins.log:\n{}\nstderr:\n{}",
             sc.name,
             log_tail,
             output.map(|o| String::from_utf8_lossy(&o.stderr).into_owned()).unwrap_or_default()
@@ -546,9 +546,9 @@ fn run_scenario(
     let cpu_ms = job.cpu_time_ms();
 
     if !output.status.success() || !out_file.exists() {
-        let log_tail = fs::read_to_string(run_dir.join("srs.log")).unwrap_or_default();
+        let log_tail = fs::read_to_string(run_dir.join("sins.log")).unwrap_or_default();
         return Err(format!(
-            "scenario '{}' failed (status={:?}):\nstdout:\n{}\nstderr:\n{}\nsrs.log:\n{}",
+            "scenario '{}' failed (status={:?}):\nstdout:\n{}\nstderr:\n{}\nsins.log:\n{}",
             sc.name,
             output.status.code(),
             String::from_utf8_lossy(&output.stdout),
@@ -564,7 +564,7 @@ fn run_scenario(
             metrics.insert(k.trim().to_string(), v.trim().to_string());
         }
     }
-    // What srs (or segatools) and the bench use, without the busy threads of `--load`.
+    // What sins (or segatools) and the bench use, without the busy threads of `--load`.
     let load_cpu_ms: f64 = metrics.get("load_cpu_ms").and_then(|v| v.parse().ok()).unwrap_or(0.0);
     let cpu_ms = (cpu_ms - load_cpu_ms).max(0.0);
     let cpu_pct = if wall_ms > 0.0 { cpu_ms * 100.0 / wall_ms } else { 0.0 };
@@ -775,7 +775,7 @@ fn format_report(results: &[RunResult]) -> String {
             r.name, "cpu_without_load", r.cpu_ms, r.wall_ms, r.cpu_pct
         ));
         if let Some(game) = r.metrics.get("game_cpu_ms").and_then(|v| v.parse::<f64>().ok()) {
-            // srs.exe and its DLL host, or segatools' inject.exe: what is not the game process.
+            // sins.exe and its DLL host, or segatools' inject.exe: what is not the game process.
             let outside = (r.cpu_ms - game).max(0.0);
             out.push_str(&format!(
                 "{:<24} {:<22} {:.0} ms ({:.1} %)\n",
@@ -809,18 +809,18 @@ fn main() {
 
     let scenarios = [
         Scenario { name: "segatools-mai2", profile: "mai2", kind: ScenarioKind::SegatoolsMai2 },
-        Scenario { name: "srs-mai2-legacy", profile: "mai2", kind: ScenarioKind::SrsMai2Legacy },
-        Scenario { name: "srs-mai2-native", profile: "mai2", kind: ScenarioKind::SrsMai2Native },
-        Scenario { name: "srs-mai2-fastread", profile: "mai2", kind: ScenarioKind::SrsMai2FastRead },
+        Scenario { name: "sins-mai2-legacy", profile: "mai2", kind: ScenarioKind::SinsMai2Legacy },
+        Scenario { name: "sins-mai2-native", profile: "mai2", kind: ScenarioKind::SinsMai2Native },
+        Scenario { name: "sins-mai2-fastread", profile: "mai2", kind: ScenarioKind::SinsMai2FastRead },
         Scenario {
-            name: "srs-chusan-legacy-x86",
+            name: "sins-chusan-legacy-x86",
             profile: "chusan",
-            kind: ScenarioKind::SrsChusanLegacyX86,
+            kind: ScenarioKind::SinsChusanLegacyX86,
         },
-        Scenario { name: "srs-chusan-native", profile: "chusan", kind: ScenarioKind::SrsChusanNative },
+        Scenario { name: "sins-chusan-native", profile: "chusan", kind: ScenarioKind::SinsChusanNative },
     ];
 
-    // `IOBENCH_ONLY=srs-chusan-native,srs-mai2-native` runs only those scenarios.
+    // `IOBENCH_ONLY=sins-chusan-native,sins-mai2-native` runs only those scenarios.
     let only = std::env::var("IOBENCH_ONLY").unwrap_or_default();
     let opts = Options::from_env();
     eprintln!(

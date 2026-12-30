@@ -1,5 +1,5 @@
 //! Built-in `http` plugin: exposes a std-only HTTP + RFC 6455 WebSocket API on
-//! top of the public [`srs_plugin`] SDK for inspecting the live bus graph, subscribing on demand
+//! top of the public [`sins_plugin`] SDK for inspecting the live bus graph, subscribing on demand
 //! to state and topology changes, driving described controls for the lifetime of a socket, and
 //! delegating custom HTTP routes via `Hook("request")`.
 
@@ -11,11 +11,11 @@ use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use srs_plugin::control::{Control, ControlKind, Level};
-use srs_plugin::graph::{self, Graph, MemberInfo, MemberKind};
-use srs_plugin::plugin::register;
-use srs_plugin::web::PEER_HEADER;
-use srs_plugin::{
+use sins_plugin::control::{Control, ControlKind, Level};
+use sins_plugin::graph::{self, Graph, MemberInfo, MemberKind};
+use sins_plugin::plugin::register;
+use sins_plugin::web::PEER_HEADER;
+use sins_plugin::{
     config, Ctx, Error, Hook, Interface, MergeMode, Plugin, RefTransform, Registrar, Result, State,
     Stop, Subscription, Update,
 };
@@ -111,7 +111,7 @@ pub struct Http {
 
 impl Plugin for Http {
     const NAME: &'static str = "http";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::SRS;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::SINS;
     const PROVIDES: &'static [&'static str] = &["http"];
     type Config = Settings;
     type Uses = ();
@@ -926,7 +926,7 @@ fn check_origin(req: &HttpRequest, hosts: &Hosts) -> std::result::Result<(), &'s
         }
     }
     if let Some(origin) = req.header("origin") {
-        // Over TLS too, as when something before srs speaks it to the browser.
+        // Over TLS too, as when something before sins speaks it to the browser.
         let same = origin
             .strip_prefix("http://")
             .or_else(|| origin.strip_prefix("https://"))
@@ -1610,7 +1610,7 @@ fn transform_json(t: &RefTransform) -> Value {
     }
 }
 
-fn texts_json(texts: &[srs_plugin::settings::Text]) -> Value {
+fn texts_json(texts: &[sins_plugin::settings::Text]) -> Value {
     let mut map = serde_json::Map::new();
     for t in texts {
         map.insert(t.lang.clone(), json!({ "name": t.name, "doc": t.doc }));
@@ -1826,9 +1826,9 @@ mod tests {
     use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
 
-    use srs_plugin::command::{serve_mux, Commands, Dispatcher};
-    use srs_plugin::control::Control;
-    use srs_plugin::{BitMap, Flow, MergeMode, RefTransform};
+    use sins_plugin::command::{serve_mux, Commands, Dispatcher};
+    use sins_plugin::control::Control;
+    use sins_plugin::{BitMap, Flow, MergeMode, RefTransform};
     use winhook::toml::TomlDoc;
 
     use crate::host::Context;
@@ -2590,7 +2590,7 @@ mod tests {
                 let sdk_dev = ctx
                     .register_transport(
                         "io4",
-                        &srs_plugin::device::Transport::Hid {
+                        &sins_plugin::device::Transport::Hid {
                             path: r"\\?\hid#io4".into(),
                             report_len: 64,
                             period_us: 1000,

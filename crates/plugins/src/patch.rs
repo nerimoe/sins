@@ -1,17 +1,17 @@
 //! Built-in `patch` plugin: changes to the code of the game that the user turns on, made in
-//! memory when the game starts (`Srs::set_patches`). The files of the game stay as they are, and
-//! srs has no patch of its own: what there is to turn on comes from patch files.
+//! memory when the game starts (`Sins::set_patches`). The files of the game stay as they are, and
+//! sins has no patch of its own: what there is to turn on comes from patch files.
 //!
 //! A patch file is for one build of one program of the game, and is called after it:
 //! `<file name of the program>-<time of its build>.json`, all in lower case, the time being the
 //! `TimeDateStamp` of the program in hex, such as `chusanapp.exe-6ad0af0b.json`. That time is the
 //! same in every copy of a build, however it was unpacked, which the entry point is not. The
-//! files are in the folder `srs_patches` next to that of the plugins. One puts them there by
-//! hand, or names an address in `[patch] url`: srs then asks it for `<url>/<file>` for each
-//! program that it starts, as `launch` says them (its state `programs`), once each time srs
+//! files are in the folder `sins\patches` next to that of the plugins. One puts them there by
+//! hand, or names an address in `[patch] url`: sins then asks it for `<url>/<file>` for each
+//! program that it starts, as `launch` says them (its state `programs`), once each time sins
 //! runs, and again when the page of the plugin says so. What comes takes the place of the file
 //! that was there; where nothing comes, that file stays. A game does not wait for it: it gets
-//! the patches of the files that are there when it starts. The programs are those that srs
+//! the patches of the files that are there when it starts. The programs are those that sins
 //! starts itself: with `launch` turned off, there are none to patch.
 //!
 //! In a file is a list of patches as spice2x has them (its `patches.json`), of which those of
@@ -26,7 +26,7 @@
 //! off as well. A patch whose places have neither the one nor the other in the file is of another
 //! build: it is not offered, and the log says where it does not fit. The hook looks at each place
 //! again before it writes. A program that is packed is looked at as what it unpacks to, which
-//! is what srs runs (`unpack.rs`): its patch file is the same, since the time of its build is.
+//! is what sins runs (`unpack.rs`): its patch file is the same, since the time of its build is.
 //!
 //! - Setting `url`, and `set.<program>_<patch>` for each patch.
 //! - State `items`: what the page shows, one program per line,
@@ -39,31 +39,33 @@ use std::sync::{mpsc, Arc, Mutex};
 use std::time::Duration;
 
 use serde_json::Value as Json;
-use srs_plugin::settings::{Setting, Table};
-use srs_plugin::srs::{Patch as Place, Srs};
-use srs_plugin::web::{Http, Page, Response, WebUi};
-use srs_plugin::{config, text, Ctx, MergeMode, Plugin, Result, State, Subscription, Update, When};
+use sins_plugin::settings::{Setting, Table};
+use sins_plugin::sins::{Patch as Place, Sins};
+use sins_plugin::web::{Http, Page, Response, WebUi};
+use sins_plugin::{
+    config, text, Ctx, MergeMode, Plugin, Result, State, Subscription, Update, When,
+};
 use winhook::dprintf;
 
 use crate::update::{http_get, Cancel};
 
 /// Next to the folder of the plugins.
-const FOLDER: &str = "srs_patches";
+const FOLDER: &str = "patches";
 const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
 
 config! {
     #[name(en = "Patches", zh = "补丁", ja = "パッチ")]
     #[doc(
-        en = "Changes to the code of the game, made in memory when it starts. The files of the game are not changed. Which patches there are is up to the patch files in the folder srs_patches.",
-        zh = "对游戏代码的修改，在游戏启动时写入内存，不改动游戏文件。有哪些补丁取决于 srs_patches 文件夹中的补丁文件。",
-        ja = "ゲームのコードへの変更。起動時にメモリ上で行い、ゲームのファイルは変更しません。使えるパッチは srs_patches フォルダーのパッチファイルで決まります。",
+        en = "Changes to the code of the game, made in memory when it starts. The files of the game are not changed. Which patches there are is up to the patch files in the folder sins\\patches.",
+        zh = "对游戏代码的修改，在游戏启动时写入内存，不改动游戏文件。有哪些补丁取决于 sins\\patches 文件夹中的补丁文件。",
+        ja = "ゲームのコードへの変更。起動時にメモリ上で行い、ゲームのファイルは変更しません。使えるパッチは sins\\patches フォルダーのパッチファイルで決まります。",
     )]
     pub struct Settings {
         #[name(en = "Patch address", zh = "补丁地址", ja = "パッチのアドレス")]
         #[doc(
-            en = "The address of a folder of patch files on a server. Must be an https:// address. Each time srs starts, it gets the patch file of each program of the game from it, and the patches that fit are listed below. Empty: only the files that are in srs_patches are used.",
-            zh = "服务器上存放补丁文件的目录地址，须为 https:// 地址。srs 每次启动时从该地址取得游戏各程序对应的补丁文件，适用的补丁会列在下方。留空则只使用 srs_patches 中已有的文件。",
-            ja = "サーバー上のパッチファイルのフォルダーのアドレス。https:// のアドレスに限ります。srs は起動のたびに、ゲームの各プログラムのパッチファイルをここから取得し、適用できるパッチを以下に並べます。空欄なら srs_patches にあるファイルだけを使います。",
+            en = "The address of a folder of patch files on a server. Must be an https:// address. Each time sins starts, it gets the patch file of each program of the game from it, and the patches that fit are listed below. Empty: only the files that are in sins\\patches are used.",
+            zh = "服务器上存放补丁文件的目录地址，须为 https:// 地址。sins 每次启动时从该地址取得游戏各程序对应的补丁文件，适用的补丁会列在下方。留空则只使用 sins\\patches 中已有的文件。",
+            ja = "サーバー上のパッチファイルのフォルダーのアドレス。https:// のアドレスに限ります。sins は起動のたびに、ゲームの各プログラムのパッチファイルをここから取得し、適用できるパッチを以下に並べます。空欄なら sins\\patches にあるファイルだけを使います。",
         )]
         url: String = "",
         #[name(en = "Patches", zh = "各补丁的开关", ja = "各パッチの設定")]
@@ -377,7 +379,7 @@ enum Wake {
 
 struct Patcher {
     ctx: Ctx,
-    srs: Srs,
+    sins: Sins,
     lang: String,
     folder: PathBuf,
     items: State,
@@ -390,14 +392,14 @@ struct Patcher {
     said: Mutex<BTreeMap<String, Vec<String>>>,
     /// The programs as they were read, each until its file is another.
     read: Mutex<BTreeMap<PathBuf, Read>>,
-    /// The patch files that were asked for since srs runs.
+    /// The patch files that were asked for since sins runs.
     asked: Mutex<std::collections::BTreeSet<String>>,
     /// To the thread that fetches: an address and a patch file.
     fetch: mpsc::Sender<(String, String)>,
 }
 
 impl Patcher {
-    /// The programs that srs starts, as plugins say, with their patch files.
+    /// The programs that sins starts, as plugins say, with their patch files.
     fn image(&self, path: &Path) -> Option<Arc<Image>> {
         let file = std::fs::metadata(path).ok()?;
         let now = (file.modified().ok(), file.len());
@@ -417,7 +419,7 @@ impl Patcher {
         let said = self.programs.get().map(|heard| {
             heard.0.value(|v| String::from_utf8_lossy(v.unwrap_or_default()).into_owned())
         });
-        // A line each: what the program is to srs, and its command line.
+        // A line each: what the program is to sins, and its command line.
         let commands =
             said.iter().flat_map(|said| said.lines()).filter_map(|line| line.split_once('\t'));
         for (_, command) in commands {
@@ -490,7 +492,7 @@ impl Patcher {
             items.push(format!("{name}\t{file}\t{state}\t{note}"));
         }
         let _ = self.ctx.describe_settings(&settings);
-        let _ = self.srs.set_patches(&places);
+        let _ = self.sins.set_patches(&places);
         self.items.set(items.join("\n").as_bytes());
     }
 
@@ -547,23 +549,23 @@ fn wanted(settings: &Settings) -> (String, BTreeMap<String, bool>) {
 
 impl Plugin for Patch {
     const NAME: &'static str = "patch";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::GAME;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::GAME;
     const PROVIDES: &'static [&'static str] = &["patch"];
     type Config = Settings;
-    type Uses = Srs;
+    type Uses = Sins;
 
-    fn start(ctx: Ctx, settings: Settings, srs: Srs) -> Result<Self> {
+    fn start(ctx: Ctx, settings: Settings, sins: Sins) -> Result<Self> {
         let svc = ctx.provide("patch")?;
         let (wake, woken) = mpsc::channel();
         let wanted = Arc::new(Mutex::new(wanted(&settings)));
-        if srs.describing()? {
+        if sins.describing()? {
             return Ok(Self { wanted, wake });
         }
-        let plugins = PathBuf::from(srs.plugins()?);
+        let plugins = PathBuf::from(sins.plugins()?);
         let folder = plugins.parent().unwrap_or(Path::new("")).join(FOLDER);
         svc.state("folder", MergeMode::Latest)?.set(folder.to_string_lossy().as_bytes());
 
-        // What srs starts is what `launch` says.
+        // What sins starts is what `launch` says.
         let look = wake.clone();
         let programs = ctx.when_service("launch", move |_, launch| {
             let said = launch.state("programs")?;
@@ -574,8 +576,8 @@ impl Plugin for Patch {
         let (fetch, jobs) = mpsc::channel::<(String, String)>();
         let patcher = Patcher {
             ctx,
-            srs,
-            lang: srs.language().unwrap_or_default(),
+            sins,
+            lang: sins.language().unwrap_or_default(),
             folder,
             items: svc.state("items", MergeMode::Latest)?,
             programs,
@@ -588,7 +590,7 @@ impl Plugin for Patch {
         };
         // A game gets the patches as the files are when it starts, whatever was read before.
         let asked = wake.clone();
-        srs.on_handshake(move || {
+        sins.on_handshake(move || {
             let (done, told) = mpsc::channel();
             if asked.send(Wake::Asked(done)).is_ok() {
                 let _ = told.recv_timeout(Duration::from_secs(10));
@@ -804,7 +806,7 @@ mod tests {
 
     #[test]
     fn a_patch_file_of_the_address_takes_the_place_of_the_one_that_is_there() {
-        let folder = std::env::temp_dir().join(format!("srs_patch_{}", std::process::id()));
+        let folder = std::env::temp_dir().join(format!("sins_patch_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&folder);
         let base =
             serve(vec![("a.exe-00000001.json", FILE), ("page.exe-00000001.json", "<html>")], 4);

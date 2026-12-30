@@ -1,20 +1,20 @@
-//! What `auto` takes over from `segatools.ini` when it generates `srs.toml`.
+//! What `auto` takes over from `segatools.ini` when it generates `sins.toml`.
 
 use std::path::{Path, PathBuf};
 
-use srs_plugin::text;
+use sins_plugin::text;
 
 use winhook::toml::TomlValue;
 
-/// Settings of `segatools.ini` in the terms of srs, and what had no place.
+/// Settings of `segatools.ini` in the terms of sins, and what had no place.
 #[derive(Debug, Default, PartialEq)]
 pub struct Import {
     pub file: PathBuf,
-    /// Keys of `srs.toml` and their values.
+    /// Keys of `sins.toml` and their values.
     pub settings: Vec<(String, TomlValue)>,
-    /// `[section] key` of what srs has nothing for.
+    /// `[section] key` of what sins has nothing for.
     pub left: Vec<String>,
-    /// DLLs that go into the srs_plugins folder, such as that of `[aimeio] path`.
+    /// DLLs that go into the sins\plugins folder, such as that of `[aimeio] path`.
     pub dlls: Vec<String>,
     /// `[section] key` of the sections of those DLLs, which they read from `segatools.ini` themselves.
     pub theirs: Vec<String>,
@@ -58,18 +58,18 @@ fn number(value: &str) -> Option<i64> {
     }
 }
 
-/// How a value of segatools becomes one of srs.
+/// How a value of segatools becomes one of sins.
 #[derive(Clone, Copy)]
 enum As {
     Text,
     Number,
     Flag,
-    /// A virtual-key code, which srs writes as `0x..`.
+    /// A virtual-key code, which sins writes as `0x..`.
     Key,
 }
 
-/// `[section] key` of segatools, and where it goes in `srs.toml`. Where segatools has a device
-/// off, the real one is used: that is `<id> = false` in `[devices]` of srs.
+/// `[section] key` of segatools, and where it goes in `sins.toml`. Where segatools has a device
+/// off, the real one is used: that is `<id> = false` in `[devices]` of sins.
 const MAP: &[(&str, &str, &str, As)] = &[
     ("vfs", "enable", "vfs.enable", As::Flag),
     ("vfs", "amfs", "vfs.amfs", As::Text),
@@ -123,7 +123,7 @@ const MAP: &[(&str, &str, &str, As)] = &[
     ("io4", "coin", "keyboard.cabinet.coin", As::Key),
 ];
 
-/// Reads `path`. Where devices are, srs knows from the game.
+/// Reads `path`. Where devices are, sins knows from the game.
 pub fn import(path: &Path) -> Option<Import> {
     let text = std::fs::read(path).ok()?;
     let mut import = Import { file: path.to_path_buf(), ..Import::default() };
@@ -274,7 +274,7 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
 }
 
 impl Import {
-    /// Makes the folder of the game one of srs: the DLLs of `dlls` go into `plugins`, and what was
+    /// Makes the folder of the game one of sins: the DLLs of `dlls` go into `plugins`, and what was
     /// there for segatools only goes into [`BACKUP`] next to `segatools.ini`. That file stays where
     /// it is as long as a DLL may read it; with no DLL, it goes there too. Nothing is deleted or
     /// overwritten, and whatever cannot be moved stays. Says what it did.
@@ -353,9 +353,9 @@ impl Import {
         if !self.placed.is_empty() {
             lines.push(text!(
                 lang,
-                en = "These DLLs are in the srs_plugins folder now:",
-                zh = "以下 DLL 已放入 srs_plugins 文件夹：",
-                ja = "次の DLL は srs_plugins フォルダーに入れました："
+                en = "These DLLs are in the sins\\plugins folder now:",
+                zh = "以下 DLL 已放入 sins\\plugins 文件夹：",
+                ja = "次の DLL は sins\\plugins フォルダーに入れました："
             ));
             lines.extend(self.placed.iter().map(|dll| format!("- {dll}")));
         }
@@ -364,9 +364,9 @@ impl Import {
         if !missing.is_empty() {
             lines.push(text!(
                 lang,
-                en = "Put these DLLs into the srs_plugins folder:",
-                zh = "请将以下 DLL 放入 srs_plugins 文件夹：",
-                ja = "次の DLL は srs_plugins フォルダーに入れてください："
+                en = "Put these DLLs into the sins\\plugins folder:",
+                zh = "请将以下 DLL 放入 sins\\plugins 文件夹：",
+                ja = "次の DLL は sins\\plugins フォルダーに入れてください："
             ));
             lines.extend(missing.iter().map(|dll| format!("- {dll}")));
         }
@@ -382,9 +382,9 @@ impl Import {
         if !self.left.is_empty() {
             lines.push(text!(
                 lang,
-                en = "These settings have no equivalent in srs and were not imported:",
-                zh = "以下设置在 srs 中没有对应项，未导入：",
-                ja = "次の設定は srs に対応するものがなく、取り込んでいません："
+                en = "These settings have no equivalent in sins and were not imported:",
+                zh = "以下设置在 sins 中没有对应项，未导入：",
+                ja = "次の設定は sins に対応するものがなく、取り込んでいません："
             ));
             lines.push(self.left.join(", "));
         }
@@ -398,7 +398,7 @@ mod tests {
 
     #[test]
     fn segatools_settings_find_their_place() {
-        let dir = std::env::temp_dir().join(format!("srs-segatools-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sins-segatools-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let ini = dir.join("segatools.ini");
         std::fs::write(
@@ -435,7 +435,8 @@ mod tests {
 
     /// A folder as segatools leaves it, with `ini` as its `segatools.ini`.
     fn folder(name: &str, ini: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("srs-segatools-{name}-{}", std::process::id()));
+        let dir =
+            std::env::temp_dir().join(format!("sins-segatools-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("segatools.ini"), ini).unwrap();
@@ -474,7 +475,7 @@ mod tests {
             "tidy",
             "[chuniio]\npath32=aime_x86.dll\npath64=chuniio.dll\nkey=1\n[aimeio]\npath=gone.dll\n",
         );
-        let plugins = dir.join("srs_plugins");
+        let plugins = dir.join(r"sins\plugins");
         let mut import = import(&dir.join("segatools.ini")).unwrap();
         assert_eq!(import.dlls, ["aime_x86.dll", "chuniio.dll", "gone.dll"]);
         assert_eq!(import.theirs, ["[chuniio] key"]);
@@ -495,11 +496,14 @@ mod tests {
         // The DLLs read it, and the rest is not of segatools.
         assert_eq!(
             files(&dir),
-            ["amdaemon.exe", "gamehook.dll", "segatools.ini", BACKUP, "srs_plugins", "tools.bat"]
+            ["amdaemon.exe", "gamehook.dll", "segatools.ini", BACKUP, "sins", "tools.bat"]
         );
         let note = import.note("en");
-        assert!(note.contains("in the srs_plugins folder now"), "{note}");
-        assert!(note.contains("Put these DLLs into the srs_plugins folder:\n- gone.dll"), "{note}");
+        assert!(note.contains("in the sins\\plugins folder now"), "{note}");
+        assert!(
+            note.contains("Put these DLLs into the sins\\plugins folder:\n- gone.dll"),
+            "{note}"
+        );
         assert!(note.contains("start.bat"), "{note}");
         // Once more changes nothing.
         let before = (files(&dir), files(&plugins), files(&dir.join(BACKUP)));
@@ -516,14 +520,14 @@ mod tests {
         std::fs::create_dir_all(dir.join(BACKUP)).unwrap();
         std::fs::write(dir.join(BACKUP).join("start.bat"), b"mine").unwrap();
         let mut import = import(&dir.join("segatools.ini")).unwrap();
-        let said = import.tidy(&dir.join("srs_plugins"));
+        let said = import.tidy(&dir.join(r"sins\plugins"));
         assert!(said.iter().any(|line| line.starts_with("cannot put start.bat")), "{said:?}");
         assert_eq!(std::fs::read(dir.join(BACKUP).join("start.bat")).unwrap(), b"mine");
         assert!(dir.join("start.bat").is_file());
         assert!(!dir.join("segatools.ini").exists());
         assert_eq!(import.file, dir.join(BACKUP).join("segatools.ini"));
         // DLLs that no setting names are not plugins.
-        assert!(dir.join("chuniio.dll").is_file() && !dir.join("srs_plugins").exists());
+        assert!(dir.join("chuniio.dll").is_file() && !dir.join(r"sins\plugins").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

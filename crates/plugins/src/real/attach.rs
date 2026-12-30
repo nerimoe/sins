@@ -17,12 +17,12 @@
 
 use std::collections::BTreeSet;
 
-use srs_plugin::device::{Declared, Devices, Transport};
-use srs_plugin::settings::{Config, Setting, Settings};
-use srs_plugin::{Ctx, MergeMode, Plugin, Registrar, Result, State};
+use sins_plugin::device::{Declared, Devices, Transport};
+use sins_plugin::settings::{Config, Setting, Settings};
+use sins_plugin::{Ctx, MergeMode, Plugin, Registrar, Result, State};
 
 pub fn register(reg: &mut Registrar<'_>) {
-    srs_plugin::plugin::register::<Real>(reg);
+    sins_plugin::plugin::register::<Real>(reg);
 }
 
 /// `[real]`: a setting for each device, see [`sync`].
@@ -34,19 +34,19 @@ impl Config for Wanted {
             .text(
                 "en",
                 "Real devices",
-                "The devices of the cabinet of which a real one is connected to this PC. The game keeps talking to the device that srs emulates, and srs uses the real one as well: the inputs of a real IO4 are merged with those of the keyboard and other plugins, and the lights go to real light boards too.
+                "The devices of the cabinet of which a real one is connected to this PC. The game keeps talking to the device that sins emulates, and sins uses the real one as well: the inputs of a real IO4 are merged with those of the keyboard and other plugins, and the lights go to real light boards too.
                  Each setting below is for one device, under its name in [devices], which must stay on.",
             )
             .text(
                 "zh",
                 "实体设备",
-                "机台上接在本机的实体设备。游戏仍然和 srs 模拟的设备通信，srs 同时使用实体设备：实体 IO4 的输入与键盘等插件的输入合并，灯光同时发给实体灯光板。
+                "机台上接在本机的实体设备。游戏仍然和 sins 模拟的设备通信，sins 同时使用实体设备：实体 IO4 的输入与键盘等插件的输入合并，灯光同时发给实体灯光板。
                  下面每项对应一台设备，名称与 [devices] 中的相同，该设备在 [devices] 中须保持开启。",
             )
             .text(
                 "ja",
                 "実機デバイス",
-                "この PC に接続した筐体の実機デバイス。ゲームは srs がエミュレートしたデバイスと通信し続け、srs は実機も使います。実機 IO4 の入力はキーボードなどのプラグインの入力と統合され、ライトは実機ライトボードにも送られます。
+                "この PC に接続した筐体の実機デバイス。ゲームは sins がエミュレートしたデバイスと通信し続け、sins は実機も使います。実機 IO4 の入力はキーボードなどのプラグインの入力と統合され、ライトは実機ライトボードにも送られます。
                  以下の各項目は 1 台のデバイスに対応し、名前は [devices] と同じです。そのデバイスは [devices] で有効のままにします。",
             );
         let on = Setting::new("enable", Some(true))
@@ -55,7 +55,7 @@ impl Config for Wanted {
             .text("ja", "有効", "");
         // One for each device, under its name: see `sync`.
         let mut any = Setting::new::<bool>("*", None).hidden();
-        any.kind = srs_plugin::abi::VALUE_ANY;
+        any.kind = sins_plugin::abi::VALUE_ANY;
         vec![section, on, any]
     }
 
@@ -132,7 +132,7 @@ struct Real;
 
 impl Plugin for Real {
     const NAME: &'static str = "real";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::CABINET;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::CABINET;
     const PROVIDES: &'static [&'static str] = &["real"];
     type Config = Wanted;
     type Uses = Devices;

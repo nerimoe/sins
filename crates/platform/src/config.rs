@@ -10,7 +10,7 @@ pub struct GfxConfig {
 }
 
 impl GfxConfig {
-    /// From the table `d3d9` of `srs`, one `<what> <value>` per line: `windowed` and `framed`
+    /// From the table `d3d9` of `sins`, one `<what> <value>` per line: `windowed` and `framed`
     /// with `yes` or `no`, `monitor` with its number, `dpi_aware` with `yes` or `no`. Without any
     /// line, nothing is done to the windows of the game.
     pub fn of_lines<'a>(lines: impl Iterator<Item = &'a str>) -> Self {
@@ -45,7 +45,7 @@ pub struct PlatformConfig {
 }
 
 impl PlatformConfig {
-    /// From the settings of srs and from what plugins say of the windows of the game, see
+    /// From the settings of sins and from what plugins say of the windows of the game, see
     /// [`GfxConfig::of_lines`].
     pub fn load(doc: &TomlDoc, d3d9: &[String]) -> Self {
         Self {

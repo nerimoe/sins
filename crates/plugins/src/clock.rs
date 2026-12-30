@@ -1,8 +1,8 @@
 //! Built-in `clock` plugin: the time in Japan, where games of SEGA believe to be, and days without
-//! the hours of their maintenance, as part of the PC that games see (`Srs::set_pc`).
+//! the hours of their maintenance, as part of the PC that games see (`Sins::set_pc`).
 
-use srs_plugin::srs::{Day, Pc};
-use srs_plugin::{config, Ctx, Plugin, Result, Srs, Update};
+use sins_plugin::sins::{Day, Pc};
+use sins_plugin::{config, Ctx, Plugin, Result, Sins, Update};
 
 /// In minutes east of UTC.
 const JAPAN: i32 = 9 * 60;
@@ -58,17 +58,17 @@ impl Settings {
     }
 }
 
-pub struct Clock(Srs);
+pub struct Clock(Sins);
 
 impl Plugin for Clock {
     const NAME: &'static str = "clock";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::CABINET;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::CABINET;
     type Config = Settings;
-    type Uses = Srs;
+    type Uses = Sins;
 
-    fn start(_ctx: Ctx, settings: Settings, srs: Srs) -> Result<Self> {
-        srs.set_pc(&settings.pc())?;
-        Ok(Self(srs))
+    fn start(_ctx: Ctx, settings: Settings, sins: Sins) -> Result<Self> {
+        sins.set_pc(&settings.pc())?;
+        Ok(Self(sins))
     }
 
     /// The game has learned it as it started; the next one learns this.

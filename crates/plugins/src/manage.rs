@@ -1,17 +1,17 @@
-//! What srs says of its plugins and their settings, and how these are changed, for the plugin that
+//! What sins says of its plugins and their settings, and how these are changed, for the plugin that
 //! shows them to the player (`page.settings`), in JSON:
 //!
 //! - Nothing: what there is, as `{ config, plugins: [...] }`. See [`list`].
 //! - `{ "set": { "<key>": <value>, ... } }`: writes these to the config, with whole keys such as
 //!   `http.listen`, and `null` for what is not to be set any more. All of them or, if anything is
-//!   wrong, none: `{ "ok": true }` or `{ "error": "...", "key": "..." }`. srs then reads the config
+//!   wrong, none: `{ "ok": true }` or `{ "error": "...", "key": "..." }`. sins then reads the config
 //!   again as if the player had changed it.
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
 use serde_json::{json, Map, Value};
-use srs_plugin::abi;
+use sins_plugin::abi;
 use winhook::toml::{self, TomlDoc, TomlValue};
 
 use crate::config::{self, Level, Setting, Text, RESERVED, SECTION};
@@ -217,13 +217,13 @@ fn set(
 mod tests {
     use super::*;
     use crate::loader::builtin_spec;
-    use srs_plugin::settings::Setting as Said;
+    use sins_plugin::settings::Setting as Said;
 
     #[test]
     fn settings_are_told_and_changed_but_no_secret_is() {
-        let dir = std::env::temp_dir().join(format!("srs_manage_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sins_manage_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("srs.toml");
+        let path = dir.join("sins.toml");
         let text = "[pad]\nport = 5\ntoken = \"abc\"\n\n[pad.names]\none = \"1\"\n";
         std::fs::write(&path, text).unwrap();
         let bus: &'static bus::Bus = Box::leak(Box::default());

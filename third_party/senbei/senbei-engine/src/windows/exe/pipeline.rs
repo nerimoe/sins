@@ -1936,7 +1936,7 @@ impl<'a> Unpacker<'a> {
         // PE32+ counterpart of that fix. EXEs keep the original /FIXED zeroing.
         let is_dll = (get_u16(&u.decompressed, pe_off2.wrapping_add(22)) & 0x2000) != 0;
         if !new_layout && !is_dll && super::super::keep_exe_relocations() {
-            // Left as restored: the image is moved by this table (srs).
+            // Left as restored: the image is moved by this table (sins).
         } else if !new_layout && !is_dll {
             write_u16(&mut u.decompressed, pe_off2.wrapping_add(0x5E), 0);
             write_u32(&mut u.decompressed, pe_off2.wrapping_add(0xB0), 0);

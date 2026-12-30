@@ -52,7 +52,7 @@ fn last_error(what: &str) -> String {
     )
 }
 
-/// The host and everything it does end with srs, however srs ends.
+/// The host and everything it does end with sins, however sins ends.
 fn job() -> Result<HANDLE, String> {
     unsafe {
         let job = CreateJobObjectW(ptr::null(), ptr::null());
@@ -125,12 +125,12 @@ fn connect(base: &str, which: &str, access: u32, process: HANDLE) -> Result<HAND
 }
 
 impl Hosted {
-    /// `hook` is the hook of srs of the kind of the DLL.
+    /// `hook` is the hook of sins of the kind of the DLL.
     pub fn start(path: &Path, exports: Vec<String>, hook: &Path) -> Result<Self, String> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let base =
-            format!("srs-dllhost-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
-        // Kept open for as long as srs runs.
+            format!("sins-dllhost-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
+        // Kept open for as long as sins runs.
         let job = job()?;
         let process = spawn(&base, path, hook, job)?;
         let calls = connect(&base, "calls", GENERIC_READ | GENERIC_WRITE, process)?;

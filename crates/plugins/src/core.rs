@@ -1,54 +1,54 @@
-//! The service `srs`: what srs.exe itself knows, for plugins such as `launch` and `auto`. Its
-//! settings, `[srs.*]`, are for the hook in the game.
+//! The service `sins`: what sins.exe itself knows, for plugins such as `launch` and `auto`. Its
+//! settings, `[sins.*]`, are for the hook in the game.
 //!
 //! - `State`: `config`, `plugins`, `version`, `commit`, `command`, `hooks` and `dlls` (one per
-//!   line), `debug` (`1` or nothing), `describe` (`1` when srs only says what plugins say, and starts
+//!   line), `debug` (`1` or nothing), `describe` (`1` when sins only says what plugins say, and starts
 //!   nothing)
 //! - `State`: `exit`, with a `u32` exit code (`MergeMode::Latest`)
-//! - `State`: `srs.hook.ready`, when a process with the hook has read its settings (`MergeMode::Latest`)
-//! - `State`: `language` of what srs writes to the config, e.g. `zh`
+//! - `State`: `sins.hook.ready`, when a process with the hook has read its settings (`MergeMode::Latest`)
+//! - `State`: `language` of what sins writes to the config, e.g. `zh`
 //! - `State`: `game`, `game_id` and `platform_id`, what the cabinet is of: the family of the game
-//!   (such as `mai2`), its ID and the kind of cabinet. Each is what `[srs.platform]` says, or else
-//!   what the plugin of a game proposes, empty if there is neither. srs itself does not know what
+//!   (such as `mai2`), its ID and the kind of cabinet. Each is what `[sins.platform]` says, or else
+//!   what the plugin of a game proposes, empty if there is neither. sins itself does not know what
 //!   any of them means, and no plugin runs or not by them
-//! - `State`: `platform.game`, `platform.game_id` and `platform.platform_id`, what `[srs.platform]`
+//! - `State`: `platform.game`, `platform.game_id` and `platform.platform_id`, what `[sins.platform]`
 //!   itself says of them, empty where it says nothing: plugins of games go by the first
 //! - `State`: `proposed.game`, `proposed.game_id` and `proposed.platform_id`, which the plugin of
-//!   a game sets while it takes the game for its own, see `srs_plugin::game`. Of several, the
-//!   plugin loaded last counts, and srs says so
+//!   a game sets while it takes the game for its own, see `sins_plugin::game`. Of several, the
+//!   plugin loaded last counts, and sins says so
 //! - `State`: `game_version`, such as `2.55.00`, set by whoever knows the game, such as its
 //!   plugin. Not set if nobody does
 //! - `State`: `registry` (`MergeMode::Keyed`), values that games find in the registry of Windows in
-//!   place of what is really there, one per line, see `srs_plugin::srs::RegValue`. The hook gets
+//!   place of what is really there, one per line, see `sins_plugin::sins::RegValue`. The hook gets
 //!   them when a game starts, and knows none by itself
 //! - `State`: `paths` (`MergeMode::Keyed`), where games find files and folders instead of where
-//!   they look, one `<from> <to>` per line, see `Srs::set_paths`. The same goes for them
+//!   they look, one `<from> <to>` per line, see `Sins::set_paths`. The same goes for them
 //! - `State`: `names` (`MergeMode::Keyed`), where the names that games look up lead instead, one
-//!   `<name> <where>` per line, see `Srs::set_names`. The same goes for them
+//!   `<name> <where>` per line, see `Sins::set_names`. The same goes for them
 //! - `State`: `addresses` (`MergeMode::Keyed`), where connections of games to an address go instead,
-//!   one `<from> <to>` per line, see `Srs::set_addresses`. The same goes for them
+//!   one `<from> <to>` per line, see `Sins::set_addresses`. The same goes for them
 //! - `State`: `ignored` (`MergeMode::Latest`), the sources that states do not hear, one
 //!   `<state> <plugin> [<label>]` per line, see [`bus::Ignore`]. Those of every plugin count, and
 //!   at once
 //! - `State`: `network` (`MergeMode::Keyed`), the network that games believe the PC to be in, see
-//!   `Srs::set_network`. The same goes for it
+//!   `Sins::set_network`. The same goes for it
 //! - `State`: `pc` (`MergeMode::Keyed`), what else the PC is like to games: its name, its time and
-//!   what they may do to it, see `Srs::set_pc`. The same goes for it
+//!   what they may do to it, see `Sins::set_pc`. The same goes for it
 //! - `State`: `functions` (`MergeMode::Keyed`), what functions of DLLs answer games, see
-//!   `Srs::set_functions`. The same goes for them
+//!   `Sins::set_functions`. The same goes for them
 //! - `State`: `patches` (`MergeMode::Keyed`), places in the code of the game where bytes are to be
-//!   others, see `Srs::set_patches`. The hook changes them in memory when a game starts, and its
+//!   others, see `Sins::set_patches`. The hook changes them in memory when a game starts, and its
 //!   files stay as they are
-//! - `State`: `srs.settings.declared`, what running plugins say about their settings: a TOML array
+//! - `State`: `sins.settings.declared`, what running plugins say about their settings: a TOML array
 //!   of `[key, default, comment]` for settings and `[table, comment]` for sections (`MergeMode::Latest`)
-//! - `State`: `srs.settings.unused`, the keys of the config that nothing uses, and
-//!   `srs.settings.dropped`, those that are to be removed from it, one per line: set before
-//!   `srs.settings.declared`, for whoever writes the config
+//! - `State`: `sins.settings.unused`, the keys of the config that nothing uses, and
+//!   `sins.settings.dropped`, those that are to be removed from it, one per line: set before
+//!   `sins.settings.declared`, for whoever writes the config
 //! - `Hook`: `tables`, which changes the seven above as all plugins together have them, before a game
-//!   gets them: lines of `<table> <line>`, see `Srs::on_tables`
+//!   gets them: lines of `<table> <line>`, see `Sins::on_tables`
 //! - `Hook`: `handshake`, run when a process with the hook connects, before it learns its devices
 //!   and settings, for those who tell it something then, such as `devices`
-//! - `State`: `setup`, `1` if srs was started to set it up and not to play (`srs.exe --setup`)
+//! - `State`: `setup`, `1` if sins was started to set it up and not to play (`sins.exe --setup`)
 //! - `State`: `dipsw.1` to `dipsw.8`, the DIP switches of the cabinet, `[1]` for on and `[0]` for
 //!   off. Plugins that know the cabinet set them; the plugin `system` gives them to the game when it
 //!   connects, so a change applies the next time the game starts, as on a real cabinet. Unset ones
@@ -57,50 +57,50 @@
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, RwLock};
 
-use srs_plugin::settings::{Config as _, Section};
-use srs_plugin::srs::{Tables, UNUSED};
-use srs_plugin::{config, Ctx, Hook, MergeMode, Plugin, Result, State, Update};
+use sins_plugin::settings::{Config as _, Section};
+use sins_plugin::sins::{Tables, UNUSED};
+use sins_plugin::{config, Ctx, Hook, MergeMode, Plugin, Result, State, Update};
 use winhook::dprintf;
 use winhook::toml::TomlValue;
 
 use crate::config;
 use crate::instances::{Declared, Spec, Updatable};
 
-/// What srs.exe was started with.
+/// What sins.exe was started with.
 #[derive(Clone, Default)]
 pub struct Core {
     pub config: PathBuf,
-    /// Where plugins are unless the config or `SRS_PLUGINS` say otherwise: `srs_plugins` next to
-    /// srs.exe.
+    /// Where plugins are unless the config or `SINS_PLUGINS` say otherwise: `sins\plugins` next to
+    /// sins.exe.
     pub plugins: PathBuf,
     pub version: String,
     pub commit: String,
     /// What to start, from the command line. Empty for whatever the config says.
     pub command: String,
-    /// The DLLs that connect a process to srs, one for each kind of process (x64 and x86).
+    /// The DLLs that connect a process to sins, one for each kind of process (x64 and x86).
     pub hooks: Vec<String>,
     /// More DLLs to load into every process.
     pub dlls: Vec<String>,
     pub debug: bool,
-    /// Only to say what plugins say, see `srs.exe --describe`. Nothing is started.
+    /// Only to say what plugins say, see `sins.exe --describe`. Nothing is started.
     pub describe: bool,
-    /// Not to play but to set srs up, see `srs.exe --setup`: no game is started.
+    /// Not to play but to set sins up, see `sins.exe --setup`: no game is started.
     pub setup: bool,
-    /// Ends srs with an exit code.
+    /// Ends sins with an exit code.
     pub exit: Option<Arc<dyn Fn(u32) + Send + Sync>>,
 }
 
-/// The name of the folder of plugins. Not `plugins`, which MelonLoader and others have, too.
-pub const PLUGINS: &str = "srs_plugins";
+/// The folder of plugins. In one of sins, as MelonLoader and others have a `plugins`, too.
+pub const PLUGINS: &str = r"sins\plugins";
 
 /// The DIP switches there are.
 pub const DIPSW: u8 = 8;
 
 static HOOKS: RwLock<Vec<String>> = RwLock::new(Vec::new());
 
-/// Where plugins are: `SRS_PLUGINS`, else `setting` (`[srs] plugins`), else next to srs.exe.
+/// Where plugins are: `SINS_PLUGINS`, else `setting` (`[sins] plugins`), else next to sins.exe.
 pub(crate) fn plugins(core: &Core, setting: &str) -> PathBuf {
-    if let Some(dir) = std::env::var_os("SRS_PLUGINS") {
+    if let Some(dir) = std::env::var_os("SINS_PLUGINS") {
         return dir.into();
     }
     if !setting.trim().is_empty() {
@@ -127,7 +127,7 @@ pub(crate) fn set_hooks(hooks: &[String]) {
     }
 }
 
-/// What plugins tell games of the cabinet: a state of `srs` each, which a game gets as it starts.
+/// What plugins tell games of the cabinet: a state of `sins` each, which a game gets as it starts.
 const TABLES: [&str; 10] = [
     "registry",
     "paths",
@@ -141,7 +141,7 @@ const TABLES: [&str; 10] = [
     "patches",
 ];
 
-struct SrsHandles {
+struct SinsHandles {
     hook_ready: State,
     file_written: State,
     settings_declared: State,
@@ -154,10 +154,10 @@ struct SrsHandles {
     tables: Hook,
 }
 
-/// Bridge between the host and the running `srs` plugin's SDK handles.
+/// Bridge between the host and the running `sins` plugin's SDK handles.
 pub(crate) struct CoreBridge {
     core: Core,
-    handles: Mutex<Option<SrsHandles>>,
+    handles: Mutex<Option<SinsHandles>>,
     /// Where plugins meet. Without it nothing is ignored, see [`Self::ignore`].
     bus: Option<&'static bus::Bus>,
 }
@@ -182,7 +182,7 @@ impl CoreBridge {
             let (Some(state), Some(plugin)) = (words.next(), words.next()) else {
                 if !line.trim().is_empty() {
                     dprintf!(
-                        "srs: '{line}' names no source to ignore: <state> <plugin> [<label>]\n"
+                        "sins: '{line}' names no source to ignore: <state> <plugin> [<label>]\n"
                     );
                 }
                 continue;
@@ -214,7 +214,7 @@ impl CoreBridge {
         }
     }
 
-    /// What a process with the hook gets: the settings of `srs`, and what plugins say of the
+    /// What a process with the hook gets: the settings of `sins`, and what plugins say of the
     /// cabinet.
     pub(crate) fn hook_settings(&self, mut settings: config::Values) -> config::Values {
         let handles = self.handles.lock().unwrap();
@@ -294,7 +294,7 @@ impl CoreBridge {
     }
 
     /// Tells plugins, such as `update`, which plugins say where their updates are: one per line,
-    /// name, version, update URL and DLL, separated by tabs, and then `unused` for one that srs
+    /// name, version, update URL and DLL, separated by tabs, and then `unused` for one that sins
     /// does not load.
     pub(crate) fn plugins_updatable(&self, plugins: &[Updatable]) {
         let state = self.handles.lock().unwrap().as_ref().map(|h| h.updatable.clone());
@@ -316,17 +316,17 @@ impl CoreBridge {
 }
 
 config! {
-    #[name(en = "srs", zh = "srs", ja = "srs")]
+    #[name(en = "sins", zh = "sins", ja = "sins")]
     #[doc(
-        en = "The settings of srs itself. Changes take effect when the game starts again.",
-        zh = "srs 本身的设置。修改后在重新启动游戏时生效。",
-        ja = "srs 本体の設定。変更はゲームの再起動後に反映されます。",
+        en = "The settings of sins itself. Changes take effect when the game starts again.",
+        zh = "sins 本身的设置。修改后在重新启动游戏时生效。",
+        ja = "sins 本体の設定。変更はゲームの再起動後に反映されます。",
     )]
     pub struct Settings {
         #[name(en = "Language", zh = "语言", ja = "言語")]
         #[doc(
             en = "The language of the notes in the config file and of the web pages: en, zh or ja. Empty for that of Windows.
-                  The notes in the config file are written anew whenever srs starts. Comments of your own stay, unless they are above a setting that srs knows.",
+                  The notes in the config file are written anew whenever sins starts. Comments of your own stay, unless they are above a setting that sins knows.",
             zh = "配置文件中的说明和网页界面使用的语言：en、zh 或 ja。留空则跟随 Windows。
                   配置文件中的说明在每次启动时重新生成。自行添加的注释会保留，位于已知设置上方的除外。",
             ja = "設定ファイルの説明と Web 画面の言語：en、zh、ja のいずれか。空欄なら Windows に合わせます。
@@ -335,16 +335,16 @@ config! {
         language: String = "",
         #[name(en = "Plugin folder", zh = "插件文件夹", ja = "プラグインのフォルダー")]
         #[doc(
-            en = "The folder that contains the plugins. Relative paths start at the game's folder. Empty: srs_plugins next to srs.exe. Takes effect when srs starts again.",
-            zh = "存放插件的文件夹，相对路径以游戏所在目录为基准。留空则为 srs.exe 同目录下的 srs_plugins。重新启动 srs 后生效。",
-            ja = "プラグインを置くフォルダー。相対パスはゲームのフォルダーが基準です。空欄なら srs.exe と同じ場所の srs_plugins。srs の再起動後に反映されます。",
+            en = "The folder that contains the plugins. Relative paths start at the game's folder. Empty: sins\\plugins next to sins.exe. Takes effect when sins starts again.",
+            zh = "存放插件的文件夹，相对路径以游戏所在目录为基准。留空则为 sins.exe 同目录下的 sins\\plugins。重新启动 sins 后生效。",
+            ja = "プラグインを置くフォルダー。相対パスはゲームのフォルダーが基準です。空欄なら sins.exe と同じ場所の sins\\plugins。sins の再起動後に反映されます。",
         )]
         plugins: String = "",
         #[name(en = "Ignored sources", zh = "不采用的来源", ja = "無視する入力元")]
         #[doc(
-            en = "Ignores values set by a plugin, one \"<name> <plugin>\" per entry. A segatools IO DLL is a plugin named after its file: \"cabinet.test chuniio\" prevents chuniio.dll from pressing Test without affecting the keyboard. With a third word, only values the plugin sets under that label are ignored. `srs.exe --describe` shows the source of each value. Takes effect at once.",
-            zh = "忽略指定插件给出的值，每条格式为 \"<名字> <插件>\"。segatools 的 IO DLL 以文件名（不含 .dll）作为插件名：\"cabinet.test chuniio\" 使 chuniio.dll 无法按下 Test，键盘不受影响。加上第三项时，只忽略该插件以此标签给出的值。各值的来源可用 `srs.exe --describe` 查看。立即生效。",
-            ja = "プラグインが出す値を使わないようにします。1 件ずつ \"<名前> <プラグイン>\" と書きます。segatools の IO DLL は、ファイル名（.dll を除く）がプラグイン名です：\"cabinet.test chuniio\" なら chuniio.dll は Test を押せず、キーボードからは押せます。3 語目を書くと、そのラベルで出された値だけが対象です。誰が何を出しているかは `srs.exe --describe` で確認できます。すぐに反映されます。",
+            en = "Ignores values set by a plugin, one \"<name> <plugin>\" per entry. A segatools IO DLL is a plugin named after its file: \"cabinet.test chuniio\" prevents chuniio.dll from pressing Test without affecting the keyboard. With a third word, only values the plugin sets under that label are ignored. `sins.exe --describe` shows the source of each value. Takes effect at once.",
+            zh = "忽略指定插件给出的值，每条格式为 \"<名字> <插件>\"。segatools 的 IO DLL 以文件名（不含 .dll）作为插件名：\"cabinet.test chuniio\" 使 chuniio.dll 无法按下 Test，键盘不受影响。加上第三项时，只忽略该插件以此标签给出的值。各值的来源可用 `sins.exe --describe` 查看。立即生效。",
+            ja = "プラグインが出す値を使わないようにします。1 件ずつ \"<名前> <プラグイン>\" と書きます。segatools の IO DLL は、ファイル名（.dll を除く）がプラグイン名です：\"cabinet.test chuniio\" なら chuniio.dll は Test を押せず、キーボードからは押せます。3 語目を書くと、そのラベルで出された値だけが対象です。誰が何を出しているかは `sins.exe --describe` で確認できます。すぐに反映されます。",
         )]
         ignore: Vec<String> = [] as [&str; 0],
         platform: Section<PlatformSettings>,
@@ -355,9 +355,9 @@ config! {
 config! {
     #[name(en = "Game", zh = "游戏", ja = "ゲーム")]
     #[doc(
-        en = "The game and the type of cabinet. Empty: srs recognizes the game in its folder each time it starts.",
-        zh = "游戏和机台的型号。留空时，srs 每次启动都按所在文件夹里的游戏识别。",
-        ja = "ゲームと筐体の種類。空欄なら、srs は起動のたびにフォルダー内のゲームから判別します。",
+        en = "The game and the type of cabinet. Empty: sins recognizes the game in its folder each time it starts.",
+        zh = "游戏和机台的型号。留空时，sins 每次启动都按所在文件夹里的游戏识别。",
+        ja = "ゲームと筐体の種類。空欄なら、sins は起動のたびにフォルダー内のゲームから判別します。",
     )]
     struct PlatformSettings {
         #[name(en = "Game", zh = "游戏", ja = "ゲーム")]
@@ -416,14 +416,14 @@ config! {
     }
 }
 
-/// What the cabinet is of, each a state of `srs`: the family of the game, its ID, and the kind
-/// of cabinet. srs keeps them, and knows what none of them means.
+/// What the cabinet is of, each a state of `sins`: the family of the game, its ID, and the kind
+/// of cabinet. sins keeps them, and knows what none of them means.
 const PLATFORM: [&str; 3] = ["game", "game_id", "platform_id"];
 
 /// What the cabinet is of, see [`PLATFORM`].
 #[derive(Clone)]
 struct Platform {
-    /// What `[srs.platform]` says, empty where it says nothing.
+    /// What `[sins.platform]` says, empty where it says nothing.
     written: [State; 3],
     /// What plugins of games propose.
     proposed: [State; 3],
@@ -435,7 +435,7 @@ struct Platform {
 }
 
 impl Platform {
-    fn new(svc: &srs_plugin::Export) -> Result<Self> {
+    fn new(svc: &sins_plugin::Export) -> Result<Self> {
         let states = |prefix: &str, mode: MergeMode| -> Result<[State; 3]> {
             let states = PLATFORM.map(|name| svc.state(&format!("{prefix}{name}"), mode));
             let states: Vec<State> = states.into_iter().collect::<Result<_>>()?;
@@ -484,8 +484,8 @@ impl Platform {
         if *told != rivals {
             if rivals.len() > 1 {
                 dprintf!(
-                    "srs: WARNING: {} all take the game for theirs, and that of '{}' counts: \
-                     game in [srs.platform] says which plugin of a game to use\n",
+                    "sins: WARNING: {} all take the game for theirs, and that of '{}' counts: \
+                     game in [sins.platform] says which plugin of a game to use\n",
                     rivals.join(", "),
                     text(&self.counts[0])
                 );
@@ -495,8 +495,8 @@ impl Platform {
     }
 }
 
-pub struct Srs {
-    /// What `[srs] ignore` has, among what other plugins add.
+pub struct Sins {
+    /// What `[sins] ignore` has, among what other plugins add.
     ignored: State,
     language: State,
     platform: Platform,
@@ -505,7 +505,7 @@ pub struct Srs {
     bridge: Option<Arc<CoreBridge>>,
 }
 
-impl Drop for Srs {
+impl Drop for Sins {
     fn drop(&mut self) {
         if let Some(bridge) = &self.bridge {
             *bridge.handles.lock().unwrap() = None;
@@ -514,10 +514,10 @@ impl Drop for Srs {
     }
 }
 
-impl Srs {
+impl Sins {
     fn start_with(ctx: Ctx, settings: Settings, bridge: Option<Arc<CoreBridge>>) -> Result<Self> {
         let core = bridge.as_ref().map(|b| b.core.clone()).unwrap_or_default();
-        let svc = ctx.provide("srs")?;
+        let svc = ctx.provide("sins")?;
         let language = svc.state("language", MergeMode::Highest)?;
         language.set(config::language(&settings.language).as_bytes());
         let platform = Platform::new(&svc)?;
@@ -567,12 +567,12 @@ impl Srs {
         states.push(svc.state("game_version", MergeMode::Highest)?);
         // How games are to show, for the plugins of games: no game is told this as it is.
         states.push(svc.state("display", MergeMode::Keyed)?);
-        let hook_ready = svc.state("srs.hook.ready", MergeMode::Event)?;
-        let file_written = svc.state("srs.file.written", MergeMode::Event)?;
-        let settings_declared = svc.state("srs.settings.declared", MergeMode::Latest)?;
-        let settings_unused = svc.state("srs.settings.unused", MergeMode::Latest)?;
-        let settings_dropped = svc.state("srs.settings.dropped", MergeMode::Latest)?;
-        let updatable = svc.state("srs.plugins.updatable", MergeMode::Latest)?;
+        let hook_ready = svc.state("sins.hook.ready", MergeMode::Event)?;
+        let file_written = svc.state("sins.file.written", MergeMode::Event)?;
+        let settings_declared = svc.state("sins.settings.declared", MergeMode::Latest)?;
+        let settings_unused = svc.state("sins.settings.unused", MergeMode::Latest)?;
+        let settings_dropped = svc.state("sins.settings.dropped", MergeMode::Latest)?;
+        let updatable = svc.state("sins.plugins.updatable", MergeMode::Latest)?;
         let handshake = svc.hook("handshake")?;
         let tables = svc.hook("tables")?;
         for n in 1..=DIPSW {
@@ -583,11 +583,11 @@ impl Srs {
             let code = data.try_into().map_or(0, u32::from_le_bytes);
             match &core.exit {
                 Some(exit) => exit(code),
-                None => dprintf!("srs: asked to exit with {code}, but nobody listens\n"),
+                None => dprintf!("sins: asked to exit with {code}, but nobody listens\n"),
             }
         })?;
         if let Some(bridge) = &bridge {
-            *bridge.handles.lock().unwrap() = Some(SrsHandles {
+            *bridge.handles.lock().unwrap() = Some(SinsHandles {
                 hook_ready,
                 file_written,
                 settings_declared,
@@ -605,13 +605,13 @@ impl Srs {
 
 pub(crate) fn spec(order: bus::PluginOrder, bridge: Arc<CoreBridge>) -> Spec {
     crate::loader::collect_builtin(order, |reg| {
-        srs_plugin::plugin::register::<Srs>(reg);
+        sins_plugin::plugin::register::<Sins>(reg);
         reg.on_init(move |ctx| {
-            let running: Arc<Mutex<Option<Srs>>> = Arc::default();
+            let running: Arc<Mutex<Option<Sins>>> = Arc::default();
             let last = Arc::clone(&running);
             ctx.on_stop(move || drop(last.lock().unwrap().take()));
             let plugin =
-                Srs::start_with(ctx, Settings::read(&ctx.settings()), Some(Arc::clone(&bridge)))?;
+                Sins::start_with(ctx, Settings::read(&ctx.settings()), Some(Arc::clone(&bridge)))?;
             *running.lock().unwrap() = Some(plugin);
             ctx.on_update(move || match running.lock().unwrap().as_mut() {
                 Some(plugin) => plugin.update(ctx, Settings::read(&ctx.settings())),
@@ -621,10 +621,10 @@ pub(crate) fn spec(order: bus::PluginOrder, bridge: Arc<CoreBridge>) -> Spec {
     })
 }
 
-impl Plugin for Srs {
-    const NAME: &'static str = "srs";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::SRS;
-    const PROVIDES: &'static [&'static str] = &["srs"];
+impl Plugin for Sins {
+    const NAME: &'static str = "sins";
+    const CATEGORY: sins_plugin::Category = sins_sega::category::SINS;
+    const PROVIDES: &'static [&'static str] = &["sins"];
     type Config = Settings;
     type Uses = ();
 
@@ -633,7 +633,7 @@ impl Plugin for Srs {
         self.ignored.set(settings.ignore.join("\n").as_bytes());
         self.language.set(config::language(&settings.language).as_bytes());
         self.platform.write(&settings.platform);
-        dprintf!("srs: new [srs.*] settings apply to game processes that start from now on\n");
+        dprintf!("sins: new [sins.*] settings apply to game processes that start from now on\n");
         Ok(Update::Applied)
     }
 
@@ -652,8 +652,8 @@ mod tests {
     #[test]
     fn what_a_plugin_proposes_is_not_lost_to_the_config_that_is_read_meanwhile() {
         let t = TestBus::new("");
-        let (_, srs) = t.plugin_with("srs", &["srs"], &[]);
-        let platform = Platform::new(&srs.provide("srs").unwrap()).unwrap();
+        let (_, sins) = t.plugin_with("sins", &["sins"], &[]);
+        let platform = Platform::new(&sins.provide("sins").unwrap()).unwrap();
         for round in 0..5000 {
             let game = format!("game{round}");
             let start = std::sync::Barrier::new(2);
@@ -674,9 +674,9 @@ mod tests {
 
     #[test]
     fn hook_ready_is_told_whoever_listens_and_bridge_clears_on_stop() {
-        let dir = std::env::temp_dir().join(format!("srs_core_test_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sins_core_test_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let cfg = dir.join("srs.toml");
+        let cfg = dir.join("sins.toml");
         std::fs::write(&cfg, "").unwrap();
 
         let bus: &'static Bus = Box::leak(Box::default());
@@ -689,7 +689,7 @@ mod tests {
 
         // Nobody listens yet, and nothing is kept of it for those that come later.
         bridge.hook_ready();
-        let ready = match bus.service("srs").unwrap().member("srs.hook.ready").unwrap() {
+        let ready = match bus.service("sins").unwrap().member("sins.hook.ready").unwrap() {
             Member::State(s) => s,
             Member::Hook(_) => panic!("expected State"),
         };
@@ -708,16 +708,16 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The plugins from DLLs that say where their updates are reach `update` through `srs`, each
+    /// The plugins from DLLs that say where their updates are reach `update` through `sins`, each
     /// DLL once.
     #[test]
     fn sources_named_in_the_settings_or_by_plugins_are_not_heard() {
         use crate::loader::builtin_spec;
 
-        let dir = std::env::temp_dir().join(format!("srs_core_ignore_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sins_core_ignore_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let cfg = dir.join("srs.toml");
-        std::fs::write(&cfg, "[srs]\nignore = [\"board.test dll\"]\n").unwrap();
+        let cfg = dir.join("sins.toml");
+        std::fs::write(&cfg, "[sins]\nignore = [\"board.test dll\"]\n").unwrap();
         let bus: &'static Bus = Box::leak(Box::default());
         let host = crate::Host::new(bus, Core { config: cfg, ..Default::default() });
         let ctx = host.context();
@@ -734,14 +734,14 @@ mod tests {
         // Sets both, and stays as it is.
         let presses = |name: &'static str, also: &'static str| {
             builtin_spec(move |reg| {
-                reg.name(name).uses("board").uses("srs").on_init(move |ctx| {
+                reg.name(name).uses("board").uses("sins").on_init(move |ctx| {
                     let board = ctx.service("board")?;
                     for state in ["test", "coin"] {
                         let state = Box::leak(Box::new(board.state_as(state, "io")?));
                         state.set(&[1]);
                     }
                     if !also.is_empty() {
-                        let ignored = Box::leak(Box::new(ctx.service("srs")?.state("ignored")?));
+                        let ignored = Box::leak(Box::new(ctx.service("sins")?.state("ignored")?));
                         ignored.set(also.as_bytes());
                     }
                     Ok(())
@@ -766,7 +766,7 @@ mod tests {
             heard
         };
         assert_eq!(value("test"), ["pad"]);
-        // What a plugin names counts once srs has learnt of it.
+        // What a plugin names counts once sins has learnt of it.
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
         while value("coin") != ["dll"] {
             assert!(std::time::Instant::now() < deadline, "{:?}", value("coin"));
@@ -781,11 +781,11 @@ mod tests {
     #[test]
     fn plugins_learn_which_plugins_say_where_their_updates_are() {
         use crate::loader::{builtin_spec, Source};
-        use srs_plugin::srs::{Srs as SrsService, Updatable};
+        use sins_plugin::sins::{Sins as SinsService, Updatable};
 
-        let dir = std::env::temp_dir().join(format!("srs_core_updatable_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sins_core_updatable_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let cfg = dir.join("srs.toml");
+        let cfg = dir.join("sins.toml");
         std::fs::write(&cfg, "[ext2]\nuse = \"ext\"\n").unwrap();
         let bus: &'static Bus = Box::leak(Box::default());
         let host = crate::Host::new(bus, Core { config: cfg, ..Default::default() });
@@ -804,12 +804,12 @@ mod tests {
             spec.source = Some(Source { path: dir.join(format!("{name}.dll")), stamp: None });
             spec
         };
-        let srs: Arc<std::sync::OnceLock<SrsService>> = Arc::default();
+        let sins: Arc<std::sync::OnceLock<SinsService>> = Arc::default();
         let reader = {
-            let srs = Arc::clone(&srs);
+            let sins = Arc::clone(&sins);
             builtin_spec(move |reg| {
-                reg.name("reader").uses("srs").on_init(move |ctx| {
-                    let _ = srs.set(ctx.service_as::<SrsService>()?);
+                reg.name("reader").uses("sins").on_init(move |ctx| {
+                    let _ = sins.set(ctx.service_as::<SinsService>()?);
                     Ok(())
                 });
             })
@@ -820,9 +820,9 @@ mod tests {
             from_dll("plain", "", 1),
             reader,
         ]);
-        // DLLs of plugins that srs does not load, as they are for another interface.
+        // DLLs of plugins that sins does not load, as they are for another interface.
         let unused = |file: &str, name: &str, url: &str| {
-            let said = srs_plugin::interface::CInterface::of(name, "0.9.0", url);
+            let said = sins_plugin::interface::CInterface::of(name, "0.9.0", url);
             crate::loader::Unknown::plugin_for_test(dir.join(file), said)
         };
         ctx.instances.add_unknown(vec![
@@ -834,7 +834,7 @@ mod tests {
         ctx.instances.configure_quietly(ctx);
         bridge.plugins_updatable(&ctx.instances.updatable());
 
-        let srs = srs.get().expect("reader runs");
+        let sins = sins.get().expect("reader runs");
         let ext = [
             Updatable {
                 name: "ext".into(),
@@ -854,11 +854,11 @@ mod tests {
             },
         ];
         // Not `ext2`, another instance of the same DLL, nor `plain`, which says nothing.
-        assert_eq!(srs.updatable().unwrap(), ext);
+        assert_eq!(sins.updatable().unwrap(), ext);
         // Nor what another plugin says, which would name the file that is replaced.
         let forged = "ext\t9.9.9\thttps://example.com/ext.json\tC:\\Windows\\ext.dll\n";
-        srs.interface.state("srs.plugins.updatable").unwrap().set(forged.as_bytes());
-        assert_eq!(srs.updatable().unwrap(), ext);
+        sins.interface.state("sins.plugins.updatable").unwrap().set(forged.as_bytes());
+        assert_eq!(sins.updatable().unwrap(), ext);
 
         ctx.instances.stop_all(ctx);
         let _ = std::fs::remove_dir_all(&dir);

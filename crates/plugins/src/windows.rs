@@ -1,7 +1,7 @@
-//! Built-in `windows` plugin: what games may do to Windows (`Srs::set_pc`).
+//! Built-in `windows` plugin: what games may do to Windows (`Sins::set_pc`).
 
-use srs_plugin::srs::Pc;
-use srs_plugin::{config, Ctx, Plugin, Result, Srs, Update};
+use sins_plugin::sins::Pc;
+use sins_plugin::{config, Ctx, Plugin, Result, Sins, Update};
 
 config! {
     #[name(en = "Windows", zh = "Windows", ja = "Windows")]
@@ -24,21 +24,21 @@ config! {
     }
 }
 
-fn tell(srs: &Srs, settings: &Settings) -> Result<()> {
-    srs.set_pc(&Pc { restart: Some(settings.allow_reboot), ..Pc::default() })
+fn tell(sins: &Sins, settings: &Settings) -> Result<()> {
+    sins.set_pc(&Pc { restart: Some(settings.allow_reboot), ..Pc::default() })
 }
 
-pub struct Windows(Srs);
+pub struct Windows(Sins);
 
 impl Plugin for Windows {
     const NAME: &'static str = "windows";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::CABINET;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::CABINET;
     type Config = Settings;
-    type Uses = Srs;
+    type Uses = Sins;
 
-    fn start(_ctx: Ctx, settings: Settings, srs: Srs) -> Result<Self> {
-        tell(&srs, &settings)?;
-        Ok(Self(srs))
+    fn start(_ctx: Ctx, settings: Settings, sins: Sins) -> Result<Self> {
+        tell(&sins, &settings)?;
+        Ok(Self(sins))
     }
 
     /// The game has learned it as it started; the next one learns this.

@@ -2,9 +2,9 @@
 
 use std::collections::BTreeMap;
 
-use srs_plugin::command::{Handlers, Request};
-use srs_plugin::{config, Ctx, Export, Flow, MergeMode, Result, State};
-use srs_sega as builtin;
+use sins_plugin::command::{Handlers, Request};
+use sins_plugin::{config, Ctx, Export, Flow, MergeMode, Result, State};
+use sins_sega as builtin;
 
 use super::{handle_state, Emulator};
 
@@ -181,9 +181,9 @@ impl Boards {
 config! {
     #[name(en = "Light boards 15093 (emulated)", zh = "灯光板 15093（模拟）", ja = "ライトボード 15093（エミュレート）")]
     #[doc(
-        en = "The light boards of model 15093 that the game talks to, emulated by srs. Used by CHUNITHM, which has two (billboard and air towers), and ONGEKI, which has one. Light plugins get the light data from them.",
-        zh = "游戏所连接的 15093 型号灯光板，由 srs 模拟，中二节奏（两块，看板和 AIR 塔）和音击（一块）使用，并把灯光数据提供给灯光插件。",
-        ja = "ゲームが接続する 15093 型のライトボード。CHUNITHM（2 枚、看板とエアータワー）とオンゲキ（1 枚）が使います。srs がエミュレートし、ライトのデータをライトのプラグインに提供します。",
+        en = "The light boards of model 15093 that the game talks to, emulated by sins. Used by CHUNITHM, which has two (billboard and air towers), and ONGEKI, which has one. Light plugins get the light data from them.",
+        zh = "游戏所连接的 15093 型号灯光板，由 sins 模拟，中二节奏（两块，看板和 AIR 塔）和音击（一块）使用，并把灯光数据提供给灯光插件。",
+        ja = "ゲームが接続する 15093 型のライトボード。CHUNITHM（2 枚、看板とエアータワー）とオンゲキ（1 枚）が使います。sins がエミュレートし、ライトのデータをライトのプラグインに提供します。",
     )]
     pub struct Settings {}
 }
@@ -192,7 +192,7 @@ pub struct Led15093;
 
 impl Emulator for Led15093 {
     const NAME: &'static str = "led15093";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::LIGHTS;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::LIGHTS;
     const PLUGIN: &'static str = "emulate.led15093";
     type Device = builtin::Led15093;
     type Config = Settings;

@@ -7,5 +7,5 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
-srs-plugin = { path = "../../crates/srs-plugin" }
+sins-plugin = { path = "../../crates/sins-plugin" }
 windows-sys = { version = "0.59", features = ["Win32_Devices_Communication", "Win32_Foundation"] }

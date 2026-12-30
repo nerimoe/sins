@@ -3,7 +3,7 @@ resolver = "2"
 members = [
     "shared",
     "bench_io",
-    "bench_srs_plugin",
+    "bench_sins_plugin",
     "bench_game",
     "iobench",
 ]

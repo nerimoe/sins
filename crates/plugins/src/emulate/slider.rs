@@ -1,10 +1,10 @@
 //! The touch slider that CHUNITHM has (board 15330): its touch cells and its lights, as the
 //! board has them. How the cells lie in a cabinet is for the plugin of its game to say.
 
-use srs_plugin::command::Handlers;
-use srs_plugin::control::Control;
-use srs_plugin::{config, Ctx, Export, Flow, MergeMode, Result};
-use srs_sega::{self as builtin, SLIDER_CELLS};
+use sins_plugin::command::Handlers;
+use sins_plugin::control::Control;
+use sins_plugin::{config, Ctx, Export, Flow, MergeMode, Result};
+use sins_sega::{self as builtin, SLIDER_CELLS};
 
 use super::Emulator;
 
@@ -16,16 +16,16 @@ pub struct Slider;
 config! {
     #[name(en = "Slider (emulated)", zh = "滑条（模拟）", ja = "スライダー（エミュレート）")]
     #[doc(
-        en = "The touch slider of CHUNITHM that the game talks to, emulated by srs. Inputs from the keyboard and other plugins reach the game through it.",
-        zh = "游戏所连接的中二节奏触摸滑条，由 srs 模拟。键盘等插件的输入经由它送给游戏。",
-        ja = "ゲームが接続する CHUNITHM のタッチスライダー。srs がエミュレートします。キーボードなどのプラグインの入力は、これを経由してゲームに届きます。",
+        en = "The touch slider of CHUNITHM that the game talks to, emulated by sins. Inputs from the keyboard and other plugins reach the game through it.",
+        zh = "游戏所连接的中二节奏触摸滑条，由 sins 模拟。键盘等插件的输入经由它送给游戏。",
+        ja = "ゲームが接続する CHUNITHM のタッチスライダー。sins がエミュレートします。キーボードなどのプラグインの入力は、これを経由してゲームに届きます。",
     )]
     pub struct Settings {}
 }
 
 impl Emulator for Slider {
     const NAME: &'static str = "slider";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::INPUT;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::INPUT;
     const PLUGIN: &'static str = "emulate.slider";
     type Device = builtin::Slider;
     type Config = Settings;
@@ -98,7 +98,7 @@ impl Emulator for Slider {
 #[cfg(test)]
 mod tests {
     use crate::host::test::TestDevices as _;
-    use srs_sega::Slider as Touch;
+    use sins_sega::Slider as Touch;
 
     use super::*;
     use crate::emulate::test::Rig;
@@ -121,7 +121,7 @@ mod tests {
         assert_eq!(frames(&info)[0].1[..16], *BOARD_INFO);
         rig.device.process(&request(0x03, &[]));
         let mut out = [0u8; 256];
-        let n = srs_plugin::device::RawDevice::on_read(&rig.device, &mut out).unwrap();
+        let n = sins_plugin::device::RawDevice::on_read(&rig.device, &mut out).unwrap();
         let report = &frames(&out[..n])[0];
         assert_eq!(report.0 as u32, builtin::Slider::REPORT);
         assert_eq!((report.1[0], report.1[1], report.1[31]), (40, 0, 128));
@@ -143,7 +143,7 @@ mod tests {
         _harder.set(&[90]);
         rig.device.process(&request(0x03, &[]));
         let mut out = [0u8; 256];
-        let n = srs_plugin::device::RawDevice::on_read(&rig.device, &mut out).unwrap();
+        let n = sins_plugin::device::RawDevice::on_read(&rig.device, &mut out).unwrap();
         let cells = &frames(&out[..n])[0].1;
         // Cell `n` is byte `n - 1` of what the board reports.
         assert_eq!((cells[0], cells[31]), (100, 50));
@@ -168,7 +168,7 @@ mod tests {
         use std::time::{Duration, Instant};
 
         use bus::{MirrorKind, MirrorSink, ShmMirrorSpec, MAX_MIRROR_SLOTS};
-        use srs_plugin::command::{serve_mux, Commands, Dispatcher, Mux};
+        use sins_plugin::command::{serve_mux, Commands, Dispatcher, Mux};
 
         type Slots = [Option<(u8, Vec<u8>)>; MAX_MIRROR_SLOTS];
         #[derive(Default)]
@@ -185,7 +185,7 @@ mod tests {
         let dev = frame_ctx
             .register_transport(
                 "slider",
-                &srs_plugin::device::Transport::Serial { port: 1, baud_rate: 115200 },
+                &sins_plugin::device::Transport::Serial { port: 1, baud_rate: 115200 },
             )
             .unwrap();
         let sink = Arc::new(Sink::default());

@@ -3,8 +3,8 @@
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use srs_plugin::{config, Ctx};
-use srs_sega::Card;
+use sins_plugin::{config, Ctx};
+use sins_sega::Card;
 
 config! {
     #[name(en = "Card files", zh = "卡号文件", ja = "カードファイル")]

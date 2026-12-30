@@ -1,13 +1,13 @@
 //! Built-in `netenv` plugin: the network of a shop, which the game believes to be in. It tells
-//! the addresses through `srs` (`Srs::set_network`), as any plugin could; the game learns them
+//! the addresses through `sins` (`Sins::set_network`), as any plugin could; the game learns them
 //! once, as it starts. Without them, the game sees the network of this PC.
 
 use std::net::Ipv4Addr;
 
 use std::sync::{Arc, Mutex};
 
-use srs_plugin::srs::Network;
-use srs_plugin::{config, Ctx, Plugin, Result, Srs, Update};
+use sins_plugin::sins::Network;
+use sins_plugin::{config, Ctx, Plugin, Result, Sins, Update};
 
 use crate::keychip::SUBNET;
 
@@ -26,9 +26,9 @@ config! {
     pub struct Settings {
         #[name(en = "Network", zh = "网段", ja = "ネットワーク")]
         #[doc(
-            en = "Empty: the shop network of [keychip]. Required only with a real keychip, whose network srs cannot read.",
-            zh = "留空则使用 [keychip] 的店铺网段。仅在使用真实 keychip 时需要填写：srs 无法读取其中的网段。",
-            ja = "空欄なら [keychip] の店舗のネットワーク。本物のキーチップを使う場合にのみ必要です。srs はそのネットワークを読み取れません。",
+            en = "Empty: the shop network of [keychip]. Required only with a real keychip, whose network sins cannot read.",
+            zh = "留空则使用 [keychip] 的店铺网段。仅在使用真实 keychip 时需要填写：sins 无法读取其中的网段。",
+            ja = "空欄なら [keychip] の店舗のネットワーク。本物のキーチップを使う場合にのみ必要です。sins はそのネットワークを読み取れません。",
         )]
         #[advanced]
         subnet: String = "",
@@ -106,7 +106,7 @@ struct Known {
 #[derive(Clone)]
 struct Shared {
     known: Arc<Mutex<Known>>,
-    srs: Srs,
+    sins: Sins,
     ctx: Ctx,
 }
 
@@ -115,7 +115,7 @@ impl Shared {
         let mut known = self.known.lock().unwrap();
         change(&mut known);
         if let Some(settings) = &known.settings {
-            if let Err(why) = self.srs.set_network(Some(&settings.network(known.keychip))) {
+            if let Err(why) = self.sins.set_network(Some(&settings.network(known.keychip))) {
                 self.ctx.log(format!("ERROR: {}", why.0));
             }
         }
@@ -135,12 +135,12 @@ pub struct Netenv(Shared);
 
 impl Plugin for Netenv {
     const NAME: &'static str = "netenv";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::NETWORK;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::NETWORK;
     type Config = Settings;
-    type Uses = Srs;
+    type Uses = Sins;
 
-    fn start(ctx: Ctx, settings: Settings, srs: Srs) -> Result<Self> {
-        let shared = Shared { known: Arc::default(), srs, ctx };
+    fn start(ctx: Ctx, settings: Settings, sins: Sins) -> Result<Self> {
+        let shared = Shared { known: Arc::default(), sins, ctx };
         shared.change(|known| known.settings = Some(settings));
         let with = shared.clone();
         ctx.when_service("keychip", move |_, keychip| {

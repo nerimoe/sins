@@ -1,7 +1,7 @@
 //! Built-in `dns` plugin: which server the names that SEGA's games look up lead to. It only knows
-//! the names; it tells them through `srs` (`Srs::set_names`), as any plugin could.
+//! the names; it tells them through `sins` (`Sins::set_names`), as any plugin could.
 
-use srs_plugin::{config, Ctx, Plugin, Result, Srs, Update};
+use sins_plugin::{config, Ctx, Plugin, Result, Sins, Update};
 
 /// The names of each kind of server.
 const ROUTER: &[&str] = &["tenporouter.loc", "bbrouter.loc"];
@@ -106,25 +106,25 @@ impl Settings {
 }
 
 pub struct Dns {
-    srs: Srs,
+    sins: Sins,
 }
 
 impl Dns {
     fn tell(&self, settings: &Settings) -> Result<()> {
         let names = settings.names();
         let told: Vec<(&str, &str)> = names.iter().map(|(name, to)| (*name, to.as_str())).collect();
-        self.srs.set_names(&told)
+        self.sins.set_names(&told)
     }
 }
 
 impl Plugin for Dns {
     const NAME: &'static str = "dns";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::NETWORK;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::NETWORK;
     type Config = Settings;
-    type Uses = Srs;
+    type Uses = Sins;
 
-    fn start(_ctx: Ctx, settings: Settings, srs: Srs) -> Result<Self> {
-        let dns = Self { srs };
+    fn start(_ctx: Ctx, settings: Settings, sins: Sins) -> Result<Self> {
+        let dns = Self { sins };
         dns.tell(&settings)?;
         Ok(dns)
     }

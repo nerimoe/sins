@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>srs</title>
-<link rel="stylesheet" href="/ui/srs.css">
+<title>sins</title>
+<link rel="stylesheet" href="/ui/sins.css">
 <style>
   .bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; margin-block-end: 12px; }
   .tabs { display: inline-flex; background: var(--raised); border-radius: var(--pill); padding: 3px; }
@@ -109,7 +109,7 @@
   <section class="panel" id="graph" hidden></section>
 </main>
 <script type="module">
-import { bus, declared, el, onLang, say, svg, words } from "/ui/srs.js";
+import { bus, declared, el, onLang, say, svg, words } from "/ui/sins.js";
 
 const t = words({
   plugins: ["Plugins", "插件", "プラグイン"],
@@ -140,7 +140,7 @@ const t = words({
   legend: ["An arrow points at what a plugin uses. Solid: required, the plugin does not start without it. Dashed: optional, in use right now. Select a plugin to highlight everything it depends on and everything that depends on it.", "箭头指向被使用的插件。实线为必需：缺少时插件不会启动。虚线为可选：有则使用，当前正在使用。选择插件可高亮它依赖的全部插件和依赖它的全部插件。", "矢印は利用先のプラグインを指します。実線は必須で、なければプラグインは起動しません。破線は任意で、現在利用中です。プラグインを選ぶと、それが依存するすべてと、それに依存するすべてを強調します。"],
   open: ["Open this plugin", "查看该插件", "このプラグインを開く"],
   alone: ["Neither need another plugin nor are needed", "与其他插件没有依赖关系", "他のプラグインに依存せず、依存もされていない"],
-  resident: ["Takes effect when srs starts again.", "重新启动 srs 后生效。", "srs の再起動後に反映されます。"],
+  resident: ["Takes effect when sins starts again.", "重新启动 sins 后生效。", "sins の再起動後に反映されます。"],
   advanced: ["Advanced: change these only if you know what they do", "高级设置：不了解用途时请勿修改", "上級者向け：分からなければ変更しないでください"],
   default: ["Default: ", "默认：", "既定値："],
   empty: ["empty", "空", "空"],
@@ -151,7 +151,7 @@ const t = words({
   undo: ["Undo", "撤销", "元に戻す"],
   save: ["Save", "保存", "保存"],
   discard: ["Discard changes", "放弃修改", "変更を破棄"],
-  saved: ["Saved to srs.toml", "已保存到 srs.toml", "srs.toml に保存しました"],
+  saved: ["Saved to sins.toml", "已保存到 sins.toml", "sins.toml に保存しました"],
   isSet: ["Set. Type to replace it.", "已设置。输入新内容可替换。", "設定済み。入力すると置き換わります。"],
   notSet: ["Not set", "未设置", "未設定"],
   lines: ["One per line", "每行一个", "1 行に 1 つ"],
@@ -161,14 +161,14 @@ const t = words({
   value: ["Value", "值", "値"],
   number: ["A whole number is needed", "需要填整数", "整数を入力してください"],
   none: ["This plugin has nothing to set.", "该插件没有可设置的项目。", "このプラグインに設定項目はありません。"],
-  refused: ["Settings can only be seen and changed on the PC that srs runs on.", "只能在运行 srs 的电脑上查看和修改设置。", "設定は srs が動いている PC でのみ表示・変更できます。"],
-  failed: ["srs does not answer.", "srs 没有响应。", "srs が応答しません。"],
+  refused: ["Settings can only be seen and changed on the PC that sins runs on.", "只能在运行 sins 的电脑上查看和修改设置。", "設定は sins が動いている PC でのみ表示・変更できます。"],
+  failed: ["sins does not answer.", "sins 没有响应。", "sins が応答しません。"],
   leave: ["Discard the changes that are not saved?", "放弃尚未保存的修改？", "保存していない変更を破棄しますか？"],
   version: ["Version", "版本", "バージョン"],
 });
 const $ = (id) => document.getElementById(id);
 let all = [];
-let chosen = decodeURIComponent(location.hash.slice(1)) || "srs";
+let chosen = decodeURIComponent(location.hash.slice(1)) || "sins";
 let pages = [];
 // What is to be saved: a key -> its value, or null for the default.
 let changes = new Map();
@@ -194,8 +194,8 @@ const provider = (service) => all.find((p) => up(p) && p.provides.includes(servi
 function edges() {
   const found = [];
   const add = (from, to, service, live) => {
-    // Not srs itself, which every plugin has to do with.
-    if (!from || !to || from === to || from.name === "srs" || to.name === "srs") return;
+    // Not sins itself, which every plugin has to do with.
+    if (!from || !to || from === to || from.name === "sins" || to.name === "sins") return;
     const known = found.find((e) => e.from === from && e.to === to);
     if (!known) found.push({ from, to, services: [service], live });
     else if (!known.services.includes(service)) known.services.push(service);
@@ -225,7 +225,7 @@ async function load() {
     return;
   }
   $("nav").hidden = false;
-  if (!all.some((p) => p.name === chosen)) chosen = "srs";
+  if (!all.some((p) => p.name === chosen)) chosen = "sins";
   show();
 }
 
@@ -240,7 +240,7 @@ function list() {
     onclick: () => choose(p.name),
   }, nameOf(p), up(p) ? null : el("span", { class: "badge" }, t(standby(p) ? "standby" : "idle")),
     nameOf(p) !== p.name ? el("span", { class: "mono" }, p.name) : null))))] : []);
-  // What has neither a name for players nor anything to set is how srs works inside: only for those who ask or look for it.
+  // What has neither a name for players nor anything to set is how sins works inside: only for those who ask or look for it.
   const inner = (p) => nameOf(p) === p.name && !hasSettings(p);
   const shown = all.filter((p) => fits(p) && (!only.settings || hasSettings(p)) && (!only.running || up(p))
     && (only.inner || looked || !inner(p) || p.name === chosen));
@@ -395,7 +395,7 @@ function chart() {
     el("div", { class: "about", role: "status" }, ...about),
     scroll,
     alone.length ? el("div", { class: "alone" }, el("h2", {}, t("alone")), el("div", { class: "chips" },
-      ...alone.filter((p) => p.name !== "srs").map((p) => el("button", { type: "button", class: `chip ${up(p) ? "" : "idle"}`, onclick: () => choose(p.name) }, el("span", { class: "mono" }, p.name))))) : "");
+      ...alone.filter((p) => p.name !== "sins").map((p) => el("button", { type: "button", class: `chip ${up(p) ? "" : "idle"}`, onclick: () => choose(p.name) }, el("span", { class: "mono" }, p.name))))) : "");
   scroll.scrollTo(left, top);
 }
 
@@ -520,7 +520,7 @@ function draw() {
     }
     p.enabled = on.checked;
     on.disabled = false;
-    // srs reads the file once it stays as it is for a moment.
+    // sins reads the file once it stays as it is for a moment.
     setTimeout(load, 1000);
   } });
   const use = el("label", { class: "use" }, t("enable"), on);
@@ -551,7 +551,7 @@ function draw() {
         // Said only where it is not what the switch says.
         el("h1", {}, nameOf(p), (up(p) || standby(p)) !== p.enabled ? el("span", { class: "badge warn" }, t(up(p) || standby(p) ? "still" : "idle")) : ""),
         el("p", { class: "mono muted" }, [p.name, p.version, p.external ? p.file : ""].filter(Boolean).join("  "))),
-      p.name !== "srs" ? use : ""),
+      p.name !== "sins" ? use : ""),
     own ? el("p", { class: "doc" }, say(own.texts, "doc")) : "",
     p.resident ? el("p", { class: "muted" }, t("resident")) : "",
     standby(p) ? el("p", { class: "state" }, el("strong", {}, t("standbyIs")), notProviding(p))
@@ -606,7 +606,7 @@ async function save(e) {
   changes = new Map();
   message = { text: t("saved") };
   bar();
-  // srs reads the file once it stays as it is for a moment.
+  // sins reads the file once it stays as it is for a moment.
   setTimeout(load, 1000);
 }
 

@@ -18,8 +18,8 @@ use std::net::UdpSocket;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use srs_plugin::{config, export, Ctx, Error, Plugin, Result, Update};
-use srs_sega::Led15070;
+use sins_plugin::{config, export, Ctx, Error, Plugin, Result, Update};
+use sins_sega::Led15070;
 
 /// WLED goes back to its own effects if it does not hear from us for this many seconds.
 const TIMEOUT: u8 = 2;
@@ -140,7 +140,7 @@ impl Plugin for WledLights {
 
     fn start(ctx: Ctx, config: Settings, board: Led15070) -> Result<Self> {
         if config.address.is_empty() {
-            return Err(Error("no address in srs.toml".into()));
+            return Err(Error("no address in sins.toml".into()));
         }
         let socket = UdpSocket::bind("0.0.0.0:0")?;
         socket.connect((config.address.as_str(), PORT))?;

@@ -14,7 +14,7 @@ use bus::{
     HookFlow, HookOutcome, Interface, Member, MergeMode, MirrorKind, MirrorSpec, Plugin,
     RefTransform, State, StateSource, StateUpdate, Transport, WireFraming,
 };
-use srs_plugin::abi::{
+use sins_plugin::abi::{
     Api, DropFn, Handle, HookFn, InitFn, LoaderFn, SourceFn, StateUpdateFn, StopFn, TopologyFn,
     UpdateFn, ValueFn, WriteBytesFn, HOOK_OUT_MODIFIED, HOOK_OUT_STOPPED, HOOK_STOP, NOBODY,
 };
@@ -28,8 +28,8 @@ use crate::instances::{Instances, Spec};
 
 pub type Version = (u32, u32, u32);
 
-/// Version of srs. Plugins get to see it.
-pub const SRS_VERSION: Version = (
+/// Version of sins. Plugins get to see it.
+pub const SINS_VERSION: Version = (
     number(env!("CARGO_PKG_VERSION_MAJOR")),
     number(env!("CARGO_PKG_VERSION_MINOR")),
     number(env!("CARGO_PKG_VERSION_PATCH")),
@@ -123,7 +123,7 @@ impl Context {
 
     /// Tells what plugins have said of their settings so far, if nobody was told of it yet: for
     /// whoever has plugins start or stop and has more to do that goes by what follows from it,
-    /// as srs when it starts, which reads the config again as `auto` has written it.
+    /// as sins when it starts, which reads the config again as `auto` has written it.
     pub(crate) fn tell_said_so_far(&self) {
         let _one = self.telling.lock().unwrap();
         if self.untold.swap(false, Ordering::SeqCst) {
@@ -325,16 +325,16 @@ static API: Api = Api {
     unused_settings,
 };
 
-/// The functions that srs has for plugins, as its own table.
+/// The functions that sins has for plugins, as its own table.
 #[cfg(test)]
 pub(crate) fn api() -> &'static Api {
     &API
 }
 
-/// What is part of srs calls srs as plugins do, with the table of srs itself: this is to be done
+/// What is part of sins calls sins as plugins do, with the table of sins itself: this is to be done
 /// before any of it does.
 pub(crate) fn bind() {
-    unsafe { srs_plugin::bind(&API) };
+    unsafe { sins_plugin::bind(&API) };
 }
 
 /// A handle together with what it stands for and whose it is.
@@ -534,9 +534,9 @@ fn own_state(
         closable: false,
     })
 }
-/// A hook, and whether this handle is its owner. Only the `Hook` (`srs_hook *`) returned by
+/// A hook, and whether this handle is its owner. Only the `Hook` (`sins_hook *`) returned by
 /// `add_hook` has `owner: true`; consumer handles from `get_hook`
-/// (`HookRef` / `srs_hook_ref *`) always have `owner: false` (runtime checks still defend the raw
+/// (`HookRef` / `sins_hook_ref *`) always have `owner: false` (runtime checks still defend the raw
 /// C ABI against casts).
 #[derive(Clone)]
 struct HookObject {
@@ -584,7 +584,7 @@ fn opt_bytes_ptr(opt: Option<&[u8]>) -> (*const u8, usize) {
 /// The transform that a plugin gives in a line, see `Api::add_ref`. Without any, values are as
 /// they are.
 pub(crate) fn read_transform(line: &str) -> Option<RefTransform> {
-    use srs_plugin::RefTransform as Said;
+    use sins_plugin::RefTransform as Said;
     if line.trim().is_empty() {
         return Some(RefTransform::Identity);
     }
@@ -601,7 +601,7 @@ pub(crate) fn read_transform(line: &str) -> Option<RefTransform> {
 
 /// A transform as a plugin gives it.
 pub(crate) fn write_transform(transform: &RefTransform) -> String {
-    use srs_plugin::{BitMap, RefTransform as Said};
+    use sins_plugin::{BitMap, RefTransform as Said};
     match transform {
         RefTransform::Identity => Said::Identity,
         RefTransform::BitRemap { src_len, dst_len, pairs } => Said::BitRemap {
@@ -831,7 +831,7 @@ fn missing(interface: &InUse<InterfaceObject>, what: &str, name: &str) {
     let (who, from) = (&interface.plugin.file, &interface.inner);
     if from.owner.order.external {
         dprintf!(
-            "Plugins: {who}: service '{}' (provided by '{}') has no {what} '{name}' — if you need builtin, disable '{}' in srs.toml\n",
+            "Plugins: {who}: service '{}' (provided by '{}') has no {what} '{name}' — if you need builtin, disable '{}' in sins.toml\n",
             from.name, from.owner.name, from.owner.name
         );
     } else {
@@ -1343,7 +1343,7 @@ unsafe extern "C" fn when(
         copy_of: None,
         settings: Arc::new([]),
         version: String::new(),
-        min_srs: String::new(),
+        min_sins: String::new(),
         provides: Vec::new(),
         uses: services.iter().map(|s| text(*s).to_string()).collect(),
         resident: false,
@@ -1580,7 +1580,7 @@ unsafe extern "C" fn hook_detach_stuck(hook: *mut Handle, min_age_ms: u32) -> u3
 pub mod test {
     use super::*;
     use crate::config::{self, Setting};
-    use srs_plugin::Ctx;
+    use sins_plugin::Ctx;
 
     pub struct TestBus {
         pub bus: &'static Bus,
@@ -1595,8 +1595,8 @@ pub mod test {
         fn register_transport(
             &self,
             id: &str,
-            transport: &srs_plugin::device::Transport,
-        ) -> srs_plugin::Result<srs_plugin::device::Device>;
+            transport: &sins_plugin::device::Transport,
+        ) -> sins_plugin::Result<sins_plugin::device::Device>;
     }
 
     #[cfg(test)]
@@ -1604,9 +1604,9 @@ pub mod test {
         fn register_transport(
             &self,
             id: &str,
-            transport: &srs_plugin::device::Transport,
-        ) -> srs_plugin::Result<srs_plugin::device::Device> {
-            use srs_plugin::device::Transport as Sdk;
+            transport: &sins_plugin::device::Transport,
+        ) -> sins_plugin::Result<sins_plugin::device::Device> {
+            use sins_plugin::device::Transport as Sdk;
             let transport = match transport.clone() {
                 Sdk::Virtual => Transport::Virtual,
                 Sdk::Serial { port, baud_rate } => Transport::Serial { port, baud_rate },
@@ -1625,7 +1625,7 @@ pub mod test {
                     context,
                 })
             };
-            Ok(unsafe { srs_plugin::device::Device::from_raw(handle) })
+            Ok(unsafe { sins_plugin::device::Device::from_raw(handle) })
         }
     }
 
@@ -1694,14 +1694,14 @@ pub mod test {
 mod tests {
     use super::test::TestBus;
     use super::*;
-    use srs_plugin::command::{serve_mux, CommandRecord, Commands, Dispatcher, Handlers, Request};
-    use srs_plugin::{Flow as SdkFlow, HookOutcome as SdkOutcome};
+    use sins_plugin::command::{serve_mux, CommandRecord, Commands, Dispatcher, Handlers, Request};
+    use sins_plugin::{Flow as SdkFlow, HookOutcome as SdkOutcome};
     use std::ffi::CString;
 
-    /// What the SDK writes of a mirror is what srs reads, and srs says what it does not know.
+    /// What the SDK writes of a mirror is what sins reads, and sins says what it does not know.
     #[test]
     fn a_mirror_is_read_as_a_plugin_writes_it() {
-        use srs_plugin::device as said;
+        use sins_plugin::device as said;
 
         let framing = said::WireFraming {
             mode: said::FramingMode::Delimited,
@@ -1764,7 +1764,7 @@ mod tests {
 
     #[test]
     fn plugins_offer_services_to_each_other() {
-        use srs_plugin::{MergeMode, RefTransform};
+        use sins_plugin::{MergeMode, RefTransform};
 
         let t = TestBus::new("");
         let (phone, phone_ctx) = t.plugin_with("phone", &["remote"], &[]);
@@ -1857,7 +1857,7 @@ mod tests {
 
     #[test]
     fn state_updates_tell_connections_with_the_same_label_apart() {
-        use srs_plugin::MergeMode;
+        use sins_plugin::MergeMode;
 
         let t = TestBus::new("");
         let (owner, owner_ctx) = t.plugin_with("shell", &["demo"], &[]);
@@ -1903,7 +1903,7 @@ mod tests {
 
     #[test]
     fn services_hooks_and_states_work_across_c_abi() {
-        use srs_plugin::MergeMode;
+        use sins_plugin::MergeMode;
 
         let t = TestBus::new("");
         let (owner, owner_ctx) = t.plugin_with("shell", &["demo"], &[]);
@@ -1977,9 +1977,9 @@ mod tests {
             (SdkOutcome { stopped_by: Some(owner_ctx.id()), modified: true }, vec![19, 19])
         );
         // `HookRef` cannot call `.run` or `.detach_stuck` at compile time, and the C ABI rejects
-        // consumer handles even if cast to `srs_hook *`.
+        // consumer handles even if cast to `sins_hook *`.
         let p1_hook = p1_svc.hook("work").unwrap();
-        let raw_hook = unsafe { std::mem::transmute::<srs_plugin::HookRef, *mut Handle>(p1_hook) };
+        let raw_hook = unsafe { std::mem::transmute::<sins_plugin::HookRef, *mut Handle>(p1_hook) };
         unsafe extern "C" fn record_write(called: *mut c_void, _data: *const u8, _len: usize) {
             *(called as *mut bool) = true;
         }
@@ -2001,12 +2001,12 @@ mod tests {
         assert_eq!(detached, NOBODY);
         assert_eq!(work.detach_stuck(Duration::ZERO), None);
         // Asking again costs nothing, and `Hook::as_hook_ref` yields the same underlying handle.
-        let addr = |h: srs_plugin::HookRef| unsafe {
-            std::mem::transmute::<srs_plugin::HookRef, usize>(h)
+        let addr = |h: sins_plugin::HookRef| unsafe {
+            std::mem::transmute::<sins_plugin::HookRef, usize>(h)
         };
         assert_eq!(addr(p1_hook), addr(p1_svc.hook("work").unwrap()));
         assert_eq!(addr(work.as_hook_ref()), unsafe {
-            std::mem::transmute::<srs_plugin::Hook, usize>(work)
+            std::mem::transmute::<sins_plugin::Hook, usize>(work)
         });
         let _ = (p1, p2);
     }
@@ -2371,7 +2371,7 @@ mod tests {
 
     #[test]
     fn nothing_yet_is_asked_again_so_whoever_has_something_answers_at_once() {
-        use srs_plugin::command::{serve_mux_waiting, Wait};
+        use sins_plugin::command::{serve_mux_waiting, Wait};
         use std::sync::atomic::{AtomicU32, Ordering};
         use std::time::{Duration, Instant};
         const LOOK: u32 = 1;
@@ -2450,9 +2450,9 @@ mod tests {
 
     #[test]
     fn abi_enumeration_descriptors_and_dotted_find_roundtrip() {
-        use srs_plugin::control::{Control, ControlKind, Level};
-        use srs_plugin::graph::MemberKind;
-        use srs_plugin::{MergeMode, RefTransform};
+        use sins_plugin::control::{Control, ControlKind, Level};
+        use sins_plugin::graph::MemberKind;
+        use sins_plugin::{MergeMode, RefTransform};
 
         let t = TestBus::new("");
         let (_p_raw, raw_ctx) = t.plugin_with("raw", &["raw"], &[]);
@@ -2529,7 +2529,7 @@ mod tests {
 
     #[test]
     fn state_ref_preserves_caller_identity_and_label_and_transforms_across_abi() {
-        use srs_plugin::{BitMap, MergeMode, RefTransform};
+        use sins_plugin::{BitMap, MergeMode, RefTransform};
 
         let t = TestBus::new("");
         let (p_io4, io4_ctx) = t.plugin_with("io4", &["io4"], &[]);
@@ -2637,7 +2637,7 @@ mod tests {
     /// one member among them, and others reach it by that name.
     #[test]
     fn services_that_share_a_name_share_the_names_of_their_members() {
-        use srs_plugin::MergeMode;
+        use sins_plugin::MergeMode;
 
         let t = TestBus::new("");
         let (_, game) = t.plugin_with("game", &["game", "game/*"], &["io"]);
@@ -2653,9 +2653,9 @@ mod tests {
         assert!(of_game.exclusive_hook("test").is_err());
         let io = game.service("io").unwrap();
         assert!(wheel
-            .reference("test", io.target("pin"), srs_plugin::RefTransform::Identity)
+            .reference("test", io.target("pin"), sins_plugin::RefTransform::Identity)
             .is_err());
-        wheel.reference("turn", io.target("pin"), srs_plugin::RefTransform::Identity).unwrap();
+        wheel.reference("turn", io.target("pin"), sins_plugin::RefTransform::Identity).unwrap();
 
         let (_, viewer) = t.plugin("viewer");
         let graph = viewer.graph();
@@ -2668,7 +2668,7 @@ mod tests {
 
     #[test]
     fn own_state_handles_are_shared_lazy_and_outlive_drops() {
-        use srs_plugin::MergeMode;
+        use sins_plugin::MergeMode;
 
         let t = TestBus::new("");
         let (_owner, owner_ctx) = t.plugin_with("owner", &["svc"], &[]);
@@ -2709,7 +2709,7 @@ mod tests {
 
     #[test]
     fn closing_labelled_handles_frees_bookkeeping_and_keeps_stale_handles_safe() {
-        use srs_plugin::MergeMode;
+        use sins_plugin::MergeMode;
 
         let t = TestBus::new("");
         let (_owner, owner_ctx) = t.plugin_with("owner", &["svc"], &[]);
@@ -2729,7 +2729,7 @@ mod tests {
         }
 
         // Stale raw handles remain valid memory and safely return dead values after close.
-        let raw_iface = unsafe { std::mem::transmute::<srs_plugin::Interface, *mut Handle>(svc) };
+        let raw_iface = unsafe { std::mem::transmute::<sins_plugin::Interface, *mut Handle>(svc) };
         let c_slot = CString::new("slot").unwrap();
         let c_lbl = CString::new("lbl").unwrap();
         unsafe {
@@ -2749,7 +2749,7 @@ mod tests {
 
     #[test]
     fn subscribe_drop_keeps_alive_cancel_ends_and_frees_user_data_safely() {
-        use srs_plugin::{MergeMode, Subscription};
+        use sins_plugin::{MergeMode, Subscription};
         use std::sync::atomic::{AtomicUsize, Ordering};
 
         struct DropCounter(Arc<AtomicUsize>);
@@ -2881,7 +2881,7 @@ mod tests {
             b.0.fetch_add(1, Ordering::SeqCst);
         }
         let raw_iface = unsafe {
-            std::mem::transmute::<srs_plugin::Interface, *mut Handle>(
+            std::mem::transmute::<sins_plugin::Interface, *mut Handle>(
                 user2_ctx.service("svc").unwrap(),
             )
         };
@@ -3018,7 +3018,7 @@ mod tests {
         assert_eq!(command_calls.load(Ordering::SeqCst), 0);
     }
 
-    /// What the game did with a device is said in the order of it. srs tells the frame parser
+    /// What the game did with a device is said in the order of it. sins tells the frame parser
     /// of what the game read by itself on the thread of that plugin, before it hands on what
     /// the game asks for next: that is said behind it, however long the plugin takes to say
     /// the first.
@@ -3035,11 +3035,11 @@ mod tests {
         let (done, was_done) = std::sync::mpsc::channel();
         handlers.on_done(move |r| _ = done.send((r.opcode, r.mirrored))).unwrap();
 
-        // As srs tells of a read: on the thread of the frame parser, which is slow to say it.
+        // As sins tells of a read: on the thread of the frame parser, which is slow to say it.
         let told = frame
             .provide("frame.told")
             .unwrap()
-            .state("read", srs_plugin::MergeMode::Event)
+            .state("read", sins_plugin::MergeMode::Event)
             .unwrap();
         let (go, gate) = std::sync::mpsc::channel::<()>();
         let (gate, says) = (Mutex::new(gate), disp.clone());

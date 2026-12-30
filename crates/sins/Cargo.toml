@@ -1,0 +1,34 @@
+[package]
+name = "sins"
+version.workspace = true
+edition.workspace = true
+build = "build.rs"
+
+[[bin]]
+name = "sins"
+path = "src/main.rs"
+
+[[example]]
+name = "test_plugin"
+path = "examples/test_plugin.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "test_game"
+path = "examples/test_game.rs"
+crate-type = ["cdylib"]
+
+[[example]]
+name = "late_dll"
+path = "examples/late_dll.rs"
+crate-type = ["cdylib"]
+
+[dependencies]
+windows-sys.workspace = true
+winhook.workspace = true
+bus.workspace = true
+plugins.workspace = true
+
+[dev-dependencies]
+sins-plugin.workspace = true
+sins-sega.workspace = true

@@ -19,12 +19,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "bench_srs_plugin"
+name = "bench_sins_plugin"
 version = "0.1.0"
 dependencies = [
  "shared",
- "srs-plugin",
- "srs-sega",
+ "sins-plugin",
+ "sins-sega",
 ]
 
 [[package]]
@@ -43,14 +43,14 @@ dependencies = [
 ]
 
 [[package]]
-name = "srs-plugin"
+name = "sins-plugin"
 version = "0.5.0"
 
 [[package]]
-name = "srs-sega"
+name = "sins-sega"
 version = "0.5.0"
 dependencies = [
- "srs-plugin",
+ "sins-plugin",
 ]
 
 [[package]]

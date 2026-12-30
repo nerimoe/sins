@@ -1,5 +1,5 @@
-//! Makes connections to an address go to another one instead, as srs.exe says when the game
-//! starts (the state `addresses` of `srs`). Nothing here knows any address: without a line, there
+//! Makes connections to an address go to another one instead, as sins.exe says when the game
+//! starts (the state `addresses` of `sins`). Nothing here knows any address: without a line, there
 //! are no hooks.
 
 use std::ffi::c_void;

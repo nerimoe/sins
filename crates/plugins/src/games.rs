@@ -2,7 +2,7 @@
 //! their cabinet.
 //!
 //! - Whether the cabinet is of its game, and then which ID and version the game has and what its
-//!   program is called (to `srs` and `launch`), see [`crate::recognize`]. The rest is what it does
+//!   program is called (to `sins` and `launch`), see [`crate::recognize`]. The rest is what it does
 //!   while the game is its own, and none of it before.
 //! - What its controls are called. Each has them in services of the cabinet, one for each part of
 //!   it that is there on its own: those on its IO board (`mai2/io`, `chuni/io`) and those on its
@@ -17,7 +17,7 @@
 //!   each, and its files for amdaemon say where on the board that is, see [`Wiring`]. The plugin
 //!   knows what the game calls them, how they read while pressed and what they are to a player.
 //! - Which devices it has beyond those of every cabinet, and where (to `devices`), its DIP
-//!   switches (to `srs`), what amdaemon needs changed for it to run outside a shop (to
+//!   switches (to `sins`), what amdaemon needs changed for it to run outside a shop (to
 //!   `amdaemon`), and whether the game talks to devices itself (to `launch`).
 //! - What it looks like, for pages (to `webui`), see [`crate::panels`].
 //!
@@ -25,21 +25,21 @@
 
 use crate::panels;
 use crate::recognize::recognize;
-use srs_plugin::control::Control;
-use srs_plugin::device::{Declared, Devices, Transport};
-use srs_plugin::game::{self, Place};
-use srs_plugin::plugin::register;
-use srs_plugin::settings::{Config, Level};
-use srs_plugin::srs::{DipSwitch, Display, Srs};
+use sins_plugin::control::Control;
+use sins_plugin::device::{Declared, Devices, Transport};
+use sins_plugin::game::{self, Place};
+use sins_plugin::plugin::register;
+use sins_plugin::settings::{Config, Level};
+use sins_plugin::sins::{DipSwitch, Display, Sins};
 use std::sync::{Arc, Mutex};
 
 use serde_json::Value as Json;
-use srs_plugin::{
+use sins_plugin::{
     config, Ctx, Export, Import, Interface, MergeMode, Plugin, RefTransform, Registrar, Result,
     State, Subscription, When,
 };
-use srs_sega::games::ChuniSlider;
-use srs_sega::{Adc, Io4, Slider};
+use sins_sega::games::ChuniSlider;
+use sins_sega::{Adc, Io4, Slider};
 
 pub const ALL: [fn(&mut Registrar<'_>); 4] =
     [register::<Mai2Game>, register::<Mu3Game>, register::<ChusanGame>, register::<ChuniGame>];
@@ -72,7 +72,7 @@ trait Game {
     /// What tells the lights that the cabinet has on its IO board from the outputs of that board
     /// which the game sets, as states of `<cabinet>/io`: see [`mai2_lamps`] and [`mu3_lamps`].
     const LAMPS: Option<Lamps> = None;
-    /// What `[srs.platform] game` names the game by, and the service that is there while the
+    /// What `[sins.platform] game` names the game by, and the service that is there while the
     /// game is the plugin's own.
     const FAMILY: &'static str;
     /// Ordering offset after the game's own controls (`cabinet` group follows).
@@ -95,7 +95,7 @@ struct Cabinet {
     /// For amdaemon, `key = <JSON>`.
     changes: &'static [&'static str],
     /// The devices that the game opens itself, where it leaves all else to amdaemon: it gets
-    /// these of srs and nothing more. `None` for a game that needs all of srs, as amdaemon does.
+    /// these of sins and nothing more. `None` for a game that needs all of sins, as amdaemon does.
     game_devices: Option<&'static [&'static str]>,
     /// What its boards of model 15093 say they are, where the game does not take the usual
     /// one: see the state `board` of `led15093`.
@@ -106,7 +106,7 @@ struct Cabinet {
     shows: Shows,
 }
 
-/// How a game is made to show as `display` of `srs` says. The plugin of a game knows which way
+/// How a game is made to show as `display` of `sins` says. The plugin of a game knows which way
 /// its game takes.
 #[derive(Clone, Copy)]
 enum Shows {
@@ -235,7 +235,7 @@ macro_rules! game {
 
         impl Plugin for $game {
             const NAME: &'static str = $name;
-            const CATEGORY: srs_plugin::Category = srs_sega::category::GAME;
+            const CATEGORY: sins_plugin::Category = sins_sega::category::GAME;
             const PROVIDES: &'static [&'static str] = $provides;
             type Config = $config;
             type Uses = ();
@@ -924,12 +924,12 @@ fn is_on(set: &[u8], index: u8) -> bool {
 fn describe(ctx: Ctx, cabinet: Cabinet) -> Result<()> {
     let known = cabinet.clone();
     ctx.when(move |_, devices: Devices| devices.declare(&known.devices))?;
-    ctx.when(move |_, srs: Srs| {
+    ctx.when(move |_, sins: Sins| {
         cabinet
             .dipsw
             .iter()
             .map(|&(n, on)| {
-                let sw = srs.dipsw(n)?;
+                let sw = sins.dipsw(n)?;
                 sw.set(on);
                 Ok(sw)
             })
@@ -966,12 +966,12 @@ fn describe(ctx: Ctx, cabinet: Cabinet) -> Result<()> {
             Ok(state)
         })?;
     }
-    // How the game shows is what plugins say of it (`display` of `srs`), as the game takes it.
+    // How the game shows is what plugins say of it (`display` of `sins`), as the game takes it.
     match cabinet.shows {
         Shows::Unity(width, height) => {
-            ctx.when(move |_, (srs, launch): (Srs, Launch)| {
+            ctx.when(move |_, (sins, launch): (Sins, Launch)| {
                 let args = launch.0.state("game_args")?;
-                let tell = move || match srs.display() {
+                let tell = move || match sins.display() {
                     Ok(Some(display)) => {
                         _ = args.set(unity_args(&display, (width, height)).as_bytes())
                     }
@@ -979,15 +979,15 @@ fn describe(ctx: Ctx, cabinet: Cabinet) -> Result<()> {
                 };
                 // Heard first and told then, so that nothing falls in between.
                 let again = tell.clone();
-                let heard = srs.state("display")?.subscribe(move |_| again())?;
+                let heard = sins.state("display")?.subscribe(move |_| again())?;
                 tell();
                 Ok(heard)
             })?;
         }
         Shows::D3d9 => {
-            ctx.when(move |_, srs: Srs| {
-                let tell = move || _ = srs.set_d3d9_window(srs.display().ok().flatten().as_ref());
-                let heard = srs.state("display")?.subscribe(move |_| tell())?;
+            ctx.when(move |_, sins: Sins| {
+                let tell = move || _ = sins.set_d3d9_window(sins.display().ok().flatten().as_ref());
+                let heard = sins.state("display")?.subscribe(move |_| tell())?;
                 tell();
                 Ok(heard)
             })?;
@@ -1549,10 +1549,10 @@ pub(crate) mod files {
 
 #[cfg(test)]
 mod tests {
-    use srs_plugin::control::{ControlKind, Level};
-    use srs_plugin::srs::Display;
-    use srs_sega::games::{Chuni, ChuniSlider, Mai2, Mu3};
-    use srs_sega::Io4;
+    use sins_plugin::control::{ControlKind, Level};
+    use sins_plugin::sins::Display;
+    use sins_sega::games::{Chuni, ChuniSlider, Mai2, Mu3};
+    use sins_sega::Io4;
 
     use super::*;
     use crate::host::test::TestBus;
@@ -1608,14 +1608,14 @@ mod tests {
         assert_eq!(Display::of_lines(""), None);
     }
 
-    /// Which plugin of a game takes part is what `[srs.platform] game` says, or else which game
+    /// Which plugin of a game takes part is what `[sins.platform] game` says, or else which game
     /// is where `launch` looks. Its ID is another matter: what is written counts, or else what
-    /// that plugin tells. All of it follows the config while srs runs.
+    /// that plugin tells. All of it follows the config while sins runs.
     #[test]
     fn the_plugin_of_the_game_takes_part_and_what_is_written_counts_first() {
         use std::time::{Duration, Instant};
 
-        let dir = std::env::temp_dir().join(format!("srs_games_part_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sins_games_part_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let game = dir.join("game");
         std::fs::create_dir_all(dir.join("plugins")).unwrap();
@@ -1628,8 +1628,8 @@ mod tests {
             "[Version]\nVerMajor = 2\nVerMinor = 55\nVerRelease = 0\n[Project]\nGameID = SDGS\n",
         )
         .unwrap();
-        let config = dir.join("srs.toml");
-        // The game is not in the folder of srs here, so `launch` is told where it is.
+        let config = dir.join("sins.toml");
+        // The game is not in the folder of sins here, so `launch` is told where it is.
         let base = format!(
             "[http]\nlisten = '127.0.0.1:0'\n[launch]\ngame = '{}'\n",
             game.join("ChusanApp.exe").display()
@@ -1651,15 +1651,15 @@ mod tests {
             let (_, state) = states.into_iter().find(|(state, _)| state == name)?;
             Some(String::from_utf8_lossy(&state.value_bytes()?).into_owned())
         };
-        let srs = |name: &str| state("srs", name).unwrap_or_default();
+        let sins = |name: &str| state("sins", name).unwrap_or_default();
         let part = |family: &str| bus.service(family).is_some();
-        // What is to be once the config is as `text`, of what `srs` says and who takes part.
+        // What is to be once the config is as `text`, of what `sins` says and who takes part.
         let wait = |text: &str, wanted: &[&str], who: &str| {
             std::fs::write(&config, text).unwrap();
             let deadline = Instant::now() + Duration::from_secs(20);
             loop {
                 context.instances.quiesce(context);
-                let now = ["game", "game_id", "platform_id", "game_version"].map(srs);
+                let now = ["game", "game_id", "platform_id", "game_version"].map(sins);
                 let parts: Vec<&str> =
                     ["mai2", "mu3", "chusan", "chuni"].into_iter().filter(|f| part(f)).collect();
                 if now == wanted && parts == [who] {
@@ -1747,19 +1747,19 @@ mod tests {
         std::fs::write(&config, &base).unwrap();
 
         // An ID that is written counts, and the plugin stays the one of the game that is there.
-        let with_id = format!("{base}[srs.platform]\ngame_id = 'SDHD'\n");
+        let with_id = format!("{base}[sins.platform]\ngame_id = 'SDHD'\n");
         wait(&with_id, &["chusan", "SDHD", "ACA2", "2.55.00"], "chusan");
-        assert_eq!(srs("proposed.game_id"), "SDGS");
+        assert_eq!(sins("proposed.game_id"), "SDGS");
 
         // A family that is written counts, whatever game is there: its plugin goes by what it
         // has, and the files of another game are none of its own.
-        let with_game = format!("{base}[srs.platform]\ngame = 'mai2'\n");
+        let with_game = format!("{base}[sins.platform]\ngame = 'mai2'\n");
         wait(&with_game, &["mai2", "SDEZ", "ACA1", ""], "mai2");
         assert_eq!(state("launch", "game").as_deref(), Some("Sinmai.exe"));
         let files = state("amdaemon", "files").unwrap_or_default();
         assert!(!files.contains("config_sp.json"), "{files}");
         // An ID that the plugin does not know is none that it refuses.
-        let both = format!("{base}[srs.platform]\ngame = 'mai2'\ngame_id = 'SDXX'\n");
+        let both = format!("{base}[sins.platform]\ngame = 'mai2'\ngame_id = 'SDXX'\n");
         wait(&both, &["mai2", "SDXX", "ACA1", ""], "mai2");
 
         // With nothing written again, it is the game that is there again.
@@ -1894,7 +1894,7 @@ mod tests {
             graph.find("chuni.slider.1.up").unwrap().control().unwrap().kind,
             ControlKind::Pressure
         );
-        assert_eq!(graph.find("cabinet.coin").unwrap().kind, srs_plugin::graph::MemberKind::State);
+        assert_eq!(graph.find("cabinet.coin").unwrap().kind, sins_plugin::graph::MemberKind::State);
         assert_eq!(
             graph.find("cabinet.coin").unwrap().control().unwrap().kind,
             ControlKind::Button
@@ -1974,7 +1974,7 @@ mod tests {
         fn check<G: Plugin + Game>(set: [u8; 3]) {
             let (t, board, _g) = setup::<G>();
             let (_, user) = t.plugin_with("lock", &[], &["cabinet/io"]);
-            let cabinet = user.service_as::<srs_sega::games::Cabinet>().unwrap();
+            let cabinet = user.service_as::<sins_sega::games::Cabinet>().unwrap();
             let (told, seen) = std::sync::mpsc::channel();
             let _block = cabinet.on_coin_block(move |blocked| _ = told.send(blocked)).unwrap();
             let next = || seen.recv_timeout(std::time::Duration::from_secs(5)).unwrap();
@@ -1999,7 +1999,7 @@ mod tests {
         fn check<G: Plugin + Game>() {
             let (t, board, _g) = setup::<G>();
             let (_, user) = t.plugin_with("panel", &[], &["cabinet/io"]);
-            let cabinet = user.service_as::<srs_sega::games::Cabinet>().unwrap();
+            let cabinet = user.service_as::<sins_sega::games::Cabinet>().unwrap();
             let test = cabinet.test("panel").unwrap();
             let before = board.poll().unwrap();
             test.set(true);
@@ -2071,7 +2071,7 @@ mod tests {
     #[test]
     fn the_slider_of_the_cabinet_is_that_of_the_device_with_its_cells_and_its_lights() {
         use crate::frame::slider::{frames, request, Slider as Frame};
-        use srs_plugin::device::RawDevice;
+        use sins_plugin::device::RawDevice;
 
         let t = TestBus::new("");
         crate::emulate::test::init_io4_for_test(&t);
@@ -2081,7 +2081,7 @@ mod tests {
 
         let (_, user) = t.plugin_with("user", &[], &["chuni/slider"]);
         let chusan = user.service_as::<ChuniSlider>().unwrap();
-        let mut cells = [0u8; srs_sega::SLIDER_CELLS];
+        let mut cells = [0u8; sins_sega::SLIDER_CELLS];
         cells[5] = 200;
         let _touch = chusan.touch().unwrap();
         _touch.set(&cells);
@@ -2109,7 +2109,7 @@ mod tests {
     fn buttons_read_at_once_are_written_one_by_one_in_the_order_of_the_game() {
         let names = |specs: &[ButtonSpec]| specs.iter().map(|s| s.name).collect::<Vec<_>>();
         assert_eq!(names(MAI2_BUTTONS), Mai2::BUTTONS);
-        assert_eq!(names(MU3_BUTTONS), srs_sega::Mu3::BUTTONS);
+        assert_eq!(names(MU3_BUTTONS), sins_sega::Mu3::BUTTONS);
 
         let (t, board, _g) = setup::<Mai2Game>();
         let (_, user) = t.plugin_with("pad", &[], &["mai2/io"]);

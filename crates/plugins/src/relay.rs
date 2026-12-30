@@ -1,6 +1,6 @@
 //! Built-in `relay` plugin, off unless asked for: everything the game sends to its servers goes
-//! through srs. For every name that leads to a server, whichever plugin says so (the state `names`
-//! of `srs`; it changes what comes of it, see `Srs::on_tables`), it listens at
+//! through sins. For every name that leads to a server, whichever plugin says so (the state `names`
+//! of `sins`; it changes what comes of it, see `Sins::on_tables`), it listens at
 //! an address of this PC, one of 127.83.82.x, and passes on what arrives there to the server:
 //! which name a connection is for shows in the address that it arrives at. The game learns the
 //! address as it starts, and keeps it. Where the name leads may change while the game runs: what
@@ -8,11 +8,11 @@
 //!
 //! amdaemon does not take an address of this PC for a server. So names lead to an address that
 //! nobody has instead, one of 192.0.2.x (which is for examples), and connections to that one go
-//! to where the relay listens (`addresses` of `srs`).
+//! to where the relay listens (`addresses` of `sins`).
 //!
 //! It knows no name and no server by itself, and nothing of what they say. Plugins may look at
 //! questions over HTTP and change the answers, and give the game an address of the relay in place
-//! of one more server, see [`srs_sega::relay`].
+//! of one more server, see [`sins_sega::relay`].
 
 use std::collections::HashMap;
 use std::io::{ErrorKind, Read, Write};
@@ -22,12 +22,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
-use srs_plugin::plugin::register;
-use srs_plugin::srs::Tables;
-use srs_plugin::{
-    config, Ctx, Error, Hook, Plugin, Registrar, Result, Srs, State, Subscription, Update,
+use sins_plugin::plugin::register;
+use sins_plugin::sins::Tables;
+use sins_plugin::{
+    config, Ctx, Error, Hook, Plugin, Registrar, Result, Sins, State, Subscription, Update,
 };
-use srs_sega::relay::{header, split, Exchange};
+use sins_sega::relay::{header, split, Exchange};
 use windows_sys::Win32::Networking::WinSock::{WSAPoll, POLLRDNORM, WSAPOLLFD};
 use windows_sys::Win32::System::IO::CancelIoEx;
 use winhook::dns::{parse_line, DnsDecision};
@@ -44,11 +44,11 @@ const HEAD_MAX: usize = 64 * 1024;
 config! {
     #[name(en = "Relay", zh = "转发", ja = "中継")]
     #[doc(
-        en = "Routes all traffic from the game to its servers through srs and logs it. When on, a server changed in [dns] takes effect immediately while the game runs; change it between plays. Content the game fetched at startup, such as events, is updated when the game starts again.
+        en = "Routes all traffic from the game to its servers through sins and logs it. When on, a server changed in [dns] takes effect immediately while the game runs; change it between plays. Content the game fetched at startup, such as events, is updated when the game starts again.
               Turning this plugin on or off takes effect when the game starts again.",
-        zh = "游戏发往服务器的流量全部经由 srs 转发并记录。开启后，修改 [dns] 的服务器在游戏运行中立即生效，请在两局之间切换。游戏启动时从服务器获取的内容（例如活动）在重新启动游戏后更新。
+        zh = "游戏发往服务器的流量全部经由 sins 转发并记录。开启后，修改 [dns] 的服务器在游戏运行中立即生效，请在两局之间切换。游戏启动时从服务器获取的内容（例如活动）在重新启动游戏后更新。
               开启或关闭本插件在重新启动游戏后生效。",
-        ja = "ゲームからサーバーへの通信をすべて srs 経由で中継し、記録します。オンにすると、[dns] のサーバーの変更がゲームの実行中でも即座に反映されます。変更はプレイとプレイの間に行ってください。イベントなど、起動時にサーバーから取得した内容はゲームの再起動後に更新されます。
+        ja = "ゲームからサーバーへの通信をすべて sins 経由で中継し、記録します。オンにすると、[dns] のサーバーの変更がゲームの実行中でも即座に反映されます。変更はプレイとプレイの間に行ってください。イベントなど、起動時にサーバーから取得した内容はゲームの再起動後に更新されます。
               このプラグインのオン・オフはゲームの再起動後に反映されます。",
     )]
     pub struct Settings {
@@ -328,7 +328,7 @@ impl Engine {
     }
 
     /// Ends every connection, and waits until each has said what it was: the last ones are often
-    /// still open when the game ends, and srs with it.
+    /// still open when the game ends, and sins with it.
     fn shutdown(&self) {
         self.stopping.store(true, Ordering::Release);
         let mut open = self.open.lock().unwrap();
@@ -672,7 +672,7 @@ fn stand_in(at: Ipv4Addr) -> Ipv4Addr {
     Ipv4Addr::new(192, 0, 2, at.octets()[3])
 }
 
-/// The names in `lines`, which are those of `names` of `srs`, that lead to a server.
+/// The names in `lines`, which are those of `names` of `sins`, that lead to a server.
 fn servers<'a>(lines: impl IntoIterator<Item = &'a str>) -> Vec<(String, String)> {
     let server = |line| match parse_line(line) {
         Ok((name, DnsDecision::Redirect(server))) => Some((name, server)),
@@ -733,24 +733,24 @@ pub struct Relay {
 
 impl Plugin for Relay {
     const NAME: &'static str = NAME;
-    const CATEGORY: srs_plugin::Category = srs_sega::category::NETWORK;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::NETWORK;
     const PROVIDES: &'static [&'static str] = &[NAME];
     type Config = Settings;
-    type Uses = Srs;
+    type Uses = Sins;
 
-    fn start(ctx: Ctx, settings: Settings, srs: Srs) -> Result<Self> {
+    fn start(ctx: Ctx, settings: Settings, sins: Sins) -> Result<Self> {
         let svc = ctx.provide(NAME)?;
         let service = Service {
-            paths: svc.state(srs_sega::Relay::PATHS, srs_sega::Relay::PATHS_MODE)?,
-            exchange: svc.hook(srs_sega::Relay::EXCHANGE)?,
+            paths: svc.state(sins_sega::Relay::PATHS, sins_sega::Relay::PATHS_MODE)?,
+            exchange: svc.hook(sins_sega::Relay::EXCHANGE)?,
         };
         let engine = Engine::new(move |message| ctx.log(message), service);
         let ports = Arc::new(Mutex::new(settings.ports()?));
         let (telling, at) = (Arc::clone(&engine), Arc::clone(&ports));
         // Whether the names have changed while no game had been told anything, see below.
         let missed = Arc::new(AtomicBool::new(false));
-        let (unseen, said) = (Arc::clone(&missed), srs.state("names")?);
-        srs.on_tables(move |tables| {
+        let (unseen, said) = (Arc::clone(&missed), sins.state("names")?);
+        sins.on_tables(move |tables| {
             let servers = servers(tables.lines("names").iter().map(String::as_str));
             let ports = at.lock().unwrap().clone();
             let ours = telling.lead(&servers, &ports);
@@ -765,7 +765,7 @@ impl Plugin for Relay {
         // A game that has been told goes to the new servers from then on. Before that there is
         // nothing to lead elsewhere: what shares a place shows only once all plugins have spoken.
         let (leading, at) = (Arc::clone(&engine), Arc::clone(&ports));
-        let names = srs.state("names")?.subscribe(move |update| {
+        let names = sins.state("names")?.subscribe(move |update| {
             if !update.changed {
                 return;
             }

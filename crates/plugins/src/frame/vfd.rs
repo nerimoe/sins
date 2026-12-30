@@ -4,8 +4,8 @@ use std::sync::Mutex;
 use windows_sys::core::HRESULT;
 use windows_sys::Win32::Foundation::S_OK;
 
-use srs_plugin::command::Dispatcher;
-use srs_plugin::device::RawDevice;
+use sins_plugin::command::Dispatcher;
+use sins_plugin::device::RawDevice;
 use winhook::dprintf;
 
 const OP_WRITE_STATIC: u8 = 0x00;

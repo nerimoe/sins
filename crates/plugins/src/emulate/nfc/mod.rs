@@ -3,11 +3,11 @@ mod card_file;
 
 use std::sync::Mutex;
 
-use srs_plugin::command::{Handlers, Request, OP_CLOSE, OP_OPEN};
-use srs_plugin::control::Control;
-use srs_plugin::settings::Section;
-use srs_plugin::{config, Ctx, Export, Flow, Hook, MergeMode, Result, State};
-use srs_sega::{Card, CardEvent, Nfc, CARD_TYPE_FELICA, CARD_TYPE_MIFARE};
+use sins_plugin::command::{Handlers, Request, OP_CLOSE, OP_OPEN};
+use sins_plugin::control::Control;
+use sins_plugin::settings::Section;
+use sins_plugin::{config, Ctx, Export, Flow, Hook, MergeMode, Result, State};
+use sins_sega::{Card, CardEvent, Nfc, CARD_TYPE_FELICA, CARD_TYPE_MIFARE};
 use winhook::iobuf::{failed, ConstIoBuf, IoBuf};
 
 use super::Emulator;
@@ -367,16 +367,16 @@ impl Reader {
 config! {
     #[name(en = "Card reader (emulated)", zh = "读卡器（模拟）", ja = "カードリーダー（エミュレート）")]
     #[doc(
-        en = "The card reader that the game talks to, emulated by srs. Cards come from the scan key and the card files,
-              from phones, or from card reader plugins in the srs_plugins folder, aimeio DLLs included.
+        en = "The card reader that the game talks to, emulated by sins. Cards come from the scan key and the card files,
+              from phones, or from card reader plugins in the sins\\plugins folder, aimeio DLLs included.
               Keep it on when using card reader plugins as well.
               When turned off, the game reports a card reader error unless another plugin answers.",
-        zh = "游戏所连接的读卡器，由 srs 模拟。卡片来自刷卡键与卡号文件、手机，
-              或 srs_plugins 文件夹中的读卡器插件（含 aimeio DLL）。
+        zh = "游戏所连接的读卡器，由 sins 模拟。卡片来自刷卡键与卡号文件、手机，
+              或 sins\\plugins 文件夹中的读卡器插件（含 aimeio DLL）。
               使用读卡器插件时也需保持开启。
               关闭时游戏会报读卡器错误，除非有其他插件应答。",
-        ja = "ゲームが接続するカードリーダー。srs がエミュレートします。カードは、スキャンキーとカードファイル、スマートフォン、
-              srs_plugins フォルダーのカードリーダープラグイン（aimeio DLL を含む）から来ます。
+        ja = "ゲームが接続するカードリーダー。sins がエミュレートします。カードは、スキャンキーとカードファイル、スマートフォン、
+              sins\\plugins フォルダーのカードリーダープラグイン（aimeio DLL を含む）から来ます。
               カードリーダープラグインを使う場合もオンのままにします。
               オフにすると、代わりに応答するプラグインがない限りカードリーダーのエラーになります。",
     )]
@@ -433,7 +433,7 @@ pub struct NfcReader;
 
 impl Emulator for NfcReader {
     const NAME: &'static str = "nfc";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::CARDS;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::CARDS;
     const PLUGIN: &'static str = "emulate.nfc";
     type Device = Nfc;
     type Config = Settings;
@@ -722,7 +722,7 @@ mod tests {
 
     #[test]
     fn scan_state_drives_card_file() {
-        let dir = std::env::temp_dir().join(format!("srs_nfc_scan_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sins_nfc_scan_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let aime = dir.join("aime.txt");
         let luid = "01234567890123456789";
@@ -750,7 +750,7 @@ mod tests {
         use std::time::{Duration, Instant};
 
         use bus::{MirrorKind, MirrorSink, ShmMirrorSpec, MAX_MIRROR_SLOTS};
-        use srs_plugin::command::{serve_mux, Commands, Mux};
+        use sins_plugin::command::{serve_mux, Commands, Mux};
 
         type Slots = [Option<(u8, Vec<u8>)>; MAX_MIRROR_SLOTS];
         #[derive(Default)]
@@ -767,7 +767,7 @@ mod tests {
         let dev = frame_ctx
             .register_transport(
                 "nfc",
-                &srs_plugin::device::Transport::Serial { port: 1, baud_rate: 115200 },
+                &sins_plugin::device::Transport::Serial { port: 1, baud_rate: 115200 },
             )
             .unwrap();
         let sink = Arc::new(Sink::default());
@@ -775,7 +775,7 @@ mod tests {
             .find_device("nfc")
             .unwrap()
             .attach_mirror_sink(Arc::downgrade(&sink) as std::sync::Weak<dyn MirrorSink>);
-        let disp = srs_plugin::command::Dispatcher::provide(frame_ctx, "frame.nfc", &[]).unwrap();
+        let disp = sins_plugin::command::Dispatcher::provide(frame_ctx, "frame.nfc", &[]).unwrap();
         let raw = crate::frame::nfc::Reader::attach(disp, dev).unwrap();
         dev.claim(raw).unwrap();
 
@@ -788,7 +788,7 @@ mod tests {
         .unwrap();
         let (_ep, emu_ctx) = t.plugin_with("emulate.nfc", &["nfc"], &["mux.nfc"]);
         let cmds = emu_ctx.service_as::<Mux<Nfc>>().unwrap();
-        let cfg = <Settings as srs_plugin::settings::Config>::read(&emu_ctx.settings());
+        let cfg = <Settings as sins_plugin::settings::Config>::read(&emu_ctx.settings());
         NfcReader::init(emu_ctx, (*cmds).clone(), emu_ctx.provide("nfc").unwrap(), cfg).unwrap();
 
         let (_, test_ctx) = t.plugin_with("tester", &[], &["nfc"]);

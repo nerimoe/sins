@@ -23,21 +23,21 @@ static ORIG_STARTUP: AtomicUsize = AtomicUsize::new(0);
 
 /// The game cannot run: says why, also to those who do not look at logs, and ends it.
 fn fatal(msg: &str) -> ! {
-    dprintf!("srs: {msg}\n");
-    let text: Vec<u16> = format!("{msg}\n\nThe log of srs (srs.exe -d) tells more.")
+    dprintf!("sins: {msg}\n");
+    let text: Vec<u16> = format!("{msg}\n\nThe log of sins (sins.exe -d) tells more.")
         .encode_utf16()
         .chain([0])
         .collect();
-    let title: Vec<u16> = "srs".encode_utf16().chain([0]).collect();
+    let title: Vec<u16> = "sins".encode_utf16().chain([0]).collect();
     unsafe {
         MessageBoxW(ptr::null_mut(), text.as_ptr(), title.as_ptr(), MB_ICONERROR | MB_TOPMOST);
         ExitProcess(1)
     };
 }
 
-/// Has srs.exe hear of the writes that `winhook::watch` finds, over `client`. Not on the thread
+/// Has sins.exe hear of the writes that `winhook::watch` finds, over `client`. Not on the thread
 /// that writes: that one only hands over the path. Several writes to a file that are found before
-/// srs.exe has heard of the first are told as one.
+/// sins.exe has heard of the first are told as one.
 fn tell_of_writes(client: Client) {
     let (written, told) = std::sync::mpsc::channel::<String>();
     let written = std::sync::Mutex::new(written);
@@ -56,39 +56,39 @@ fn tell_of_writes(client: Client) {
             }
         }
     };
-    let _ = std::thread::Builder::new().name("srs-written".into()).spawn(tell);
+    let _ = std::thread::Builder::new().name("sins-written".into()).spawn(tell);
 }
 
 extern "system" fn pre_startup() -> u32 {
     winhook::log::use_own_console();
     winhook::log::init_logging();
-    dprintf!("--- Begin srs hook startup ---\n");
+    dprintf!("--- Begin sins hook startup ---\n");
 
-    let pipe_name = match std::env::var("SRS_IPC") {
+    let pipe_name = match std::env::var("SINS_IPC") {
         Ok(name) if !name.is_empty() => name,
-        _ => fatal("SRS_IPC is not set; start the game through srs.exe"),
+        _ => fatal("SINS_IPC is not set; start the game through sins.exe"),
     };
     let client = match Client::connect(&pipe_name) {
         Ok(client) => client,
-        Err(err) => fatal(&format!("cannot connect to srs.exe: {err}")),
+        Err(err) => fatal(&format!("cannot connect to sins.exe: {err}")),
     };
 
     // A process that opens some devices itself and leaves all else to amdaemon gets those and
-    // nothing more of srs: no table of plugins, and nothing of the platform.
+    // nothing more of sins: no table of plugins, and nothing of the platform.
     if let Ok(ids) = std::env::var(winhook::HOOK_DEVICES) {
         let ids: Vec<&str> = ids.split(',').filter(|id| !id.is_empty()).collect();
         if let Err(hr) = transport::init(&client, Some(&ids)) {
             fatal(&format!("transport failed: 0x{:08x}", hr as u32));
         }
         drop(client);
-        dprintf!("---  End  srs hook startup (only {}) ---\n", ids.join(", "));
+        dprintf!("---  End  sins hook startup (only {}) ---\n", ids.join(", "));
         return resume();
     }
 
     let self_mod = SELF_MOD.load(Ordering::Acquire) as HMODULE;
     let doc = match client.config().map(|bytes| TomlDoc::from_bytes(&bytes)) {
         Ok(Some(doc)) => doc,
-        Ok(None) => fatal("srs.exe sent malformed settings"),
+        Ok(None) => fatal("sins.exe sent malformed settings"),
         Err(err) => fatal(&err),
     };
     let check = |what: &str, hr: i32| {
@@ -142,7 +142,7 @@ extern "system" fn pre_startup() -> u32 {
     let d3d9 = doc.get_string_list("d3d9");
     let hr = platform_hook_init(&PlatformConfig::load(&doc, &d3d9));
     check("platform", hr);
-    // 2. Devices: pure raw Win32 I/O proxies backed by srs.exe over IPC
+    // 2. Devices: pure raw Win32 I/O proxies backed by sins.exe over IPC
     if let Err(hr) = transport::init(&client, None) {
         check("transport", hr);
     }
@@ -153,9 +153,9 @@ extern "system" fn pre_startup() -> u32 {
         dprintf!("Watched: {wrong}\n");
     }
 
-    // Tell srs.exe which config keys we read so unused-setting warnings cover both processes.
+    // Tell sins.exe which config keys we read so unused-setting warnings cover both processes.
     if let Err(err) = client.report_used_keys(&doc.used_keys()) {
-        dprintf!("srs: {err}\n");
+        dprintf!("sins: {err}\n");
     }
     if watched.is_empty() {
         drop(client);
@@ -163,7 +163,7 @@ extern "system" fn pre_startup() -> u32 {
         tell_of_writes(client);
     }
 
-    dprintf!("---  End  srs hook startup ---\n");
+    dprintf!("---  End  sins hook startup ---\n");
     resume()
 }
 
@@ -197,7 +197,7 @@ pub unsafe extern "system" fn DllMain(hmod: HMODULE, reason: u32, _reserved: *mu
     }
 }
 
-/// Hosts a DLL of segatools for srs, in a process of its own: `rundll32 <this>,DllHost <args>`.
+/// Hosts a DLL of segatools for sins, in a process of its own: `rundll32 <this>,DllHost <args>`.
 /// rundll32 calls the one with a W for the arguments as UTF-16.
 /// See `dllhost::host`.
 ///

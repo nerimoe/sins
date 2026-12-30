@@ -155,14 +155,14 @@ impl Drop for Held {
     }
 }
 
-/// Every function that srs has put into import tables.
+/// Every function that sins has put into import tables.
 static OURS: Mutex<BTreeSet<usize>> = Mutex::new(BTreeSet::new());
 
 /// Whether what an import table has for a function, `value`, was put there by somebody else:
 /// it is neither the function that the DLL `import_name` has under that name (`entry` of the
-/// table of names, in the module at `base`), nor one of srs. Such an entry is left to them. They
+/// table of names, in the module at `base`), nor one of sins. Such an entry is left to them. They
 /// were there first, as the loader of BepInEx is in a game made with Unity, and they go on to the
-/// function by their own import table, which has the hooks of srs: so both work. Taking the entry
+/// function by their own import table, which has the hooks of sins: so both work. Taking the entry
 /// from them would leave them out for good.
 unsafe fn theirs(import_name: *const u8, base: *const u8, entry: usize, value: usize) -> bool {
     if OURS.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).contains(&value) {
@@ -195,7 +195,7 @@ unsafe fn theirs(import_name: *const u8, base: *const u8, entry: usize, value: u
             GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT;
         GetModuleHandleExW(flags, value as *const u16, &mut by);
         let by = crate::procaddr::module_basename_lower(by).unwrap_or_else(|| "a program".into());
-        crate::dprintf!("Hooks: {what} is hooked by {by} already: it goes on to srs from there\n");
+        crate::dprintf!("Hooks: {what} is hooked by {by} already: it goes on to sins from there\n");
     }
     true
 }
@@ -410,7 +410,7 @@ unsafe fn changes<N: AsRef<str>, S: AsRef<[HookSymbol]>>(
     changes
 }
 
-/// What kind of code a process or DLL runs. srs runs the hook in both, e.g. in the x64 amdaemon
+/// What kind of code a process or DLL runs. sins runs the hook in both, e.g. in the x64 amdaemon
 /// and the x86 game of CHUNITHM.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Arch {
@@ -458,7 +458,7 @@ impl Arch {
         Self::of_machine(u16::from_le_bytes([head[4], head[5]]))
     }
 
-    /// For a process of srs.exe, which is x64.
+    /// For a process of sins.exe, which is x64.
     pub fn of_process(hproc: HANDLE) -> Arch {
         use windows_sys::Win32::System::Threading::IsWow64Process;
         let mut wow64 = 0;
@@ -551,7 +551,7 @@ mod tests {
             assert_eq!(hook_table_apply(module, "kernel32.dll", &hook(first)), 0);
             assert_eq!(*at, theirs_is as usize);
 
-            // As the loader left it, it gets the hook, and a later hook of srs goes over it.
+            // As the loader left it, it gets the hook, and a later hook of sins goes over it.
             put(real);
             assert_eq!(hook_table_apply(module, "kernel32.dll", &hook(first)), 1);
             assert_eq!(*at, first as usize);

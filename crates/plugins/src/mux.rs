@@ -4,10 +4,10 @@
 
 use std::marker::PhantomData;
 
-use srs_plugin::command::{serve_mux, serve_mux_waiting, Frame, HasCommands};
-use srs_plugin::plugin::register;
-use srs_plugin::{config, Ctx, Plugin, Registrar, Result};
-use srs_sega::{Hwmon, Io4, Led15070, Led15093, Nfc, Nusec, Slider, Vfd};
+use sins_plugin::command::{serve_mux, serve_mux_waiting, Frame, HasCommands};
+use sins_plugin::plugin::register;
+use sins_plugin::{config, Ctx, Plugin, Registrar, Result};
+use sins_sega::{Hwmon, Io4, Led15070, Led15093, Nfc, Nusec, Slider, Vfd};
 
 pub struct Multiplexer<D>(PhantomData<fn() -> D>);
 
@@ -46,7 +46,7 @@ pub struct NfcMultiplexer;
 
 impl Plugin for NfcMultiplexer {
     const NAME: &'static str = Nfc::MUX;
-    const CATEGORY: srs_plugin::Category = srs_sega::category::CARDS;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::CARDS;
     const PROVIDES: &'static [&'static str] = &[Nfc::MUX];
     type Config = NfcSettings;
     type Uses = Frame<Nfc>;

@@ -1,4 +1,4 @@
-//! Changes to the code of this process, as plugins have them for the game, see `Srs::set_patches`
+//! Changes to the code of this process, as plugins have them for the game, see `Sins::set_patches`
 //! of the SDK. They are made in memory, before the game runs: its files stay as they are.
 //!
 //! One place per line, `<module>+<at> <patch> <bytes> <before>[,<before>...]`:

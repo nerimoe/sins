@@ -1,9 +1,9 @@
 //! Turns `aimeio` / `mai2io` / `mu3io` / `chuniio` DLLs of segatools into plugins. A DLL that also
-//! is a real plugin never gets here, so it can support both srs and segatools. Every symbol is
+//! is a real plugin never gets here, so it can support both sins and segatools. Every symbol is
 //! optional.
 //!
 //! x86 DLLs, such as most of those for CHUNITHM, run in a process of their own (see `dllhost`), as
-//! srs.exe is x64; the parts here do not know the difference.
+//! sins.exe is x64; the parts here do not know the difference.
 //!
 //! A DLL is set up for everything it does, whatever the game, as one part of it may need another:
 //! the aimeio of MU3Input only reads cards once its mu3io has been set up.
@@ -19,9 +19,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use dllhost::{Arg, Dll, Handler};
-use srs_plugin::plugin::register as register_plugin;
-use srs_plugin::settings::{Config, Setting, Settings};
-use srs_plugin::{Ctx, Error, Plugin, Registrar, Result, Stop, Update};
+use sins_plugin::plugin::register as register_plugin;
+use sins_plugin::settings::{Config, Setting, Settings};
+use sins_plugin::{Ctx, Error, Plugin, Registrar, Result, Stop, Update};
 use winhook::pe::Arch;
 
 use crate::exports::{self, Dll as ExportedDll};
@@ -173,7 +173,7 @@ pub struct Legacy {
 
 impl Plugin for Legacy {
     const NAME: &'static str = "legacy";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::INPUT;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::INPUT;
     const RESIDENT: bool = true;
     type Config = LegacySettings;
     type Uses = ();
@@ -185,8 +185,8 @@ impl Plugin for Legacy {
         ctx.add_loader(move |file, reg| {
             let kinds: Vec<_> =
                 KINDS.iter().filter(|(.., marker)| file.has_export(marker)).collect();
-            // A plugin of srs is one, also where srs does not load it and whatever else it exports.
-            if kinds.is_empty() || file.has_export("srs_plugin_register") {
+            // A plugin of sins is one, also where sins does not load it and whatever else it exports.
+            if kinds.is_empty() || file.has_export("sins_plugin_register") {
                 return false;
             }
             let markers: Vec<&str> = kinds.iter().map(|(.., marker)| *marker).collect();
@@ -323,7 +323,7 @@ mod tests {
         markers: &[&str],
         entries: &[(&str, ExportedDll)],
     ) -> Option<String> {
-        let dir = Path::new(r"C:\srs_plugins");
+        let dir = Path::new(r"C:\sins\plugins");
         let target_path = dir.join(target);
         let map: BTreeMap<PathBuf, ExportedDll> = entries
             .iter()
@@ -473,12 +473,12 @@ mod tests {
         let slot = Arc::clone(&captured);
         extern "C" fn capture_init(
             data: *mut std::ffi::c_void,
-            ctx: *mut srs_plugin::abi::Handle,
-        ) -> srs_plugin::abi::HResult {
+            ctx: *mut sins_plugin::abi::Handle,
+        ) -> sins_plugin::abi::HResult {
             unsafe {
                 let slot = &*(data as *const Arc<std::sync::Mutex<Option<u64>>>);
                 let slot = Arc::clone(slot);
-                srs_plugin::run_init(ctx, move |ctx| {
+                sins_plugin::run_init(ctx, move |ctx| {
                     let cfg = LegacySettings::read(&ctx.settings());
                     *slot.lock().unwrap() = Some(cfg.interval_us());
                     Ok(())

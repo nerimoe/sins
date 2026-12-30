@@ -1,12 +1,12 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/srs",
+    "crates/sins",
     "crates/winhook",
     "crates/platform",
     "crates/bus",
-    "crates/srs-plugin",
-    "crates/srs-sega",
+    "crates/sins-plugin",
+    "crates/sins-sega",
     "crates/plugins",
     "crates/hook",
     "crates/dllhost",
@@ -19,8 +19,8 @@ members = [
 ]
 # The unpacker of another project, with a workspace of its own: see its README.md.
 exclude = ["third_party/senbei"]
-# srs.exe contains the hook DLL, so that is all there is to build.
-default-members = ["crates/srs"]
+# sins.exe contains the hook DLL, so that is all there is to build.
+default-members = ["crates/sins"]
 
 [workspace.package]
 version = "0.5.0"
@@ -71,8 +71,8 @@ winhook = { path = "crates/winhook" }
 platform = { path = "crates/platform" }
 plugins = { path = "crates/plugins" }
 bus = { path = "crates/bus" }
-srs-plugin = { path = "crates/srs-plugin" }
-srs-sega = { path = "crates/srs-sega" }
+sins-plugin = { path = "crates/sins-plugin" }
+sins-sega = { path = "crates/sins-sega" }
 dllhost = { path = "crates/dllhost" }
 
 [profile.release]
@@ -80,4 +80,4 @@ opt-level = "z"
 lto = true
 codegen-units = 1
 strip = "symbols"
-# panic stays "unwind": srs catches a plugin panic and goes on.
+# panic stays "unwind": sins catches a plugin panic and goes on.

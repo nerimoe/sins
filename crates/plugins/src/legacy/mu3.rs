@@ -1,8 +1,8 @@
 //! `mu3io` DLLs of O.N.G.E.K.I.: buttons, menu, side and lever.
 
 use dllhost::Arg;
-use srs_plugin::{Ctx, Result};
-use srs_sega::games::{Cabinet, Lever, Mu3, Mu3Led};
+use sins_plugin::{Ctx, Result};
+use sins_sega::games::{Cabinet, Lever, Mu3, Mu3Led};
 
 use super::Io;
 

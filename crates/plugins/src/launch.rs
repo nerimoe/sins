@@ -1,35 +1,35 @@
-//! Built-in `launch` plugin: starts the game, with the hook of srs in it, and ends srs when the game
-//! ends. Without it, srs only serves whatever is started some other way.
+//! Built-in `launch` plugin: starts the game, with the hook of sins in it, and ends sins when the game
+//! ends. Without it, sins only serves whatever is started some other way.
 //!
-//! What it starts comes from `srs.exe <command>`, or else from `[launch]`: the game, or without one
+//! What it starts comes from `sins.exe <command>`, or else from `[launch]`: the game, or without one
 //! that of the state `game`, after the daemon, or without one what the hook `daemon` says, such as
 //! amdaemon as the plugin `amdaemon` has it. It goes by what it is told alone, and knows no game.
 //!
 //! Its state `places` says where it looks for programs, a folder per line: that of the game, where
-//! the command line of srs or `[launch] game` names it with one, or else the folder of srs, and
+//! the command line of sins or `[launch] game` names it with one, or else the folder of sins, and
 //! `bin` and `Package` in it. A program that is named without a folder is started from the first
 //! of them that has it. Whoever looks for the game or for what comes with it looks there too.
 //! A game that a plugin names and that is in none of them is not started: the daemon runs alone
-//! then, and srs ends with it. Notification states of `launch`:
+//! then, and sins ends with it. Notification states of `launch`:
 //! - `launch.process.started`: `"<role>\t<process ID>\t<command line>"`
 //! - `launch.process.exited`: `"<role>\t<exit code>"`
 //!
 //! where the role is `daemon`, `game` or `single`. Its state `programs` says what it starts, once
 //! it knows, a line each, `"<role>\t<command line>"`: whoever has to do with the programs that
 //! run goes by this, whether `[launch]` names them or plugins found them. It is said as well when
-//! srs is only being set up (`srs.exe --setup`), and nothing is started then. States of `launch`,
+//! sins is only being set up (`sins.exe --setup`), and nothing is started then. States of `launch`,
 //! which plugins set and `launch` reads when it starts the processes:
 //! - `game`: the game, with its arguments, for when `[launch]` names none, as the plugin of the
 //!   game says it: the name of its exe, which `launch` finds.
 //! - `game_devices`: the devices that the game opens itself, one ID per line, for a game that
-//!   leaves all else to amdaemon: it gets these of srs and nothing more. Not set: all of srs.
+//!   leaves all else to amdaemon: it gets these of sins and nothing more. Not set: all of sins.
 //! - `game_args`: more to start the game with, after what `game` says, for when `[launch]` names
 //!   no game.
 //! - `game_dlls`, `daemon_dlls`: more DLLs to load into the game or the daemon, one path per line,
 //!   as `[launch]` has them too. Only those of the kind of the process are loaded.
 //!
 //! Its hook `daemon` runs when it is about to start the processes: a plugin that knows what to
-//! start before the game sets it, as a command line. With `srs.exe --describe` it starts nothing.
+//! start before the game sets it, as a command line. With `sins.exe --describe` it starts nothing.
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -59,9 +59,9 @@ use windows_sys::Win32::System::Threading::{
     CREATE_UNICODE_ENVIRONMENT, INFINITE, PROCESS_INFORMATION, STARTUPINFOW,
 };
 
-use srs_plugin::game::has_file;
-use srs_plugin::srs::Srs;
-use srs_plugin::{config, Ctx, MergeMode, Plugin, Result, State, Update};
+use sins_plugin::game::has_file;
+use sins_plugin::sins::Sins;
+use sins_plugin::{config, Ctx, MergeMode, Plugin, Result, State, Update};
 use winhook::dprintf;
 use winhook::inject::{fill_image, inject_dll, run_to_entry, Arch};
 use winhook::log::OWN_CONSOLE;
@@ -69,12 +69,12 @@ use winhook::log::OWN_CONSOLE;
 config! {
     #[name(en = "Start the game", zh = "启动游戏", ja = "ゲームの起動")]
     #[doc(
-        en = "Starts the game when srs starts. A program given on the command line takes precedence.
-              When turned off, srs starts nothing and the game has to be started manually.",
-        zh = "srs 启动时自动启动游戏。命令行中指定了程序时以命令行为准。
-              关闭时 srs 不启动任何程序，需手动启动游戏。",
-        ja = "srs の起動時にゲームを起動します。コマンドラインでプログラムを指定した場合はそちらが優先されます。
-              オフにすると srs は何も起動しません。ゲームは手動で起動します。",
+        en = "Starts the game when sins starts. A program given on the command line takes precedence.
+              When turned off, sins starts nothing and the game has to be started manually.",
+        zh = "sins 启动时自动启动游戏。命令行中指定了程序时以命令行为准。
+              关闭时 sins 不启动任何程序，需手动启动游戏。",
+        ja = "sins の起動時にゲームを起動します。コマンドラインでプログラムを指定した場合はそちらが優先されます。
+              オフにすると sins は何も起動しません。ゲームは手動で起動します。",
     )]
     pub struct Settings {
         #[name(en = "amdaemon", zh = "amdaemon", ja = "amdaemon")]
@@ -87,9 +87,9 @@ config! {
         daemon: String = "",
         #[name(en = "Game", zh = "游戏", ja = "ゲーム")]
         #[doc(
-            en = "The game executable, optionally with arguments. Empty: the game srs finds in its own folder. With a path, srs looks for the game in that folder instead. srs exits when the game exits.",
-            zh = "游戏程序，可带参数。留空则启动 srs 在所在文件夹里找到的游戏；填写路径时，改为在该路径的文件夹里识别游戏。游戏退出时 srs 随之退出。",
-            ja = "ゲームの実行ファイル。引数も指定できます。空欄なら srs が自身のフォルダーで見つけたゲームを起動します。パスを指定すると、そのフォルダーでゲームを判別します。ゲームが終了すると srs も終了します。",
+            en = "The game executable, optionally with arguments. Empty: the game sins finds in its own folder. With a path, sins looks for the game in that folder instead. sins exits when the game exits.",
+            zh = "游戏程序，可带参数。留空则启动 sins 在所在文件夹里找到的游戏；填写路径时，改为在该路径的文件夹里识别游戏。游戏退出时 sins 随之退出。",
+            ja = "ゲームの実行ファイル。引数も指定できます。空欄なら sins が自身のフォルダーで見つけたゲームを起動します。パスを指定すると、そのフォルダーでゲームを判別します。ゲームが終了すると sins も終了します。",
         )]
         game: String = "",
         #[name(en = "Wait before the game", zh = "游戏延迟启动", ja = "ゲーム起動までの待ち時間")]
@@ -106,16 +106,16 @@ config! {
             ja = "ゲームの出力を別のコンソールウィンドウに表示します。",
         )]
         game_new_console: bool = true,
-        #[name(en = "Game process without srs", zh = "游戏本体不带 srs", ja = "ゲーム本体に srs を入れない")]
+        #[name(en = "Game process without sins", zh = "游戏本体不带 sins", ja = "ゲーム本体に sins を入れない")]
         #[doc(
-            en = "Keeps srs out of the process of the game itself; amdaemon is not affected. The devices that the game opens itself are then the real ones, and a game whose process opens every device, such as CHUNITHM, does not run.
-                  When turned off, the game decides what its process gets of srs: only its light boards for maimai and ONGEKI, everything for CHUNITHM.",
-            zh = "srs 不进入游戏本体的进程，amdaemon 不受影响。此时游戏本体自己打开的设备访问的是真实硬件；所有设备都由游戏本体打开的游戏（例如中二节奏）无法运行。
-                  关闭时，游戏本体得到 srs 的哪些部分由游戏决定：舞萌和音击只有灯板，中二节奏是全部。",
-            ja = "ゲーム本体のプロセスに srs を入れません。amdaemon には影響しません。このときゲーム本体が自分で開くデバイスは実機になり、すべてのデバイスをゲーム本体が開くゲーム（CHUNITHM など）は動きません。
-                  オフのときは、ゲーム本体が srs のどの部分を受け取るかをゲームが決めます。maimai とオンゲキは LED ボードのみ、CHUNITHM はすべてです。",
+            en = "Keeps sins out of the process of the game itself; amdaemon is not affected. The devices that the game opens itself are then the real ones, and a game whose process opens every device, such as CHUNITHM, does not run.
+                  When turned off, the game decides what its process gets of sins: only its light boards for maimai and ONGEKI, everything for CHUNITHM.",
+            zh = "sins 不进入游戏本体的进程，amdaemon 不受影响。此时游戏本体自己打开的设备访问的是真实硬件；所有设备都由游戏本体打开的游戏（例如中二节奏）无法运行。
+                  关闭时，游戏本体得到 sins 的哪些部分由游戏决定：舞萌和音击只有灯板，中二节奏是全部。",
+            ja = "ゲーム本体のプロセスに sins を入れません。amdaemon には影響しません。このときゲーム本体が自分で開くデバイスは実機になり、すべてのデバイスをゲーム本体が開くゲーム（CHUNITHM など）は動きません。
+                  オフのときは、ゲーム本体が sins のどの部分を受け取るかをゲームが決めます。maimai とオンゲキは LED ボードのみ、CHUNITHM はすべてです。",
         )]
-        game_without_srs: bool = false,
+        game_without_sins: bool = false,
         #[name(en = "DLLs for the game", zh = "注入游戏的 DLL", ja = "ゲームに読み込む DLL")]
         #[doc(
             en = "Additional DLLs injected into the game, such as mods. Plugins can add more. Only DLLs matching the game's architecture (x64 or x86) are injected.",
@@ -184,7 +184,7 @@ fn has_folder(program: &str) -> bool {
 }
 
 /// Where programs are looked for, see `places`: the folder of the first of `commands` that names
-/// its program with one, or else the folder of srs, and `bin` and `Package` in it.
+/// its program with one, or else the folder of sins, and `bin` and `Package` in it.
 fn places(commands: &[&str]) -> Vec<PathBuf> {
     let named = commands.iter().map(|command| program(command)).find(|name| !name.is_empty());
     match named.filter(|name| has_folder(name)).and_then(|name| Path::new(name).parent()) {
@@ -195,7 +195,7 @@ fn places(commands: &[&str]) -> Vec<PathBuf> {
 
 /// `command` with its program where it is: one that is named without a folder is in the first
 /// of `places` that has it, and is started by its path there, as Windows does not always look
-/// for a program in the folder that srs runs in. `None` if none of them has it.
+/// for a program in the folder that sins runs in. `None` if none of them has it.
 fn located(command: &str, places: &[PathBuf]) -> Option<String> {
     let name = program(command);
     if name.is_empty() || has_folder(name) {
@@ -221,7 +221,7 @@ enum Plan {
     Pair { daemon: String, game: String, game_hook: Hooked, delay: Duration, new_console: bool },
 }
 
-/// What of srs a process gets.
+/// What of sins a process gets.
 #[derive(Clone, PartialEq)]
 enum Hooked {
     All,
@@ -256,7 +256,7 @@ impl Plan {
         if !command.is_empty() {
             return (Some(Plan::Single { command, hook: Hooked::All, role: Role::Game }), None);
         }
-        let game_hook = match settings.game_without_srs {
+        let game_hook = match settings.game_without_sins {
             true => Hooked::Devices(Vec::new()),
             false => said.game_hook,
         };
@@ -306,7 +306,7 @@ impl Plan {
 }
 
 pub struct Launch {
-    /// Ends every process when the plugin stops, or when srs does in whichever way.
+    /// Ends every process when the plugin stops, or when sins does in whichever way.
     _job: Option<Job>,
     /// What it starts and where it looks for programs, said for as long as the plugin runs.
     _said: [State; 2],
@@ -314,12 +314,12 @@ pub struct Launch {
 
 impl Plugin for Launch {
     const NAME: &'static str = "launch";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::GAME;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::GAME;
     const PROVIDES: &'static [&'static str] = &["launch"];
     type Config = Settings;
-    type Uses = Srs;
+    type Uses = Sins;
 
-    fn start(ctx: Ctx, settings: Settings, srs: Srs) -> Result<Self> {
+    fn start(ctx: Ctx, settings: Settings, sins: Sins) -> Result<Self> {
         let svc = ctx.provide("launch")?;
         let states = (
             svc.state("launch.process.started", MergeMode::Event)?,
@@ -328,7 +328,7 @@ impl Plugin for Launch {
         let programs = svc.state("programs", MergeMode::Latest)?;
         // Nothing, until it knows: it says so from the start, not only once its thread gets to it.
         programs.set(&[]);
-        let command = srs.command()?;
+        let command = sins.command()?;
         let places = places(&[&command, &settings.game]);
         let lines: Vec<String> = places.iter().map(|dir| dir.to_string_lossy().into()).collect();
         let said_places = svc.state("places", MergeMode::Latest)?;
@@ -345,20 +345,20 @@ impl Plugin for Launch {
         ];
         let mut processes = Processes {
             job: job.0 as usize,
-            hooks: srs.hooks()?,
-            dlls: srs.dlls()?,
+            hooks: sins.hooks()?,
+            dlls: sins.dlls()?,
             roles: [settings.daemon_dlls.clone(), settings.game_dlls.clone()],
-            debug: srs.debug()?,
+            debug: sins.debug()?,
         };
-        if srs.describing()? {
+        if sins.describing()? {
             return Ok(Self { _job: Some(job), _said: [programs, said_places] });
         }
-        let setting_up = srs.setting_up()?;
+        let setting_up = sins.setting_up()?;
         // What the thread below waits for, next to the processes themselves: nothing is asked
         // again and again.
         let (ready, stopping) = (Arc::new(Signal::new()), Arc::new(Signal::new()));
         let told = ready.clone();
-        srs.on_hook_ready(move || told.set())?;
+        sins.on_hook_ready(move || told.set())?;
         let told = stopping.clone();
         ctx.on_stop(move || told.set());
         let says = programs.clone();
@@ -395,7 +395,7 @@ impl Plugin for Launch {
                 if missing.is_none() {
                     dprintf!(
                         "Launch: nothing to start: no plugin of a game names one. 'game' in \
-                         [srs.platform] says which plugin of a game to use, and 'game' in \
+                         [sins.platform] says which plugin of a game to use, and 'game' in \
                          [launch] what to start\n"
                     );
                 }
@@ -403,7 +403,7 @@ impl Plugin for Launch {
             };
             let code = processes.run(&plan, &stopping, &ready, &states);
             if let Some(code) = code {
-                let _ = srs.exit(code);
+                let _ = sins.exit(code);
             }
         })?;
         Ok(Self { _job: Some(job), _said: [programs, said_places] })
@@ -411,14 +411,14 @@ impl Plugin for Launch {
 
     fn update(&mut self, _: Ctx, _: Settings) -> Result<Update> {
         if self._job.is_some() {
-            dprintf!("Launch: new settings apply the next time srs starts\n");
+            dprintf!("Launch: new settings apply the next time sins starts\n");
             return Ok(Update::Applied);
         }
         Ok(Update::Restart)
     }
 }
 
-/// What a process is to srs.
+/// What a process is to sins.
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Role {
     Daemon = 0,
@@ -448,7 +448,7 @@ impl Processes {
         let mut dlls = Vec::new();
         if *hook != Hooked::Devices(Vec::new()) {
             let found = self.hooks.iter().find(|dll| Arch::of_dll(dll) == Some(arch));
-            dlls.push(found.cloned().ok_or_else(|| format!("srs has no hook for {arch} games"))?);
+            dlls.push(found.cloned().ok_or_else(|| format!("sins has no hook for {arch} games"))?);
         }
         for dll in self.dlls.iter().chain(&self.roles[role as usize]) {
             match Arch::of_dll(dll) {
@@ -475,9 +475,9 @@ impl Processes {
             Ok(child) => Some(child),
             Err(e) => {
                 dprintf!("Launch: {e}\n");
-                // Shown even without -d: nothing starts, and srs ends.
+                // Shown even without -d: nothing starts, and sins ends.
                 if !self.debug {
-                    eprintln!("srs: cannot start {command}: {e}");
+                    eprintln!("sins: cannot start {command}: {e}");
                 }
                 None
             }
@@ -553,7 +553,7 @@ fn err<T>(what: String) -> Result<T> {
     Err(std::io::Error::other(what).into())
 }
 
-/// Job object that terminates all processes in it once it is closed, also if srs crashes.
+/// Job object that terminates all processes in it once it is closed, also if sins crashes.
 struct Job(HANDLE);
 
 // A handle may be used by any thread.
@@ -838,7 +838,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn programs_are_looked_for_where_the_game_is_named_or_else_around_srs() {
+    fn programs_are_looked_for_where_the_game_is_named_or_else_around_sins() {
         let around: Vec<PathBuf> = [".", "bin", "Package"].map(PathBuf::from).into();
         assert_eq!(places(&["", ""]), around);
         assert_eq!(places(&["", "Sinmai.exe -x"]), around);
@@ -847,13 +847,13 @@ mod tests {
             places(&["", r#""D:\My Games\X\Sinmai.exe" -x"#]),
             [PathBuf::from(r"D:\My Games\X")]
         );
-        // What srs was started with comes first.
+        // What sins was started with comes first.
         assert_eq!(places(&[r"E:\a\game.exe", r"D:\b\game.exe"]), [PathBuf::from(r"E:\a")]);
     }
 
     #[test]
     fn a_program_named_without_a_folder_is_started_from_where_it_is() {
-        let root = std::env::temp_dir().join(format!("srs launch {}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("sins launch {}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(root.join("Package")).unwrap();
         std::fs::write(root.join("Package").join("Game.exe"), b"").unwrap();
@@ -864,12 +864,12 @@ mod tests {
         assert_eq!(located("other.exe", &places), None);
         // One that says where it is, is taken at its word.
         assert_eq!(located(r"x\other.exe -a", &places), Some(r"x\other.exe -a".to_string()));
-        // In the folder of srs, too, it is started by where it is.
+        // In the folder of sins, too, it is started by where it is.
         let here = [PathBuf::from("."), PathBuf::from("bin")];
-        std::fs::write("srs-launch-test.exe", b"").unwrap();
-        let found = located("srs-launch-test.exe -x", &here);
-        std::fs::remove_file("srs-launch-test.exe").unwrap();
-        assert_eq!(found.as_deref(), Some(r".\srs-launch-test.exe -x"));
+        std::fs::write("sins-launch-test.exe", b"").unwrap();
+        let found = located("sins-launch-test.exe -x", &here);
+        std::fs::remove_file("sins-launch-test.exe").unwrap();
+        assert_eq!(found.as_deref(), Some(r".\sins-launch-test.exe -x"));
         let _ = std::fs::remove_dir_all(&root);
     }
 
@@ -880,7 +880,7 @@ mod tests {
             game: game.into(),
             game_delay_ms: 0,
             game_new_console: false,
-            game_without_srs: false,
+            game_without_sins: false,
             game_dlls: Vec::new(),
             daemon_dlls: Vec::new(),
         };
@@ -890,7 +890,7 @@ mod tests {
             game_args: "-x".into(),
             game_hook: Hooked::All,
         };
-        let nowhere = [PathBuf::from("srs-no-such-folder")];
+        let nowhere = [PathBuf::from("sins-no-such-folder")];
         let nothing = settings("");
         let (plan, missing) = Plan::new(String::new(), &nothing, said("NoGame.exe"), &nowhere);
         assert_eq!(missing.as_deref(), Some("NoGame.exe"));

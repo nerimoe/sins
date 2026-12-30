@@ -10,10 +10,10 @@ use bus::{ChecksumKind, EscapeMode, FramingMode, WireFraming};
 use windows_sys::core::HRESULT;
 use windows_sys::Win32::Foundation::S_OK;
 
-use srs_plugin::command::Dispatcher;
-use srs_plugin::device::{Device, MirrorEvent, MirrorSpec, RawDevice};
-use srs_plugin::Result as PluginResult;
-use srs_sega as builtin;
+use sins_plugin::command::Dispatcher;
+use sins_plugin::device::{Device, MirrorEvent, MirrorSpec, RawDevice};
+use sins_plugin::Result as PluginResult;
+use sins_sega as builtin;
 use winhook::dprintf;
 
 use super::mirror::{follow, Making, Mirrored, Mirrors};
@@ -328,13 +328,13 @@ mod tests {
         let (_, ctx) = t.plugin_with("frame", &["frame"], &[]);
         let slider = Slider::new(Dispatcher::provide(ctx, "frame", COMMANDS).unwrap());
         let (_, ctx) = t.plugin_with("handler", &[], &["frame"]);
-        let commands = srs_plugin::command::Commands::new(ctx.service("frame").unwrap()).unwrap();
+        let commands = sins_plugin::command::Commands::new(ctx.service("frame").unwrap()).unwrap();
         commands
             .claim(|cmd| {
                 if cmd.opcode == OP_REPORT as u32 {
                     cmd.reply(&[7; 32]);
                 }
-                srs_plugin::Flow::Stop
+                sins_plugin::Flow::Stop
             })
             .unwrap();
         let mut out = [0u8; 256];

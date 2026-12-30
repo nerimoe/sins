@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>srs</title>
-<link rel="stylesheet" href="/ui/srs.css">
+<title>sins</title>
+<link rel="stylesheet" href="/ui/sins.css">
 <style>
   main { display: grid; gap: 14px; max-width: 960px; }
   header { display: flex; align-items: center; gap: 16px; }
@@ -28,14 +28,14 @@
   </section>
 </main>
 <script type="module">
-import { bus, el, onLang, words } from "/ui/srs.js";
+import { bus, el, onLang, words } from "/ui/sins.js";
 
 const t = words({
   title: ["Patches", "补丁", "パッチ"],
   fetch: ["Fetch again", "重新获取", "再取得"],
-  hint: ["Patches are written to memory when the game starts, and its files are not changed. Each patch is turned on or off in the settings, under Patches. With a patch address set, the patch files are fetched each time srs starts.",
-    "补丁在游戏启动时写入内存，不改动游戏文件。各补丁的开关在设置的“补丁”中。设置了补丁地址时，srs 每次启动都会获取一次补丁文件。",
-    "パッチはゲームの起動時にメモリへ書き込まれ、ゲームのファイルは変更されません。各パッチのオン・オフは設定の「パッチ」で行います。パッチのアドレスを設定すると、srs の起動のたびにパッチファイルを取得します。"],
+  hint: ["Patches are written to memory when the game starts, and its files are not changed. Each patch is turned on or off in the settings, under Patches. With a patch address set, the patch files are fetched each time sins starts.",
+    "补丁在游戏启动时写入内存，不改动游戏文件。各补丁的开关在设置的“补丁”中。设置了补丁地址时，sins 每次启动都会获取一次补丁文件。",
+    "パッチはゲームの起動時にメモリへ書き込まれ、ゲームのファイルは変更されません。各パッチのオン・オフは設定の「パッチ」で行います。パッチのアドレスを設定すると、sins の起動のたびにパッチファイルを取得します。"],
   where: ["Patch files are in ", "补丁文件位于 ", "パッチファイルの場所："],
   program: ["Program", "程序", "プログラム"],
   file: ["Patch file", "补丁文件", "パッチファイル"],

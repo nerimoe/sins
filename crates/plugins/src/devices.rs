@@ -1,37 +1,37 @@
-//! Built-in `devices` plugin: the devices of the cabinet, which the game reaches through srs.
+//! Built-in `devices` plugin: the devices of the cabinet, which the game reaches through sins.
 //!
 //! Plugins that know the cabinet say which devices it has and how the game reaches them, through
-//! the state `declare` (see [`srs_plugin::Devices::declare`]); `devices` itself says those of every
+//! the state `declare` (see [`sins_plugin::Devices::declare`]); `devices` itself says those of every
 //! cabinet. Of what several say about one device, that of the plugin loaded last counts. The player
-//! only says which devices srs leaves alone, as there is a real one: `<id> = false` in `[devices]`,
+//! only says which devices sins leaves alone, as there is a real one: `<id> = false` in `[devices]`,
 //! where there is a setting for each device that is declared, and nothing else. Once a game
 //! starts, as plugins may declare devices until then, `devices` says what else is there
 //! (`Ctx::unused_settings`): a name that is not that of a device is turned off in the config,
 //! where it stays until someone declares that device, and what is no name at all, such as a key
 //! of a table, is removed.
 //!
-//! For each kind of device of which the cabinet has one that srs handles, there is a service
+//! For each kind of device of which the cabinet has one that sins handles, there is a service
 //! `raw.<kind>`, such as `raw.nfc`, while that is so: whoever speaks with devices of that kind
 //! uses it, and so does not run for a cabinet that has none, or whose user has the game talk to
 //! the real ones. The devices are its hooks, each under its name and for one plugin alone: whoever
-//! attaches to one has the device, see [`srs_plugin::device::Device`]. Its state `devices` lists
+//! attaches to one has the device, see [`sins_plugin::device::Device`]. Its state `devices` lists
 //! them, one per line as in `declare`.
 //!
-//! The game learns its devices when it starts (`srs`'s hook `handshake`), so changes apply the
+//! The game learns its devices when it starts (`sins`'s hook `handshake`), so changes apply the
 //! next time it does. A device that nobody has declared is no device: a plugin that wants one of
 //! its own, such as a COM port that the game opens, declares it.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex};
 
-use srs_plugin::device::{Declared, Transport};
-use srs_plugin::settings::{Config, Setting, Settings};
-use srs_plugin::srs::Srs;
-use srs_plugin::{Ctx, Export, MergeMode, Plugin, Result, State, Update};
+use sins_plugin::device::{Declared, Transport};
+use sins_plugin::settings::{Config, Setting, Settings};
+use sins_plugin::sins::Sins;
+use sins_plugin::{Ctx, Export, MergeMode, Plugin, Result, State, Update};
 use winhook::dprintf;
 
 /// `[devices]`: every key that the player has set there, which is to be the name of a device, and
-/// whether srs is to handle that one: not if it is `false`.
+/// whether sins is to handle that one: not if it is `false`.
 pub struct Named(BTreeMap<String, bool>);
 
 /// What a setting is called and what it does in each language: `(language, name, doc)`.
@@ -98,7 +98,7 @@ fn known(id: &str) -> Option<Texts> {
     })
 }
 
-/// The setting of the device `id`: on while srs handles it.
+/// The setting of the device `id`: on while sins handles it.
 fn setting(id: &str) -> Setting {
     let on = Setting::new(id, Some(true));
     match known(id) {
@@ -124,19 +124,19 @@ impl Config for Named {
     fn describe() -> Vec<Setting> {
         let mut all = vec![
             section("", [
-                ("en", "Devices", "The devices the game connects to. By default srs handles all of them.
-                    Each setting below is one device. When a device is turned off (false), srs no longer handles it: the game uses the real device of this PC, or reports an error if there is none.
+                ("en", "Devices", "The devices the game connects to. By default sins handles all of them.
+                    Each setting below is one device. When a device is turned off (false), sins no longer handles it: the game uses the real device of this PC, or reports an error if there is none.
                     Plugin features that depend on the device stop working. Takes effect when the game starts again."),
-                ("zh", "设备", "游戏连接的设备，默认全部由 srs 接管。
-                    下面每项是一台设备。把某台设备关闭（设为 false）后，srs 不再接管它，游戏改用本机的真实设备，没有则报错。
+                ("zh", "设备", "游戏连接的设备，默认全部由 sins 接管。
+                    下面每项是一台设备。把某台设备关闭（设为 false）后，sins 不再接管它，游戏改用本机的真实设备，没有则报错。
                     依赖该设备的插件功能同时失效。重新启动游戏后生效。"),
-                ("ja", "デバイス", "ゲームが接続するデバイス。既定ではすべて srs が処理します。
-                    以下の各項目は 1 台のデバイスです。デバイスをオフ（false）にすると、srs はそれを処理せず、ゲームはこの PC の本物のデバイスを使います。なければエラーになります。
+                ("ja", "デバイス", "ゲームが接続するデバイス。既定ではすべて sins が処理します。
+                    以下の各項目は 1 台のデバイスです。デバイスをオフ（false）にすると、sins はそれを処理せず、ゲームはこの PC の本物のデバイスを使います。なければエラーになります。
                     そのデバイスに依存するプラグインの機能は無効になります。ゲームの再起動後に反映されます。"),
             ]),
         ];
         // One for each device that is declared, under its name: see `describe`.
-        let kind = srs_plugin::abi::VALUE_ANY;
+        let kind = sins_plugin::abi::VALUE_ANY;
         all.push(Setting { kind, ..Setting::new::<bool>("*", None) });
         all
     }
@@ -164,14 +164,14 @@ fn common() -> Vec<(&'static str, Option<Transport>)> {
     ]
 }
 
-/// A kind of which srs handles a device.
+/// A kind of which sins handles a device.
 struct Offered {
     /// `raw.<kind>`
     service: Export,
     /// Its state `devices`
     listed: State,
     /// Its devices, and how the game reaches each: not at all (`Transport::Virtual`) for one that
-    /// srs handles no longer while the service stays.
+    /// sins handles no longer while the service stays.
     devices: BTreeMap<String, Transport>,
 }
 
@@ -186,7 +186,7 @@ struct Table {
 }
 
 impl Table {
-    /// Reads the core-merged `Keyed` declarations. Those that srs leaves alone are there as
+    /// Reads the core-merged `Keyed` declarations. Those that sins leaves alone are there as
     /// devices that the cabinet does not have.
     fn devices(&self) -> BTreeMap<String, Declared> {
         let mut all = BTreeMap::new();
@@ -232,7 +232,7 @@ impl Table {
         let _ = self.ctx.unused_settings(&aside, &dropped);
     }
 
-    /// The devices that srs handles now, by their kind, each with its number among them.
+    /// The devices that sins handles now, by their kind, each with its number among them.
     fn handled(&self) -> BTreeMap<String, Vec<Declared>> {
         let mut kinds: BTreeMap<String, Vec<Declared>> = BTreeMap::new();
         for device in self.devices().into_values().filter(|device| device.transport.is_some()) {
@@ -245,7 +245,7 @@ impl Table {
     }
 
     /// Makes the devices of the kinds that are offered what they are now: reached as declared,
-    /// and not at all those that srs handles no longer.
+    /// and not at all those that sins handles no longer.
     fn sync(&mut self) {
         let handled = self.handled();
         for (kind, offered) in &mut self.offered {
@@ -276,7 +276,7 @@ impl Table {
         }
     }
 
-    /// Provides `raw.<kind>` for each kind of which srs handles a device now, with those
+    /// Provides `raw.<kind>` for each kind of which sins handles a device now, with those
     /// devices, and takes back those of which it handles none any more.
     fn offer(&mut self) {
         let handled = self.handled();
@@ -315,12 +315,12 @@ pub struct DeviceTable(Arc<Mutex<Table>>);
 
 impl Plugin for DeviceTable {
     const NAME: &'static str = "devices";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::CABINET;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::CABINET;
     const PROVIDES: &'static [&'static str] = &["devices", "raw.*"];
     type Config = Named;
-    type Uses = Srs;
+    type Uses = Sins;
 
-    fn start(ctx: Ctx, config: Named, srs: Srs) -> Result<Self> {
+    fn start(ctx: Ctx, config: Named, sins: Sins) -> Result<Self> {
         let svc = ctx.provide("devices")?;
         let declare = svc.state("declare", MergeMode::Keyed)?;
         let (declare_, named, told) = (declare.clone(), config.0, BTreeSet::new());
@@ -341,7 +341,7 @@ impl Plugin for DeviceTable {
         let before_game = table.clone();
         // What the user has turned on or off since counts from here on: for this game. Whoever
         // declares devices has done so by now.
-        srs.on_handshake(move || {
+        sins.on_handshake(move || {
             let mut table = before_game.lock().unwrap();
             table.refuse();
             table.offer();

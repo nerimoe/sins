@@ -1,22 +1,22 @@
-//! Built-in `auto` plugin (`provides = ["auto"]`, config section `[auto]`), which keeps `srs.toml`
+//! Built-in `auto` plugin (`provides = ["auto"]`, config section `[auto]`), which keeps `sins.toml`
 //! complete. It knows no game, and says nothing of one: which game is there, its plugin tells
-//! (`game` of `srs`), each time srs starts, and that is in no file. When it starts:
+//! (`game` of `sins`), each time sins starts, and that is in no file. When it starts:
 //! - Creates the plugins folder if it does not exist yet.
-//! - If `srs.toml` does not exist, it makes one once a game is known to be there: with what
+//! - If `sins.toml` does not exist, it makes one once a game is known to be there: with what
 //!   `segatools.ini` has set, if there is one where `launch` looks for programs. The folder then
-//!   becomes one of srs (`segatools::Import::tidy`): the IO DLLs that `segatools.ini` names go
+//!   becomes one of sins (`segatools::Import::tidy`): the IO DLLs that `segatools.ini` names go
 //!   into the plugins folder, and what was there for segatools only (the scripts that start the
 //!   game with its `inject`, `inject` itself, its hook DLLs) goes into `segatools_backup`.
 //!   Nothing is deleted. In a folder without a game, it makes no file.
 //!
-//! srs reads the file again once plugins have started. Then, whenever srs starts, `auto` writes the
-//! file again as plugins declare their settings (`srs.settings.declared`): in their order, with what
+//! sins reads the file again once plugins have started. Then, whenever sins starts, `auto` writes the
+//! file again as plugins declare their settings (`sins.settings.declared`): in their order, with what
 //! they say about them in the language of the config, and with defaults for what is missing. What
 //! is set stays, and so do settings that no running plugin declares, along with their comments.
-//! What nothing uses (`srs.settings.unused`) is turned off at the end of the file, until
+//! What nothing uses (`sins.settings.unused`) is turned off at the end of the file, until
 //! something uses it again, and what its plugin says can be nothing to it
-//! (`srs.settings.dropped`) is removed.
-//! The first line of the file, `# srs-version: <version> (<commit>)`, says which srs wrote it; a newer srs
+//! (`sins.settings.dropped`) is removed.
+//! The first line of the file, `# sins-version: <version> (<commit>)`, says which sins wrote it; a newer sins
 //! changes that line and nothing else.
 //!
 //! Any external plugin declaring `provides = ["auto"]` replaces it.
@@ -25,10 +25,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use srs_plugin::srs::Srs;
+use sins_plugin::sins::Sins;
 
 use crate::segatools;
-use srs_plugin::{config, Ctx, Plugin, Result, State, Update, When};
+use sins_plugin::{config, Ctx, Plugin, Result, State, Update, When};
 use winhook::dprintf;
 use winhook::toml::{TomlDoc, TomlValue, OFF_MARK};
 
@@ -43,7 +43,7 @@ pub enum AutoAction {
 
 config! {
     pub struct Settings {
-        /// Whether to write to srs.toml at all
+        /// Whether to write to sins.toml at all
         #[hidden]
         write_file: bool = true,
     }
@@ -53,23 +53,23 @@ pub struct Auto;
 
 impl Plugin for Auto {
     const NAME: &'static str = "auto";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::SRS;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::SINS;
     const PROVIDES: &'static [&'static str] = &["auto"];
     type Config = Settings;
-    type Uses = Srs;
+    type Uses = Sins;
 
-    fn start(ctx: Ctx, settings: Settings, srs: Srs) -> Result<Self> {
+    fn start(ctx: Ctx, settings: Settings, sins: Sins) -> Result<Self> {
         ctx.provide("auto")?;
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
-        let may_write = settings.write_file && !srs.describing()?;
-        let plugins = srs.plugins()?;
+        let may_write = settings.write_file && !sins.describing()?;
+        let plugins = sins.plugins()?;
         if may_write && !plugins.is_empty() {
             ensure_plugins_dir(&cwd.join(&plugins));
         }
         let writer = Arc::new(Writer {
             ctx,
-            srs,
-            config: PathBuf::from(srs.config()?),
+            sins,
+            config: PathBuf::from(sins.config()?),
             cwd,
             plugins,
             may_write,
@@ -77,17 +77,17 @@ impl Plugin for Auto {
             kept: Mutex::default(),
         });
         let told = writer.clone();
-        srs.state("srs.settings.declared")?.subscribe(move |u| {
+        sins.state("sins.settings.declared")?.subscribe(move |u| {
             if let Some(data) = u.value {
                 told.declared(Some(data));
             }
         })?;
         // A folder that has no config gets one when a game is known to be there.
-        srs.state("game")?.subscribe(move |_| writer.declared(None))?;
+        sins.state("game")?.subscribe(move |_| writer.declared(None))?;
         Ok(Self)
     }
 
-    /// It only does something when srs starts.
+    /// It only does something when sins starts.
     fn update(&mut self, _: Ctx, _: Settings) -> Result<Update> {
         Ok(Update::Applied)
     }
@@ -104,7 +104,7 @@ type Seen = (
 /// What `auto` goes by from one time that it writes the config to the next.
 #[derive(Default)]
 struct Kept {
-    /// What plugins have declared last, as srs said it.
+    /// What plugins have declared last, as sins said it.
     declared: Option<Vec<u8>>,
     seen: Option<Seen>,
     /// What was taken from segatools when the config was made.
@@ -113,7 +113,7 @@ struct Kept {
 
 struct Writer {
     ctx: Ctx,
-    srs: Srs,
+    sins: Sins,
     config: PathBuf,
     cwd: PathBuf,
     /// The plugins folder, empty for none.
@@ -133,7 +133,7 @@ impl Writer {
         if !self.may_write || self.config.exists() {
             return false;
         }
-        let family = self.srs.game().unwrap_or_default();
+        let family = self.sins.game().unwrap_or_default();
         if family.is_empty() {
             return false;
         }
@@ -182,19 +182,19 @@ impl Writer {
             kept.seen = None;
         }
         let Some(data) = kept.declared.clone() else { return };
-        let srs = self.srs;
+        let sins = self.sins;
         let mut declared = Declared::decode(&data);
-        // srs says what nothing uses, and what is to go, before it says what is declared.
+        // sins says what nothing uses, and what is to go, before it says what is declared.
         let keys = |state: &str| -> BTreeSet<String> {
-            let text = srs.state(state).ok().and_then(|state| {
+            let text = sins.state(state).ok().and_then(|state| {
                 state.value(|v| v.map(|data| String::from_utf8_lossy(data).into_owned()))
             });
             text.iter().flat_map(|text| text.lines()).map(str::to_string).collect()
         };
-        declared.unused = keys("srs.settings.unused");
-        declared.dropped = keys("srs.settings.dropped");
+        declared.unused = keys("sins.settings.unused");
+        declared.dropped = keys("sins.settings.dropped");
         let lists = (declared.unused.clone(), declared.dropped.clone());
-        let lang = srs.language().unwrap_or_default();
+        let lang = sins.language().unwrap_or_default();
         let should_refresh = match &mut kept.seen {
             None => {
                 kept.seen = Some((
@@ -234,7 +234,7 @@ impl Writer {
         }
         let note = kept.import.as_ref().map(|import| import.note(&lang));
         let version =
-            version_line(&srs.version().unwrap_or_default(), &srs.commit().unwrap_or_default());
+            version_line(&sins.version().unwrap_or_default(), &sins.commit().unwrap_or_default());
         let _ = refresh(&self.config, &declared, &lang, note.as_deref(), &version);
     }
 }
@@ -242,15 +242,15 @@ impl Writer {
 /// A setting: key, value, and what it means.
 type Default = (String, TomlValue, String);
 
-/// What running plugins say about their settings, see `srs.settings.declared`.
+/// What running plugins say about their settings, see `sins.settings.declared`.
 #[derive(Default)]
 pub struct Declared {
     settings: Vec<Default>,
     /// What users read about a table, by table.
     sections: BTreeMap<String, String>,
-    /// The keys that nothing uses, see `srs.settings.unused`.
+    /// The keys that nothing uses, see `sins.settings.unused`.
     unused: BTreeSet<String>,
-    /// The keys that are to be removed, see `srs.settings.dropped`.
+    /// The keys that are to be removed, see `sins.settings.dropped`.
     dropped: BTreeSet<String>,
 }
 
@@ -280,7 +280,7 @@ impl Declared {
     }
 }
 
-/// Whether `[auto]` lets srs change the file it has.
+/// Whether `[auto]` lets sins change the file it has.
 fn may_change(doc: &TomlDoc) -> bool {
     doc.get_bool("auto.enable", true) && doc.get_bool("auto.write_file", true)
 }
@@ -323,7 +323,7 @@ fn ensure_plugins_dir(dir: &Path) -> bool {
 /// Comments in a file, by what they are above.
 #[derive(Default)]
 struct Comments {
-    /// At the top, but for what srs writes there.
+    /// At the top, but for what sins writes there.
     top: Vec<String>,
     keys: BTreeMap<String, String>,
     tables: BTreeMap<String, String>,
@@ -347,10 +347,10 @@ impl Comments {
                 continue;
             }
             if trimmed.starts_with(OFF_MARK) {
-                // What is turned off, with what srs says about it above: the caller has them.
+                // What is turned off, with what sins says about it above: the caller has them.
                 pending.clear();
             } else if trimmed.starts_with('#') {
-                // A default that srs writes, with what it says about it above.
+                // A default that sins writes, with what it says about it above.
                 let default = trimmed.trim_start_matches('#').split_once('=').map(|(key, _)| {
                     let key = key.trim();
                     table.as_ref().map_or(key.to_string(), |t| format!("{t}.{key}"))
@@ -400,7 +400,7 @@ fn brackets(text: &str) -> i32 {
 /// Writes the file again with everything that running plugins declare: in their order, with what
 /// they say about it in `lang`, and what is set or else the default. What no running plugin
 /// declares stays with its comments, next to what is most alike. `note` goes to the top, below
-/// `version`, the first line, which tells which srs wrote the file.
+/// `version`, the first line, which tells which sins wrote the file.
 ///
 /// What nothing uses (`declared.unused`) is turned off: it goes to the end of the file, as
 /// [`OFF_MARK`] lines, so that the file only sets what counts. It comes back by itself once
@@ -427,7 +427,7 @@ fn refresh(
     let keys: BTreeSet<&str> = declared.settings.iter().map(|(key, ..)| key.as_str()).collect();
     let Some(comments) = Comments::of(&existing, &doc, &keys) else {
         dprintf!(
-            "Auto: {} has what srs does not understand, so it stays as it is\n",
+            "Auto: {} has what sins does not understand, so it stays as it is\n",
             config_path.display()
         );
         return AutoAction::NoOp;
@@ -551,9 +551,9 @@ fn refresh(
     }
 }
 
-/// What srs says above the settings that it has turned off.
+/// What sins says above the settings that it has turned off.
 fn off_header(lang: &str) -> String {
-    srs_plugin::text!(crate::config::language(lang), en = "Not in use\nNo plugin uses these settings, so srs has turned them off. They are restored automatically when the plugin that uses them returns.\nTo restore one manually, remove the #~ and write it back into its section.", zh = "未使用\n以下设置没有任何插件使用，已由 srs 停用。使用它们的插件恢复后，设置自动恢复。\n手动恢复时，删除 #~ 并写回原来的段。", ja = "未使用\n以下の設定を使うプラグインがないため、srs が無効にしました。使うプラグインが戻れば自動で元に戻ります。\n自分で戻すには、#~ を外して元のセクションに書きます。")
+    sins_plugin::text!(crate::config::language(lang), en = "Not in use\nNo plugin uses these settings, so sins has turned them off. They are restored automatically when the plugin that uses them returns.\nTo restore one manually, remove the #~ and write it back into its section.", zh = "未使用\n以下设置没有任何插件使用，已由 sins 停用。使用它们的插件恢复后，设置自动恢复。\n手动恢复时，删除 #~ 并写回原来的段。", ja = "未使用\n以下の設定を使うプラグインがないため、sins が無効にしました。使うプラグインが戻れば自動で元に戻ります。\n自分で戻すには、#~ を外して元のセクションに書きます。")
 }
 
 /// A comment block without its `#`.
@@ -566,10 +566,10 @@ fn uncomment(block: &str) -> String {
 }
 
 /// What a generated file starts with: what it is, and what to change for what people usually want.
-/// What the line that says which srs wrote the file starts with.
-const VERSION_MARK: &str = "# srs-version:";
+/// What the line that says which sins wrote the file starts with.
+const VERSION_MARK: &str = "# sins-version:";
 
-/// The first line of the file: the version of srs, and the commit it was built from if it says.
+/// The first line of the file: the version of sins, and the commit it was built from if it says.
 fn version_line(version: &str, commit: &str) -> String {
     let version = if version.is_empty() { env!("CARGO_PKG_VERSION") } else { version };
     match commit.get(..7) {
@@ -579,48 +579,48 @@ fn version_line(version: &str, commit: &str) -> String {
 }
 
 fn header(lang: &str) -> String {
-    let text = srs_plugin::text!(lang, en = "Generated by the auto plugin of srs.
+    let text = sins_plugin::text!(lang, en = "Generated by the auto plugin of sins.
 
-[srs.*] are the settings of srs itself. Every other section is a plugin, built in or third-party.
+[sins.*] are the settings of sins itself. Every other section is a plugin, built in or third-party.
 A plugin can be turned off or replaced by another one. To turn a section off means to write enable = false in it, here and below.
-Plugin settings take effect immediately, those of [srs.*] when the game starts again.
+Plugin settings take effect immediately, those of [sins.*] when the game starts again.
 A key = value after # is a default. Remove the # and change it to make it your own setting; while the # is there, it follows the default.
 
 Common cases
-- Playing with the keyboard: nothing to change. To change keys, write full control IDs under [keyboard], e.g. cabinet.test = 'F1', chuni.slider.1.up = 'S', nfc.scan = 'Enter'. `srs.exe --describe` lists all controls.
+- Playing with the keyboard: nothing to change. To change keys, write full control IDs under [keyboard], e.g. cabinet.test = 'F1', chuni.slider.1.up = 'S', nfc.scan = 'Enter'. `sins.exe --describe` lists all controls.
 - Scanning a card: while nfc.scan (Enter by default) is held, the card from the card files is on the reader, see [emulate.nfc.card_file].
-- A card reader with a plugin for srs or an aimeio DLL: put it into the srs_plugins folder and change nothing else.
+- A card reader with a plugin for sins or an aimeio DLL: put it into the sins\\plugins folder and change nothing else.
 - A card reader that talks to the game directly (an original or compatible one): turn nfc off in [devices].
 - A real IO4 or a compatible one: nothing to change, [real] picks it up. Turn io4 off in [devices] only if the game must talk to it directly.
 - Going online: put the server address into default of [dns], and the serial number the server gave you, if any, into id of [keychip].
-- Starting the game manually: turn [launch] off.", zh = "由 srs 的 auto 插件生成。
+- Starting the game manually: turn [launch] off.", zh = "由 sins 的 auto 插件生成。
 
-[srs.*] 是 srs 本身的设置，其余每一段对应一个插件（内置与第三方相同）。
+[sins.*] 是 sins 本身的设置，其余每一段对应一个插件（内置与第三方相同）。
 插件可以关闭，也可以替换为其他插件。“关闭”指在该段中写入 enable = false，下文同。
-插件的设置修改后立即生效，[srs.*] 的设置在重新启动游戏后生效。
+插件的设置修改后立即生效，[sins.*] 的设置在重新启动游戏后生效。
 以 # 开头的 键 = 值 为默认值。删除 # 并修改后成为自定义设置；保留 # 时随默认值更新。
 
 常见用法
-- 键盘游玩：无需修改。更改按键时，在 [keyboard] 中填写完整的操作 ID，例如 cabinet.test = 'F1'、chuni.slider.1.up = 'S'、nfc.scan = 'Enter'。运行 `srs.exe --describe` 可列出全部操作。
+- 键盘游玩：无需修改。更改按键时，在 [keyboard] 中填写完整的操作 ID，例如 cabinet.test = 'F1'、chuni.slider.1.up = 'S'、nfc.scan = 'Enter'。运行 `sins.exe --describe` 可列出全部操作。
 - 刷卡：按住 nfc.scan（默认 Enter）时，卡号文件中的卡视为放在读卡器上，见 [emulate.nfc.card_file]。
-- 读卡器带有 srs 插件或 aimeio DLL：将其放入 srs_plugins 文件夹，其余保持默认。
+- 读卡器带有 sins 插件或 aimeio DLL：将其放入 sins\\plugins 文件夹，其余保持默认。
 - 读卡器可直接与游戏通信（官方或兼容产品）：在 [devices] 中关闭 nfc。
 - 使用真实 IO4 或兼容板：无需修改，[real] 会自动接入。仅在需要游戏直接与它通信时在 [devices] 中关闭 io4。
 - 连接服务器：在 [dns] 的 default 中填写服务器地址；服务器提供了序列号时，填入 [keychip] 的 id。
-- 手动启动游戏：关闭 [launch]。", ja = "srs の auto プラグインが生成しました。
+- 手动启动游戏：关闭 [launch]。", ja = "sins の auto プラグインが生成しました。
 
-[srs.*] は srs 本体の設定です。それ以外の各セクションはプラグインで（内蔵も外部も同じ）、
-オフにしたり、別のプラグインに置き換えたりできます。セクションを「オフにする」とは、そこに enable = false と書くことで、以下の説明でも同じ意味です。プラグインの設定は変更するとすぐ反映され、[srs.*] はゲームの再起動が必要です。
+[sins.*] は sins 本体の設定です。それ以外の各セクションはプラグインで（内蔵も外部も同じ）、
+オフにしたり、別のプラグインに置き換えたりできます。セクションを「オフにする」とは、そこに enable = false と書くことで、以下の説明でも同じ意味です。プラグインの設定は変更するとすぐ反映され、[sins.*] はゲームの再起動が必要です。
 # が付いた キー = 値 は初期値です。# を外して変えるとあなたの設定になります。付いたままなら、初期値が変わればそれに従います。
 
 よくある使い方
-- キーボードで遊ぶ：そのままで大丈夫です。変更する場合は [keyboard] に完全 ID（cabinet.test = 'F1'、chuni.slider.1.up = 'S'、nfc.scan = 'Enter' など）を書きます。一覧は `srs.exe --describe` で確認できます。
+- キーボードで遊ぶ：そのままで大丈夫です。変更する場合は [keyboard] に完全 ID（cabinet.test = 'F1'、chuni.slider.1.up = 'S'、nfc.scan = 'Enter' など）を書きます。一覧は `sins.exe --describe` で確認できます。
 - カードをかざす：nfc.scan（初期設定は Enter）を押している間、カードファイルのカードがリーダーに置かれます。[emulate.nfc.card_file] を参照。
-- カードリーダーに srs のプラグインか aimeio DLL がある：srs_plugins フォルダーに入れ、ほかはそのままにします。
+- カードリーダーに sins のプラグインか aimeio DLL がある：sins\\plugins フォルダーに入れ、ほかはそのままにします。
 - カードリーダーがそれ自体でゲームと通信できる（純正品か互換品）：[devices] の nfc をオフにします。
 - 本物の IO4 か互換ボードを使う：変更は不要で、[real] が自動で接続します。ゲームに直接通信させる場合のみ [devices] の io4 をオフにします。
 - サーバーにつなぐ：[dns] の default にサーバーのアドレスを書きます。シリアル番号をもらった場合は [keychip] の id に書きます。
-- srs にゲームを起動させない：[launch] をオフにします。");
+- sins にゲームを起動させない：[launch] をオフにします。");
     text.lines().map(|line| format!("# {line}").trim_end().to_string() + "\n").collect()
 }
 
@@ -765,16 +765,16 @@ mod tests {
     fn temp_dir(tag: &str) -> PathBuf {
         let n = TMP_SEQ.fetch_add(1, Ordering::Relaxed);
         let dir =
-            std::env::temp_dir().join(format!("srs-auto-test-{tag}-{}-{n}", std::process::id()));
+            std::env::temp_dir().join(format!("sins-auto-test-{tag}-{}-{n}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
     }
 
     #[test]
-    fn comments_are_new_whenever_srs_starts_and_what_users_wrote_stays() {
+    fn comments_are_new_whenever_sins_starts_and_what_users_wrote_stays() {
         let dir = temp_dir("refresh");
-        let cfg = dir.join("srs.toml");
+        let cfg = dir.join("sins.toml");
         std::fs::write(
             &cfg,
             "# Mine, at the top\n\n# Old words\n[a]\n# Old words\nport = 5\n\n# Off for now\n[gone]\n\
@@ -811,15 +811,15 @@ mod tests {
         }
         assert!(!text.contains("Old words"), "{text}");
         assert!(
-            text.starts_with(&format!("# srs-version: 1.2.3 (abcdef0)\n{}", header("zh"))),
+            text.starts_with(&format!("# sins-version: 1.2.3 (abcdef0)\n{}", header("zh"))),
             "{text}"
         );
-        // A new srs changes the line, and only that: the old one does not stay as a comment.
+        // A new sins changes the line, and only that: the old one does not stay as a comment.
         let newer = version_line("1.3.0", "");
         assert_eq!(refresh(&cfg, &declared, "zh", None, &newer), AutoAction::Completed);
         let text = std::fs::read_to_string(&cfg).unwrap();
-        assert!(text.starts_with(&format!("# srs-version: 1.3.0\n{}", header("zh"))), "{text}");
-        assert_eq!(text.matches("srs-version").count(), 1, "{text}");
+        assert!(text.starts_with(&format!("# sins-version: 1.3.0\n{}", header("zh"))), "{text}");
+        assert_eq!(text.matches("sins-version").count(), 1, "{text}");
         let same = version_line("1.2.3", "abcdef0123");
         assert_eq!(refresh(&cfg, &declared, "zh", None, &same), AutoAction::Completed);
         // Once it is up to date, it stays as it is.
@@ -835,7 +835,7 @@ mod tests {
             AutoAction::NoOp
         );
         assert!(TomlDoc::parse(&std::fs::read_to_string(&cfg).unwrap()).get_bool("a.on", false));
-        // What srs does not understand, it does not touch.
+        // What sins does not understand, it does not touch.
         std::fs::write(&cfg, "[a]\nport = { x = 1 }\n").unwrap();
         assert_eq!(
             refresh(&cfg, &declared, "zh", None, &version_line("1.2.3", "abcdef0123")),
@@ -848,7 +848,7 @@ mod tests {
     #[test]
     fn what_nothing_uses_is_turned_off_and_comes_back_with_its_plugin() {
         let dir = temp_dir("unused");
-        let cfg = dir.join("srs.toml");
+        let cfg = dir.join("sins.toml");
         std::fs::write(
             &cfg,
             "[a]\nport = 5\n\n# Mine\n[gone]\nname = \"x # y\"\nlist = [1, 2]\n\n[off]\nenable = false\n",
@@ -892,7 +892,7 @@ mod tests {
     #[test]
     fn what_a_plugin_has_no_use_for_is_turned_off_or_removed_as_it_says() {
         let dir = temp_dir("refused");
-        let cfg = dir.join("srs.toml");
+        let cfg = dir.join("sins.toml");
         std::fs::write(
             &cfg,
             "[devices]\nnfc = false\nnfcc = false\n\n# Mine\n[devices.nfc]\nenable = true\n\n\
@@ -977,7 +977,7 @@ mod tests {
     #[test]
     fn ensure_plugins_dir_creates_missing_folder_and_is_idempotent() {
         let dir = temp_dir("plugins-dir");
-        let nested = dir.join("nested").join("srs_plugins");
+        let nested = dir.join("nested").join(r"sins\plugins");
         assert!(!nested.exists());
         assert!(ensure_plugins_dir(&nested));
         assert!(nested.is_dir());
@@ -987,23 +987,23 @@ mod tests {
     }
 
     #[test]
-    fn auto_creates_plugins_dir_from_srs_and_respects_flags() {
+    fn auto_creates_plugins_dir_from_sins_and_respects_flags() {
         let run = |tag: &str, cfg_text: &str, describe: &'static str| {
             let dir = temp_dir(tag);
-            let cfg_path = dir.join("srs.toml");
+            let cfg_path = dir.join("sins.toml");
             std::fs::write(&cfg_path, cfg_text).unwrap();
-            let plugins_dir = dir.join("srs_plugins");
+            let plugins_dir = dir.join(r"sins\plugins");
             let plugins_str = plugins_dir.to_string_lossy().into_owned();
             let cfg_str = cfg_path.to_string_lossy().into_owned();
             let bus: &'static bus::Bus = Box::leak(Box::default());
             let context: &'static crate::host::Context = Box::leak(Box::new(
                 crate::host::Context::new(bus, std::sync::Arc::new(TomlDoc::parse(cfg_text))),
             ));
-            let mock_srs = crate::loader::builtin_spec(move |reg| {
-                reg.name("srs");
-                let _ = reg.provides("srs");
+            let mock_sins = crate::loader::builtin_spec(move |reg| {
+                reg.name("sins");
+                let _ = reg.provides("sins");
                 reg.on_init(move |ctx| {
-                    let svc = ctx.provide("srs")?;
+                    let svc = ctx.provide("sins")?;
                     let mut held = Vec::new();
                     for (k, v) in [
                         ("config", cfg_str.as_bytes()),
@@ -1012,17 +1012,17 @@ mod tests {
                         ("language", b"en"),
                         ("game", b""),
                     ] {
-                        let s = svc.state(k, srs_plugin::MergeMode::Highest)?;
+                        let s = svc.state(k, sins_plugin::MergeMode::Highest)?;
                         s.set(v);
                         held.push(s);
                     }
                     ctx.on_stop(move || drop(held));
-                    let _ = svc.state("srs.settings.declared", srs_plugin::MergeMode::Latest)?;
+                    let _ = svc.state("sins.settings.declared", sins_plugin::MergeMode::Latest)?;
                     Ok(())
                 });
             });
-            let auto = crate::loader::builtin_spec(srs_plugin::plugin::register::<Auto>);
-            context.instances.add([mock_srs, auto]);
+            let auto = crate::loader::builtin_spec(sins_plugin::plugin::register::<Auto>);
+            context.instances.add([mock_sins, auto]);
             context.instances.configure_quietly(context);
             let created = plugins_dir.is_dir();
             context.instances.stop_all(context);
@@ -1041,7 +1041,7 @@ mod tests {
         use std::sync::mpsc;
         use std::time::{Duration, Instant};
 
-        srs_plugin::config! {
+        sins_plugin::config! {
             struct Demo1Cfg {
                 #[name(en = "X")]
                 #[doc(en = "Demo setting")]
@@ -1058,7 +1058,7 @@ mod tests {
             }
         }
 
-        srs_plugin::config! {
+        sins_plugin::config! {
             struct Demo2Cfg {
                 #[name(en = "Y")]
                 #[doc(en = "Second setting")]
@@ -1076,7 +1076,7 @@ mod tests {
         }
 
         let dir = temp_dir("auto-idempotent");
-        let cfg = dir.join("srs.toml");
+        let cfg = dir.join("sins.toml");
         std::fs::write(&cfg, "[demo]\nx = 2\n").unwrap();
 
         let bus: &'static bus::Bus = Box::leak(Box::default());
@@ -1091,17 +1091,17 @@ mod tests {
         let bridge = std::sync::Arc::new(crate::core::CoreBridge::new(core));
         let settled_bridge = std::sync::Arc::clone(&bridge);
         ctx.set_on_settled(move |c| {
-            let lang = crate::config::language(&c.doc().get_str("srs.language", ""));
+            let lang = crate::config::language(&c.doc().get_str("sins.language", ""));
             settled_bridge.settings_declared(&c.instances.declared(lang));
         });
 
         let demo = crate::loader::collect_builtin(
             bus::PluginOrder::builtin(0, 1),
-            srs_plugin::plugin::register::<Demo1>,
+            sins_plugin::plugin::register::<Demo1>,
         );
         let auto = crate::loader::collect_builtin(
             bus::PluginOrder::builtin(0, 2),
-            srs_plugin::plugin::register::<Auto>,
+            sins_plugin::plugin::register::<Auto>,
         );
         ctx.instances.add([
             crate::core::spec(bus::PluginOrder::builtin(0, 0), std::sync::Arc::clone(&bridge)),
@@ -1133,9 +1133,9 @@ mod tests {
         let (tx, rx) = mpsc::channel();
         let watcher = bus.add_plugin("watcher", "").unwrap();
         let _sub = bus
-            .service("srs")
+            .service("sins")
             .unwrap()
-            .member("srs.settings.declared")
+            .member("sins.settings.declared")
             .and_then(|m| match m {
                 bus::Member::State(s) => Some(s),
                 _ => None,
@@ -1155,7 +1155,7 @@ mod tests {
         // Adding a new plugin triggers an update while preserving `x = 2\nenable = false`.
         let demo2 = crate::loader::collect_builtin(
             bus::PluginOrder::builtin(0, 3),
-            srs_plugin::plugin::register::<Demo2>,
+            sins_plugin::plugin::register::<Demo2>,
         );
         ctx.instances.add([demo2]);
         ctx.instances.configure_quietly(ctx);

@@ -3,8 +3,8 @@
 //! asks no name about it later, so it is told the relay instead, or it would go to that server
 //! past it. Without `[relay]`, this does nothing.
 
-use srs_plugin::{Ctx, Plugin};
-use srs_sega::relay::{header, split, Exchange, Relay};
+use sins_plugin::{Ctx, Plugin};
+use sins_sega::relay::{header, split, Exchange, Relay};
 
 /// What a game asks the startup server as it starts.
 pub const POWER_ON: &str = "/sys/servlet/PowerOn";
@@ -156,11 +156,11 @@ pub struct Allnet;
 
 impl Plugin for Allnet {
     const NAME: &'static str = "allnet";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::NETWORK;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::NETWORK;
     type Config = ();
     type Uses = ();
 
-    fn start(ctx: Ctx, (): (), (): ()) -> srs_plugin::Result<Self> {
+    fn start(ctx: Ctx, (): (), (): ()) -> sins_plugin::Result<Self> {
         // Usually there is no relay, and nothing to do.
         ctx.when(|ctx, relay: Relay| {
             relay.on_exchange(&[POWER_ON], move |exchange| {

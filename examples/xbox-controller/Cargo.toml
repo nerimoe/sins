@@ -7,6 +7,6 @@ edition = "2021"
 crate-type = ["cdylib"]
 
 [dependencies]
-srs-plugin = { path = "../../crates/srs-plugin" }
-srs-sega = { path = "../../crates/srs-sega" }
+sins-plugin = { path = "../../crates/sins-plugin" }
+sins-sega = { path = "../../crates/sins-sega" }
 windows-sys = { version = "0.59", features = ["Win32_UI_Input_XboxController"] }

@@ -1,16 +1,16 @@
-//! Which settings in `srs.toml` belong to which plugin, and whether they make sense.
+//! Which settings in `sins.toml` belong to which plugin, and whether they make sense.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
 
-use srs_plugin::abi;
-pub use srs_plugin::settings::{Level, Text, SECTION};
+use sins_plugin::abi;
+pub use sins_plugin::settings::{Level, Text, SECTION};
 use winhook::toml::{TomlDoc, TomlValue};
 
 use crate::host::Context;
 
-/// Held while srs changes the config: it reads it, and writes what it has made of it.
+/// Held while sins changes the config: it reads it, and writes what it has made of it.
 pub static WRITING: Mutex<()> = Mutex::new(());
 
 /// Settings that say how to run a plugin, rather than being its own.
@@ -94,10 +94,10 @@ pub fn comment(texts: &[Text], level: Level, lang: &str) -> String {
 
 /// For advanced settings.
 fn warning(lang: &str) -> String {
-    srs_plugin::text!(lang, en = "⚠ Advanced: change it only if you know what it does. The game may not start otherwise.", zh = "⚠ 进阶：不清楚用途请勿修改，改错可能导致游戏无法启动。", ja = "⚠ 上級者向け：分からなければ変更しないでください。ゲームが起動しなくなることがあります。")
+    sins_plugin::text!(lang, en = "⚠ Advanced: change it only if you know what it does. The game may not start otherwise.", zh = "⚠ 进阶：不清楚用途请勿修改，改错可能导致游戏无法启动。", ja = "⚠ 上級者向け：分からなければ変更しないでください。ゲームが起動しなくなることがあります。")
 }
 
-/// The language of what srs writes to the config: `setting` if it is one srs knows, else that of
+/// The language of what sins writes to the config: `setting` if it is one sins knows, else that of
 /// Windows.
 pub fn language(setting: &str) -> &'static str {
     match setting.trim().to_ascii_lowercase().as_str() {
@@ -118,10 +118,10 @@ pub fn language(setting: &str) -> &'static str {
 /// The settings of one plugin by key, relative to its section.
 pub type Values = BTreeMap<String, TomlValue>;
 
-/// Settings of srs itself are in `[srs.*]`. Every other table belongs to the plugin of that name.
-pub const CORE: &str = "srs";
+/// Settings of sins itself are in `[sins.*]`. Every other table belongs to the plugin of that name.
+pub const CORE: &str = "sins";
 
-/// Whether `key` is one of srs itself.
+/// Whether `key` is one of sins itself.
 pub fn is_core(key: &str) -> bool {
     key.strip_prefix(CORE).is_some_and(|rest| rest.is_empty() || rest.starts_with('.'))
 }
@@ -197,7 +197,7 @@ pub fn unused<'a>(
     set.chain(off).map(str::to_string).collect()
 }
 
-/// Whether `key` belongs to no plugin, and is not of srs itself either.
+/// Whether `key` belongs to no plugin, and is not of sins itself either.
 fn is_stray(key: &str, names: &BTreeSet<String>) -> bool {
     // `[emulate]` may turn off all of `emulate.*`.
     let group = key.strip_suffix("enable");
@@ -206,13 +206,13 @@ fn is_stray(key: &str, names: &BTreeSet<String>) -> bool {
         && !group.is_some_and(|group| names.iter().any(|name| name.starts_with(group)))
 }
 
-/// Which plugin a key belongs to. Those of `[srs.*]` belong to the plugin `srs`.
+/// Which plugin a key belongs to. Those of `[sins.*]` belong to the plugin `sins`.
 pub fn owner<'a>(key: &str, names: &'a BTreeSet<String>) -> Option<&'a str> {
     let owns = |name: &&String| key.strip_prefix(name.as_str()).is_some_and(|k| k.starts_with('.'));
     names.iter().filter(owns).max_by_key(|name| name.len()).map(String::as_str)
 }
 
-/// Keys outside `[srs.*]` that belong to no plugin.
+/// Keys outside `[sins.*]` that belong to no plugin.
 pub fn strays(doc: &TomlDoc, names: &BTreeSet<String>) -> Vec<String> {
     let strays = doc.keys_with_prefix("").into_iter().filter(|key| is_stray(key, names));
     strays.map(|key| format!("nothing uses '{key}'")).collect()
@@ -257,7 +257,7 @@ pub fn reload(context: &Context, path: &Path) -> Option<bool> {
     context.set_config_read(stamp);
     let keys: BTreeSet<&str> =
         old.keys_with_prefix("").into_iter().chain(new.keys_with_prefix("")).collect();
-    // Whether that matters is up to the plugins: `[srs.*]` are those of `srs`.
+    // Whether that matters is up to the plugins: `[sins.*]` are those of `sins`.
     let any = keys.into_iter().any(|k| old.peek(k) != new.peek(k));
     if any {
         context.set_doc(Arc::new(new));

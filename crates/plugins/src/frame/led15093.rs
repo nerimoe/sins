@@ -8,9 +8,9 @@ use std::sync::{Arc, Mutex};
 use windows_sys::core::HRESULT;
 use windows_sys::Win32::Foundation::S_OK;
 
-use srs_plugin::command::Dispatcher;
-use srs_plugin::device::{Device, MirrorEvent, MirrorSpec, RawDevice};
-use srs_plugin::Result as PluginResult;
+use sins_plugin::command::Dispatcher;
+use sins_plugin::device::{Device, MirrorEvent, MirrorSpec, RawDevice};
+use sins_plugin::Result as PluginResult;
 use winhook::dprintf;
 
 use super::led15070::{decode_frame, encode_frame, FRAME_SYNC, FRAMING};
@@ -314,8 +314,8 @@ pub fn answer(wire: &mut Vec<u8>) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use srs_plugin::command::Commands;
-    use srs_plugin::Flow;
+    use sins_plugin::command::Commands;
+    use sins_plugin::Flow;
 
     fn board() -> (crate::host::test::TestBus, Board) {
         let t = crate::host::test::TestBus::new("");

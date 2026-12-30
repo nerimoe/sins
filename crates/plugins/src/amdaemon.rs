@@ -4,9 +4,9 @@
 //! the shop, `config_sp.json` for one kind of cabinet, others for one region. Which files those
 //! are, the plugin of the game says. This one knows no game: it knows amdaemon.
 //!
-//! srs makes one file of them and starts amdaemon with that alone: the files that are for this
+//! sins makes one file of them and starts amdaemon with that alone: the files that are for this
 //! cabinet, key by key, each later one over the earlier ones, a list as a whole, and then the
-//! changes of plugins. What amdaemon is started with and what srs takes it to be started with are
+//! changes of plugins. What amdaemon is started with and what sins takes it to be started with are
 //! then the same thing.
 //!
 //! amdaemon reads several files nearly so (`ConfigJson::merge` in it, and tried with it): tables
@@ -19,7 +19,7 @@
 //!
 //! - Setting `delivery`: whether this cabinet is the server of the shop, which is DIP switch 1.
 //! - Setting `path`: where amdaemon is. Without it, it is where `launch` looks for programs (its
-//!   state `places`), which is where the game is, or else in the folder of srs. Nowhere, no
+//!   state `places`), which is where the game is, or else in the folder of sins. Nowhere, no
 //!   amdaemon.
 //! - State `files`: the files of the game for it, one per line, in the order that the game has
 //!   them read in, as the plugin of the game says. They are next to amdaemon.
@@ -41,10 +41,10 @@ use serde_json::{Map, Value as Json};
 
 use std::sync::{Arc, Mutex};
 
-use srs_plugin::device::{Declared, Devices, Transport};
-use srs_plugin::game::has_file;
-use srs_plugin::srs::{DipSwitch, RegValue, Srs};
-use srs_plugin::{config, Ctx, Flow, MergeMode, Plugin, Result, State, Update, When};
+use sins_plugin::device::{Declared, Devices, Transport};
+use sins_plugin::game::has_file;
+use sins_plugin::sins::{DipSwitch, RegValue, Sins};
+use sins_plugin::{config, Ctx, Flow, MergeMode, Plugin, Result, State, Update, When};
 use winhook::dprintf;
 
 /// Where amdaemon keeps what its payment service (e-money) is set up with.
@@ -53,12 +53,12 @@ const PAYMENT_KEYS: &str = r"HKLM\SOFTWARE\TFPaymentService";
 /// The regions that a file may be for, as amdaemon names them, by what the keychip says.
 const REGIONS: &[(u32, &str)] = &[(1, "JPN"), (4, "EXP"), (8, "CHN")];
 
-/// What a file may be for, as far as srs knows it of the cabinet.
+/// What a file may be for, as far as sins knows it of the cabinet.
 #[derive(Clone, Copy)]
 struct Cabinet {
     /// The DIP switches, switch 1 in bit 0.
     dipsw: u8,
-    /// As the keychip says it. None without the keychip of srs.
+    /// As the keychip says it. None without the keychip of sins.
     region: Option<u32>,
 }
 
@@ -82,9 +82,9 @@ config! {
         delivery: String = "server",
         #[name(en = "Location", zh = "位置", ja = "場所")]
         #[doc(
-            en = "The path of amdaemon.exe. Empty: the one next to the game, or else the one next to srs. Takes effect when the game starts again.",
-            zh = "amdaemon.exe 的路径。留空则使用游戏旁边的；没有时使用 srs 旁边的。重新启动游戏后生效。",
-            ja = "amdaemon.exe のパス。空欄ならゲームと同じ場所のもの、なければ srs と同じ場所のものを使います。ゲームの再起動後に反映されます。",
+            en = "The path of amdaemon.exe. Empty: the one next to the game, or else the one next to sins. Takes effect when the game starts again.",
+            zh = "amdaemon.exe 的路径。留空则使用游戏旁边的；没有时使用 sins 旁边的。重新启动游戏后生效。",
+            ja = "amdaemon.exe のパス。空欄ならゲームと同じ場所のもの、なければ sins と同じ場所のものを使います。ゲームの再起動後に反映されます。",
         )]
         #[advanced]
         path: String = "",
@@ -95,7 +95,7 @@ config! {
 const PROGRAM: &str = "amdaemon.exe";
 
 /// Where amdaemon is among `places`, as `launch` has them, a folder per line, or else in the
-/// folder of srs. Empty if it is in none of them.
+/// folder of sins. Empty if it is in none of them.
 fn find(places: &str) -> String {
     let mut dirs = places.lines().map(Path::new).chain([Path::new(".")]);
     let dir = dirs.find(|dir| has_file(dir, PROGRAM));
@@ -165,7 +165,7 @@ fn deep(base: &mut Json, over: Json) {
 }
 
 /// Whether the cabinet is as a file wants it in one thing, `key` of its `condition`. `Err` names
-/// what srs cannot tell of the cabinet.
+/// what sins cannot tell of the cabinet.
 fn holds(key: &str, wanted: &Json, cabinet: &Cabinet) -> std::result::Result<bool, String> {
     match key {
         "dipsw" => {
@@ -173,7 +173,7 @@ fn holds(key: &str, wanted: &Json, cabinet: &Cabinet) -> std::result::Result<boo
             Ok(u64::from(cabinet.dipsw) & number("mask") == number("value"))
         }
         "region" => {
-            let region = cabinet.region.ok_or("the region, without a keychip of srs")?;
+            let region = cabinet.region.ok_or("the region, without a keychip of sins")?;
             let name = REGIONS.iter().find(|(number, _)| *number == region);
             let (_, name) = name.ok_or(format!("what region {region} is to amdaemon"))?;
             Ok(wanted.as_str() == Some(name))
@@ -184,7 +184,7 @@ fn holds(key: &str, wanted: &Json, cabinet: &Cabinet) -> std::result::Result<boo
 }
 
 /// Whether a file is for this cabinet, by its `condition`: all in it has to hold. `Err` names
-/// what srs cannot tell of the cabinet, where the rest holds.
+/// what sins cannot tell of the cabinet, where the rest holds.
 fn applies(json: &Json, cabinet: &Cabinet) -> std::result::Result<bool, String> {
     let condition = json.get("condition").and_then(Json::as_object);
     let mut unknown = Ok(true);
@@ -205,10 +205,10 @@ fn quote(arg: &str) -> String {
     }
 }
 
-/// Where srs keeps what it makes, also the hook DLLs.
+/// Where sins keeps what it makes, also the hook DLLs.
 fn dir() -> PathBuf {
     let base = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
-    base.join("srs")
+    base.join("sins")
 }
 
 /// Writes what amdaemon is to read to a file named after what is in it, and removes those of
@@ -253,7 +253,7 @@ fn sections(path: &str, files: &[String], cabinet: &Cabinet) -> (Vec<Json>, Vec<
                 all.push(json);
             }
             Ok((false, _)) => {}
-            Err(e) => notes.push(format!("{name} is not used: srs cannot tell {e}")),
+            Err(e) => notes.push(format!("{name} is not used: sins cannot tell {e}")),
         }
     }
     (all, notes)
@@ -305,9 +305,9 @@ fn reader(settings: &Json) -> Option<Transport> {
 }
 
 /// The DIP switches of the cabinet as the hook gets them, switch 1 in bit 0.
-fn dipsw(srs: &Srs) -> u8 {
+fn dipsw(sins: &Sins) -> u8 {
     (1..=crate::core::DIPSW).fold(0, |bits, n| {
-        let on = srs.dipsw(n).ok().and_then(|sw| sw.0.value(|v| v.map(|b| b.first() != Some(&0))));
+        let on = sins.dipsw(n).ok().and_then(|sw| sw.0.value(|v| v.map(|b| b.first() != Some(&0))));
         match on.unwrap_or(n == 1) {
             true => bits | 1 << (n - 1),
             false => bits,
@@ -326,8 +326,8 @@ struct Said {
     change: State,
     /// `region` of `keychip`, while that is there.
     region: When<State>,
-    /// `srs`, while that is there: it has the DIP switches.
-    srs: Arc<Mutex<Option<Srs>>>,
+    /// `sins`, while that is there: it has the DIP switches.
+    sins: Arc<Mutex<Option<Sins>>>,
     /// `settings`, which is what all of the above comes to.
     settings: State,
     /// What was said in the log of the files last, which is said once.
@@ -338,9 +338,9 @@ struct Said {
 }
 
 impl Said {
-    fn cabinet(&self, srs: &Srs) -> Cabinet {
+    fn cabinet(&self, sins: &Sins) -> Cabinet {
         let number = |bytes: Option<&[u8]>| Some(u32::from_le_bytes(bytes?.try_into().ok()?));
-        Cabinet { dipsw: dipsw(srs), region: self.region.get().and_then(|s| s.value(number)) }
+        Cabinet { dipsw: dipsw(sins), region: self.region.get().and_then(|s| s.value(number)) }
     }
 
     fn files(&self) -> Vec<String> {
@@ -358,16 +358,16 @@ impl Said {
     }
 
     /// The command line that starts amdaemon on the cabinet as it is now, empty without one.
-    fn command(&self, srs: &Srs) -> String {
-        let settings = self.settings(srs).unwrap_or_default();
+    fn command(&self, sins: &Sins) -> String {
+        let settings = self.settings(sins).unwrap_or_default();
         command(&self.path(), &settings)
     }
 
     /// What amdaemon is started with on the cabinet as it is now. None without amdaemon.
-    fn settings(&self, srs: &Srs) -> Option<Json> {
+    fn settings(&self, sins: &Sins) -> Option<Json> {
         let path = Some(self.path()).filter(|path| !path.is_empty())?;
         let (all, notes) =
-            effective(&path, &self.files(), &self.cabinet(srs), &changes(&self.change));
+            effective(&path, &self.files(), &self.cabinet(sins), &changes(&self.change));
         let mut noted = self.noted.lock().unwrap();
         if *noted != notes {
             notes.iter().for_each(|note| dprintf!("amdaemon: {note}\n"));
@@ -381,9 +381,9 @@ impl Said {
     /// read in it how the cabinet is made, though it is what amdaemon would be started with.
     fn tell(&self) {
         let _telling = self.telling.lock().unwrap();
-        let srs = *self.srs.lock().unwrap();
-        let known = srs.filter(|_| !self.files().is_empty());
-        match known.and_then(|srs| self.settings(&srs)) {
+        let sins = *self.sins.lock().unwrap();
+        let known = sins.filter(|_| !self.files().is_empty());
+        match known.and_then(|sins| self.settings(&sins)) {
             Some(settings) => _ = self.settings.set(settings.to_string().as_bytes()),
             None => self.settings.release(),
         }
@@ -391,13 +391,13 @@ impl Said {
 }
 
 pub struct Amdaemon {
-    cabinet: When<(Srs, DipSwitch)>,
+    cabinet: When<(Sins, DipSwitch)>,
     said: Said,
 }
 
 impl Plugin for Amdaemon {
     const NAME: &'static str = "amdaemon";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::GAME;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::GAME;
     const PROVIDES: &'static [&'static str] = &["amdaemon"];
     type Config = Settings;
     type Uses = ();
@@ -430,7 +430,7 @@ impl Plugin for Amdaemon {
             files: svc.state("files", MergeMode::Highest)?,
             change: svc.state("change", MergeMode::Keyed)?,
             region: of("keychip", "region")?,
-            srs: Arc::default(),
+            sins: Arc::default(),
             settings: svc.state("settings", MergeMode::Latest)?,
             noted: Arc::default(),
             telling: Arc::default(),
@@ -443,12 +443,12 @@ impl Plugin for Amdaemon {
             state.subscribe(move |_| tell())?;
         }
         let with = (said.clone(), tell.clone());
-        ctx.when(move |ctx, srs: Srs| {
+        ctx.when(move |ctx, sins: Sins| {
             let (said, tell) = with.clone();
-            *said.srs.lock().unwrap() = Some(srs);
-            let gone = said.srs.clone();
+            *said.sins.lock().unwrap() = Some(sins);
+            let gone = said.sins.clone();
             ctx.on_stop(move || *gone.lock().unwrap() = None);
-            let switches = (1..=crate::core::DIPSW).map(|n| Ok(srs.dipsw(n)?.0));
+            let switches = (1..=crate::core::DIPSW).map(|n| Ok(sins.dipsw(n)?.0));
             let switches = switches.collect::<Result<Vec<State>>>()?;
             for switch in &switches {
                 let tell = tell.clone();
@@ -459,12 +459,12 @@ impl Plugin for Amdaemon {
         })?;
         // Which of the files amdaemon gets is up to the cabinet as it is when it starts.
         let launched = said.clone();
-        ctx.when(move |_, (launch, srs): (crate::games::Launch, Srs)| {
+        ctx.when(move |_, (launch, sins): (crate::games::Launch, Sins)| {
             let said = launched.clone();
             launch.0.hook("daemon")?.attach(move |h| {
                 // The files may have changed since.
                 said.tell();
-                let command = said.command(&srs);
+                let command = said.command(&sins);
                 match command.is_empty() {
                     true => Flow::Continue,
                     false => {
@@ -475,23 +475,23 @@ impl Plugin for Amdaemon {
             })
         })?;
         let server = settings.server();
-        let cabinet = ctx.when(move |_, (srs, devices): (Srs, Devices)| {
-            let dipsw1 = srs.dipsw(1)?;
+        let cabinet = ctx.when(move |_, (sins, devices): (Sins, Devices)| {
+            let dipsw1 = sins.dipsw(1)?;
             dipsw1.set(server);
             // With e-money on, amdaemon makes keys for its payment service and writes to them,
             // which Windows only lets an administrator do: refused, it goes on with an error
             // (4105) and then neither takes coins nor spends credits. They are its own here.
-            srs.set_registry(&[(PAYMENT_KEYS, "*", RegValue::Tree)])?;
+            sins.set_registry(&[(PAYMENT_KEYS, "*", RegValue::Tree)])?;
             let declared: Arc<Mutex<Option<State>>> = Arc::default();
             let said = said.clone();
-            srs.on_handshake(move || {
-                if let Some(reader) = said.settings(&srs).as_ref().and_then(reader) {
+            sins.on_handshake(move || {
+                if let Some(reader) = said.settings(&sins).as_ref().and_then(reader) {
                     if let Ok(state) = devices.declare(&[Declared::new("nfc", Some(reader))]) {
                         *declared.lock().unwrap() = Some(state);
                     }
                 }
             })?;
-            Ok((srs, dipsw1))
+            Ok((sins, dipsw1))
         })?;
         Ok(Self { cabinet, said: kept })
     }
@@ -548,7 +548,7 @@ mod tests {
             assert_eq!(applies(&file(name), &at(0b00, Some(number))), Ok(false), "{name}");
         }
         assert_eq!(applies(&file("EXP"), &at(0b10, Some(1))), Ok(false));
-        // What srs cannot tell of the cabinet is said, not guessed.
+        // What sins cannot tell of the cabinet is said, not guessed.
         assert!(applies(&file("JPN"), &at(0b10, None)).is_err());
         assert!(applies(&file("JPN"), &at(0b10, Some(2))).is_err());
         let other = serde_json::json!({"condition": {"jvs_node": 1}});
@@ -575,7 +575,7 @@ mod tests {
     /// gets one file, in which that is no question.
     #[test]
     fn amdaemon_is_started_with_one_file_of_what_the_files_and_the_changes_say() {
-        let dir = std::env::temp_dir().join(format!("srs_amdaemon_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sins_amdaemon_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let common = serde_json::json!({
             "allnet_accounting": {"enable": false, "mode": "A"},
@@ -630,8 +630,8 @@ mod tests {
     }
 
     #[test]
-    fn amdaemon_is_where_the_game_is_or_else_in_the_folder_of_srs() {
-        let root = std::env::temp_dir().join(format!("srs_amdaemon_find_{}", std::process::id()));
+    fn amdaemon_is_where_the_game_is_or_else_in_the_folder_of_sins() {
+        let root = std::env::temp_dir().join(format!("sins_amdaemon_find_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (bin, package) = (root.join("bin"), root.join("Package"));
         std::fs::create_dir_all(&package).unwrap();

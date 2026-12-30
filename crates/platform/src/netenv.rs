@@ -1,5 +1,5 @@
-//! Pretends the cabinet sits on an ideal /24 LAN with a reachable router: the one that srs.exe
-//! tells of (the state `network` of `srs`). It knows no address by itself.
+//! Pretends the cabinet sits on an ideal /24 LAN with a reachable router: the one that sins.exe
+//! tells of (the state `network` of `sins`). It knows no address by itself.
 
 use std::ffi::c_void;
 use std::net::Ipv4Addr;
@@ -347,7 +347,7 @@ fn parse_mac(text: &str) -> Option<[u8; 6]> {
     bytes?.try_into().ok()
 }
 
-/// The network that `lines` tell of, as the state `network` of `srs` has it: `local`, `router`
+/// The network that `lines` tell of, as the state `network` of `sins` has it: `local`, `router`
 /// and `subnet` with an address each, `mac` with `01:02:03:04:05:06`, and `broadcast` with the
 /// address that gets what the game sends to everyone, if anything does. `None` without lines.
 #[allow(clippy::type_complexity)]

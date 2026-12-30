@@ -1,17 +1,17 @@
 //! Built-in `vfs` plugin: the folders that the game takes for the drives of a cabinet. It says where
-//! the paths of a cabinet lead here, and the registry values that name its drives, through `srs`
-//! (`Srs::set_paths`, `Srs::set_registry`), as any plugin could, and has the functions of amdaemon
-//! that name them say the same (`Srs::set_functions`). It makes the folders that are
+//! the paths of a cabinet lead here, and the registry values that name its drives, through `sins`
+//! (`Sins::set_paths`, `Sins::set_registry`), as any plugin could, and has the functions of amdaemon
+//! that name them say the same (`Sins::set_functions`). It makes the folders that are
 //! missing, and the `ICF1` that dumps come without.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use srs_plugin::srs::{Answer, RegValue, Srs};
-use srs_plugin::{config, text, Ctx, Error, Plugin, Result, Update};
+use sins_plugin::sins::{Answer, RegValue, Sins};
+use sins_plugin::{config, text, Ctx, Error, Plugin, Result, Update};
 
-use srs_plugin::icf::{self, IcfStatus, Time};
+use sins_plugin::icf::{self, IcfStatus, Time};
 
 config! {
     #[name(en = "Game data folders", zh = "游戏数据文件夹", ja = "ゲームデータのフォルダー")]
@@ -26,9 +26,9 @@ config! {
     pub struct Settings {
         #[name(en = "amfs", zh = "amfs", ja = "amfs")]
         #[doc(
-            en = "System files of the cabinet, such as ICF1. srs creates ICF1 if it is missing.",
-            zh = "机台的系统文件，例如 ICF1；缺少时由 srs 生成。",
-            ja = "ICF1 などの筐体のシステムファイル。ICF1 がなければ srs が作ります。",
+            en = "System files of the cabinet, such as ICF1. sins creates ICF1 if it is missing.",
+            zh = "机台的系统文件，例如 ICF1；缺少时由 sins 生成。",
+            ja = "ICF1 などの筐体のシステムファイル。ICF1 がなければ sins が作ります。",
         )]
         amfs: String = "amfs",
         #[name(en = "option", zh = "option", ja = "option")]
@@ -51,7 +51,7 @@ config! {
 /// Where a cabinet has its options.
 const OPTION: &str = r"C:\Mount\Option";
 
-/// `raw` as a whole path that ends in `\`, from where srs runs, which is where the game does.
+/// `raw` as a whole path that ends in `\`, from where sins runs, which is where the game does.
 /// The moment on the clock on the wall.
 fn now() -> Time {
     let mut now = unsafe { std::mem::zeroed() };
@@ -109,7 +109,7 @@ impl Settings {
     }
 }
 
-/// What to say in `lang` when `amfs_dir` has no readable `ICF1` / `ICF2`, and srs has made none.
+/// What to say in `lang` when `amfs_dir` has no readable `ICF1` / `ICF2`, and sins has made none.
 fn icf_hint(amfs_dir: &Path, status: IcfStatus, lang: &str) -> Option<String> {
     let dir = amfs_dir.display();
     match status {
@@ -139,7 +139,7 @@ fn icf_hint(amfs_dir: &Path, status: IcfStatus, lang: &str) -> Option<String> {
 #[derive(Clone)]
 struct Shared {
     ctx: Ctx,
-    srs: Srs,
+    sins: Sins,
     /// The folders that the paths of a cabinet lead to, and the path of each.
     folders: Arc<Mutex<Vec<(&'static str, String)>>>,
     /// Whether it has said that there is no ICF: every process of the game connects.
@@ -153,12 +153,12 @@ impl Shared {
         let folders = self.folders.lock().unwrap();
         let has = |path: &str| folders.iter().any(|(from, _)| *from == path);
         if !has("Y:") {
-            return self.srs.set_functions(&[]);
+            return self.sins.set_functions(&[]);
         }
         let options = if has(OPTION) { format!("{OPTION}\\") } else { String::new() };
-        let app = format!("Y:\\{}\\", self.srs.game_id()?);
+        let app = format!("Y:\\{}\\", self.sins.game_id()?);
         let dll = "amdaemon_api.dll";
-        self.srs.set_functions(&[
+        self.sins.set_functions(&[
             (dll, "System_getAppRootPath", Answer::Path(app)),
             (dll, "AppImage_getOptionMountRootPath", Answer::Path(options)),
         ])
@@ -173,13 +173,13 @@ impl Shared {
             Vec::new()
         });
         let told: Vec<(&str, &str)> = paths.iter().map(|(from, to)| (*from, to.as_str())).collect();
-        self.srs.set_paths(&told)?;
+        self.sins.set_paths(&told)?;
         // The drives of a cabinet, which the paths above lead to the folders.
         let drive = |name, drive: &str| {
             (r"HKLM\SYSTEM\SEGA\SystemProperty\mount", name, RegValue::Text(drive.into()))
         };
         let drives = [drive("AMFS", r"E:\"), drive("APPDATA", r"Y:\")];
-        self.srs.set_registry(if paths.is_empty() { &[] } else { &drives })?;
+        self.sins.set_registry(if paths.is_empty() { &[] } else { &drives })?;
         let mut folders: Vec<_> = paths.into_iter().filter(|(_, to)| to.ends_with('\\')).collect();
         folders.push(("AppUser\\temp", format!("{home}temp\\")));
         *self.folders.lock().unwrap() = folders;
@@ -214,7 +214,7 @@ impl Shared {
         if status == IcfStatus::Missing && self.write_icf(&amfs.join("ICF1")) {
             return;
         }
-        let lang = self.srs.language().unwrap_or_default();
+        let lang = self.sins.language().unwrap_or_default();
         if let Some(hint) = icf_hint(amfs, status, &lang) {
             if !self.warned.swap(true, Ordering::Relaxed) {
                 self.ctx.log(hint);
@@ -224,9 +224,9 @@ impl Shared {
 
     /// Writes an ICF for the game that runs, if it is known which one that is.
     fn write_icf(&self, path: &Path) -> bool {
-        let game = self.srs.game_id().unwrap_or_default();
-        let platform = self.srs.platform_id().unwrap_or_default();
-        let version = self.srs.game_version().unwrap_or_default();
+        let game = self.sins.game_id().unwrap_or_default();
+        let platform = self.sins.platform_id().unwrap_or_default();
+        let version = self.sins.game_version().unwrap_or_default();
         let Ok(parsed) = version.parse() else { return false };
         let Some(icf) = icf::make_icf(&game, &platform, parsed, now()) else { return false };
         let part = path.with_extension("tmp");
@@ -247,17 +247,17 @@ pub struct Vfs(Shared);
 
 impl Plugin for Vfs {
     const NAME: &'static str = "vfs";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::CABINET;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::CABINET;
     type Config = Settings;
-    type Uses = Srs;
+    type Uses = Sins;
 
-    fn start(ctx: Ctx, settings: Settings, srs: Srs) -> Result<Self> {
-        let shared = Shared { ctx, srs, folders: Arc::default(), warned: Arc::default() };
+    fn start(ctx: Ctx, settings: Settings, sins: Sins) -> Result<Self> {
+        let shared = Shared { ctx, sins, folders: Arc::default(), warned: Arc::default() };
         let again = shared.clone();
-        srs.interface.state("game_id")?.subscribe(move |_| _ = again.tell_functions())?;
+        sins.interface.state("game_id")?.subscribe(move |_| _ = again.tell_functions())?;
         shared.tell(&settings)?;
         let at_start = shared.clone();
-        srs.on_handshake(move || at_start.make_folders())?;
+        sins.on_handshake(move || at_start.make_folders())?;
         Ok(Self(shared))
     }
 

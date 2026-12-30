@@ -1,0 +1,15 @@
+== services
+game	1	game
+raw	0	raw
+== members
+game	btn\t1	state	1	raw	switch.0.2	bits 1 1 0:2	53494e5301000000000231500102656e0800427574746f6e203104004d61696e00
+raw	poll	hook					
+raw	switch.0.2	state	1				53494e5301000102000470696e730102656e070050696e20302e32000000
+== members raw
+raw	poll	hook					
+raw	switch.0.2	state	1				53494e5301000102000470696e730102656e070050696e20302e32000000
+== connections
+1	2	user	game	btn\t1	Key\\W
+== listeners
+2	user	raw	poll
+2	user	raw	switch.0.2

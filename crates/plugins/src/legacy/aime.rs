@@ -3,8 +3,8 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use dllhost::Arg;
-use srs_plugin::{Ctx, Result};
-use srs_sega::{Card, Nfc, VfdState};
+use sins_plugin::{Ctx, Result};
+use sins_sega::{Card, Nfc, VfdState};
 
 use super::Io;
 
@@ -73,7 +73,7 @@ pub fn attach(io: Io, ctx: Ctx) -> Result<()> {
 
             let mut polling = false;
             let mut active: Option<Card> = None;
-            let mut card_writer: Option<srs_plugin::State> = None;
+            let mut card_writer: Option<sins_plugin::State> = None;
             loop {
                 let msg = match rx.recv_timeout(POLL_RETRY) {
                     Ok(msg) => Some(msg),

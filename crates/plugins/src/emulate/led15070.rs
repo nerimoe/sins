@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
-use srs_plugin::command::{Handlers, Request};
-use srs_plugin::{config, Ctx, Export, Flow, MergeMode, Result, State};
-use srs_sega as builtin;
+use sins_plugin::command::{Handlers, Request};
+use sins_plugin::{config, Ctx, Export, Flow, MergeMode, Result, State};
+use sins_sega as builtin;
 
 use super::{handle_state, Emulator};
 
@@ -192,9 +192,9 @@ impl Boards {
 config! {
     #[name(en = "Light boards 15070 (emulated)", zh = "灯光板 15070（模拟）", ja = "ライトボード 15070（エミュレート）")]
     #[doc(
-        en = "The light boards of model 15070 that the game talks to, emulated by srs. Used by maimai DX, which has two, one for each player. Light plugins get the light data from them.",
-        zh = "游戏所连接的 15070 型号灯光板，由 srs 模拟，舞萌 DX 使用（两块，每位玩家一块），并把灯光数据提供给灯光插件。",
-        ja = "ゲームが接続する 15070 型のライトボード。maimai でらっくすが使います（2 枚、プレイヤーごとに 1 枚）。srs がエミュレートし、ライトのデータをライトのプラグインに提供します。",
+        en = "The light boards of model 15070 that the game talks to, emulated by sins. Used by maimai DX, which has two, one for each player. Light plugins get the light data from them.",
+        zh = "游戏所连接的 15070 型号灯光板，由 sins 模拟，舞萌 DX 使用（两块，每位玩家一块），并把灯光数据提供给灯光插件。",
+        ja = "ゲームが接続する 15070 型のライトボード。maimai でらっくすが使います（2 枚、プレイヤーごとに 1 枚）。sins がエミュレートし、ライトのデータをライトのプラグインに提供します。",
     )]
     pub struct Settings {
         #[name(en = "Board number", zh = "板号", ja = "ボード番号")]
@@ -218,7 +218,7 @@ pub struct Led15070;
 
 impl Emulator for Led15070 {
     const NAME: &'static str = "led15070";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::LIGHTS;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::LIGHTS;
     const PLUGIN: &'static str = "emulate.led15070";
     type Device = builtin::Led15070;
     type Config = Settings;

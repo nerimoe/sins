@@ -17,11 +17,11 @@ mod vfd;
 use std::marker::PhantomData;
 use std::sync::Mutex;
 
-use srs_plugin::command::{Handlers, HasCommands, Mux, Request};
-use srs_plugin::device::Devices;
-use srs_plugin::plugin::register;
-use srs_plugin::settings::Config;
-use srs_plugin::{Ctx, Export, Flow, Plugin, Registrar, Result};
+use sins_plugin::command::{Handlers, HasCommands, Mux, Request};
+use sins_plugin::device::Devices;
+use sins_plugin::plugin::register;
+use sins_plugin::settings::Config;
+use sins_plugin::{Ctx, Export, Flow, Plugin, Registrar, Result};
 
 /// A device of the cabinet. Becomes a plugin as [`Emulate`].
 pub trait Emulator: 'static {
@@ -29,8 +29,8 @@ pub trait Emulator: 'static {
     const NAME: &'static str;
     /// `emulate.<NAME>`
     const PLUGIN: &'static str;
-    /// What the device is for, see [`srs_plugin::Category`].
-    const CATEGORY: srs_plugin::Category;
+    /// What the device is for, see [`sins_plugin::Category`].
+    const CATEGORY: sins_plugin::Category;
     type Device: HasCommands;
     type Config: Config;
     /// The services that it uses besides the commands of its device.
@@ -44,7 +44,7 @@ pub struct Emulate<E>(PhantomData<fn() -> E>);
 
 impl<E: Emulator> Plugin for Emulate<E> {
     const NAME: &'static str = E::PLUGIN;
-    const CATEGORY: srs_plugin::Category = E::CATEGORY;
+    const CATEGORY: sins_plugin::Category = E::CATEGORY;
     const PROVIDES: &'static [&'static str] = &[E::NAME];
     type Config = E::Config;
     type Uses = Needs<E>;
@@ -58,9 +58,9 @@ impl<E: Emulator> Plugin for Emulate<E> {
 /// What an emulator uses: the commands of its device, and what else it says it does.
 pub struct Needs<E: Emulator>(Mux<E::Device>);
 
-impl<E: Emulator> srs_plugin::Uses for Needs<E> {
+impl<E: Emulator> sins_plugin::Uses for Needs<E> {
     fn names() -> Vec<&'static str> {
-        let commands = <Mux<E::Device> as srs_plugin::Import>::INTERFACE;
+        let commands = <Mux<E::Device> as sins_plugin::Import>::INTERFACE;
         [commands].into_iter().chain(E::ALSO.iter().copied()).collect()
     }
 
@@ -103,9 +103,9 @@ pub mod test {
     use std::sync::{Arc, Mutex};
 
     use bus::Plugin;
-    use srs_plugin::command::{serve_mux, Commands, Dispatcher, HasCommands, Mux};
-    use srs_plugin::settings::Config;
-    use srs_plugin::{Ctx, Import, Interface, Result};
+    use sins_plugin::command::{serve_mux, Commands, Dispatcher, HasCommands, Mux};
+    use sins_plugin::settings::Config;
+    use sins_plugin::{Ctx, Import, Interface, Result};
 
     use super::Emulator;
     use crate::host::test::TestBus;
@@ -137,7 +137,7 @@ pub mod test {
             let boards = ["led15070.0", "led15070.1", "led15093.0", "led15093.1"];
             let lines: Vec<String> =
                 boards.iter().map(|kind| format!("{kind} {kind} off")).collect();
-            let declare = devices.state("declare", srs_plugin::MergeMode::Keyed)?;
+            let declare = devices.state("declare", sins_plugin::MergeMode::Keyed)?;
             declare.set(lines.join("\n").as_bytes());
         }
         let (plugin, ctx) = t.plugin_with(E::PLUGIN, &[E::NAME], &[mux, "devices"]);

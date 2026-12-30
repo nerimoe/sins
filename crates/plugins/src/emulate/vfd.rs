@@ -1,6 +1,6 @@
-use srs_plugin::command::{Handlers, Request, OP_OPEN};
-use srs_plugin::{config, Ctx, Export, Flow, MergeMode, Result, State};
-use srs_sega::{self as builtin, VfdState};
+use sins_plugin::command::{Handlers, Request, OP_OPEN};
+use sins_plugin::{config, Ctx, Export, Flow, MergeMode, Result, State};
+use sins_sega::{self as builtin, VfdState};
 
 use super::{handle_state, Emulator};
 
@@ -105,16 +105,16 @@ pub struct Vfd;
 config! {
     #[name(en = "VFD (emulated)", zh = "VFD（模拟）", ja = "VFD（エミュレート）")]
     #[doc(
-        en = "The VFD that the game talks to, the character display above the screen, emulated by srs. Plugins get what it shows.",
-        zh = "游戏所连接的 VFD（屏幕上方的字符显示屏），由 srs 模拟，并把显示内容提供给插件。",
-        ja = "ゲームが接続する VFD（画面上の文字表示器）。srs がエミュレートし、表示内容をプラグインに提供します。",
+        en = "The VFD that the game talks to, the character display above the screen, emulated by sins. Plugins get what it shows.",
+        zh = "游戏所连接的 VFD（屏幕上方的字符显示屏），由 sins 模拟，并把显示内容提供给插件。",
+        ja = "ゲームが接続する VFD（画面上の文字表示器）。sins がエミュレートし、表示内容をプラグインに提供します。",
     )]
     pub struct Settings {}
 }
 
 impl Emulator for Vfd {
     const NAME: &'static str = "vfd";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::CABINET;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::CABINET;
     const PLUGIN: &'static str = "emulate.vfd";
     type Device = builtin::Vfd;
     type Config = Settings;

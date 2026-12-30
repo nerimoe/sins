@@ -1,6 +1,6 @@
-//! Reads what a plugin says of itself as text, see `srs_plugin::manifest`.
+//! Reads what a plugin says of itself as text, see `sins_plugin::manifest`.
 
-use srs_plugin::abi;
+use sins_plugin::abi;
 use winhook::toml::{TomlDoc, TomlValue};
 
 use crate::config::{Level, Setting, Text, SECTION};
@@ -12,13 +12,13 @@ pub struct Manifest {
     pub name: String,
     pub version: String,
     pub update_url: String,
-    pub min_srs: String,
+    pub min_sins: String,
     pub provides: Vec<String>,
     pub uses: Vec<String>,
     pub resident: bool,
     pub category: Category,
     pub settings: Vec<Setting>,
-    /// Keys that this srs does not know, which it leaves out.
+    /// Keys that this sins does not know, which it leaves out.
     pub unknown: Vec<String>,
 }
 
@@ -51,7 +51,7 @@ pub fn read(text: &str) -> Result<Manifest, String> {
         name: doc.get_str("name", ""),
         version: doc.get_str("version", ""),
         update_url: doc.get_str("update_url", ""),
-        min_srs: doc.get_str("min_srs", ""),
+        min_sins: doc.get_str("min_sins", ""),
         provides: doc.get_string_list("provides"),
         uses: doc.get_string_list("uses"),
         resident: doc.get_bool("resident", false),
@@ -76,7 +76,7 @@ fn in_table<'a>(key: &'a str, table: &str) -> Option<&'a str> {
 }
 
 /// What the tables `[about]` and `[about.<key>]` describe, in their order, and what of them this
-/// srs does not know.
+/// sins does not know.
 fn settings(doc: &TomlDoc) -> (Vec<Setting>, Vec<String>) {
     let (mut all, mut unknown): (Vec<(Setting, bool)>, Vec<String>) = (Vec::new(), Vec::new());
     for whole in doc.keys() {
@@ -146,21 +146,21 @@ fn kind_of(value: &TomlValue) -> u8 {
 
 #[cfg(test)]
 mod tests {
-    use srs_plugin::manifest::Manifest as Written;
-    use srs_plugin::settings::{Section, Setting as Described, Table, Value};
+    use sins_plugin::manifest::Manifest as Written;
+    use sins_plugin::settings::{Section, Setting as Described, Table, Value};
 
     use super::*;
 
-    srs_plugin::config! {
+    sins_plugin::config! {
         #[name(en = "Keys", zh = "按键")]
         struct Keys {
             test: String = "F1",
         }
     }
 
-    /// What the SDK writes is what srs reads, whatever is in the texts.
+    /// What the SDK writes is what sins reads, whatever is in the texts.
     #[test]
-    fn what_a_plugin_writes_of_itself_is_what_srs_reads() {
+    fn what_a_plugin_writes_of_itself_is_what_sins_reads() {
         let nasty = "a \"quoted\" [list], a # that is no comment, a = sign\nand a 'second' line\\";
         let mut settings = vec![
             Described::section("").text("en", "Example", nasty).text("zh", "例子", "做什么"),
@@ -176,7 +176,7 @@ mod tests {
             name: "example".into(),
             version: "1.2.0".into(),
             update_url: "https://example.com/u.json".into(),
-            min_srs: "0.5.0".into(),
+            min_sins: "0.5.0".into(),
             provides: vec!["example".into()],
             uses: vec!["nfc".into(), "mux.nfc".into()],
             resident: true,
@@ -189,8 +189,8 @@ mod tests {
         let read = read(&written.text()).unwrap();
         assert_eq!(read.unknown, Vec::<String>::new());
         assert_eq!(
-            (read.name, read.version, read.update_url, read.min_srs),
-            (written.name, written.version, written.update_url, written.min_srs)
+            (read.name, read.version, read.update_url, read.min_sins),
+            (written.name, written.version, written.update_url, written.min_sins)
         );
         assert_eq!(
             (read.provides, read.uses, read.resident),
@@ -233,9 +233,9 @@ mod tests {
         assert_eq!(read.settings[0].texts[0].doc, nasty);
     }
 
-    /// As srs gives a plugin the value of a setting.
-    fn encoded(raw: &srs_plugin::settings::Raw) -> Vec<u8> {
-        use srs_plugin::settings::Raw;
+    /// As sins gives a plugin the value of a setting.
+    fn encoded(raw: &sins_plugin::settings::Raw) -> Vec<u8> {
+        use sins_plugin::settings::Raw;
         match raw {
             Raw::Bool(b) => TomlValue::Bool(*b),
             Raw::Int(n) => TomlValue::Int(*n),
@@ -248,7 +248,7 @@ mod tests {
     }
 
     /// What a plugin in C writes out: a default says what a setting is, a table without one is
-    /// the text of a section, and srs says what it does not know.
+    /// the text of a section, and sins says what it does not know.
     #[test]
     fn a_manifest_written_by_hand_is_read_and_what_is_not_known_is_told() {
         let text = "uses = ['nfc']\nfuture = 1\n\

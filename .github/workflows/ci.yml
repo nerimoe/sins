@@ -26,7 +26,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: rustfmt, clippy
-          # srs.exe carries the hook for x86 games, too.
+          # sins.exe carries the hook for x86 games, too.
           targets: i686-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
       - run: cargo fmt --all --check
@@ -68,15 +68,15 @@ jobs:
         run: |
           $meta = cargo metadata --no-deps --format-version 1 --locked | ConvertFrom-Json
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          $version = ($meta.packages | Where-Object name -eq 'srs').version
+          $version = ($meta.packages | Where-Object name -eq 'sins').version
           if ($version -notmatch '^\d+\.\d+\.\d+$') {
             throw "Releases require a stable SemVer, got '$version'"
           }
           "version=$version" >> $env:GITHUB_OUTPUT
           "short_sha=$($env:GITHUB_SHA.Substring(0, 7))" >> $env:GITHUB_OUTPUT
-      - name: Build srs.exe and the example plugins
+      - name: Build sins.exe and the example plugins
         run: >-
-          cargo build --release --locked -p srs -p xbox-controller -p network-card -p net-router
+          cargo build --release --locked -p sins -p xbox-controller -p network-card -p net-router
           -p nfc-monitor -p wled-lights -p serial-bridge
       - name: Build the C example
         shell: cmd
@@ -85,7 +85,7 @@ jobs:
         id: package
         shell: pwsh
         run: |
-          $psi = [System.Diagnostics.ProcessStartInfo]::new((Resolve-Path target/release/srs.exe).Path)
+          $psi = [System.Diagnostics.ProcessStartInfo]::new((Resolve-Path target/release/sins.exe).Path)
           $psi.ArgumentList.Add('--self-check')
           $psi.UseShellExecute = $false
           $psi.RedirectStandardOutput = $true
@@ -104,7 +104,7 @@ jobs:
           }
           $selfCheck = $selfCheckRaw | ConvertFrom-Json
           if (
-            $selfCheck.app -ne 'srs' -or
+            $selfCheck.app -ne 'sins' -or
             $selfCheck.version -ne '${{ steps.meta.outputs.version }}' -or
             $selfCheck.target -ne 'x86_64-pc-windows-msvc' -or
             $selfCheck.commit -ne $env:GITHUB_SHA
@@ -112,27 +112,27 @@ jobs:
             throw "Unexpected --self-check output: $selfCheckRaw"
           }
 
-          # Examples are not in srs_plugins, so that none of them runs unless it is copied there.
+          # Examples are not in sins\plugins, so that none of them runs unless it is copied there.
           New-Item -ItemType Directory -Force dist/examples | Out-Null
-          Copy-Item target/release/srs.exe dist/
+          Copy-Item target/release/sins.exe dist/
           $examples = 'xbox_controller', 'network_card', 'net_router', 'nfc_monitor',
                      'wled_lights', 'serial_bridge', 'lights'
           foreach ($name in $examples) { Copy-Item "target/release/$name.dll" dist/examples/ }
 
           New-Item -ItemType Directory -Force release | Out-Null
-          Copy-Item target/release/srs.exe release/srs.exe
-          $hash = (Get-FileHash release/srs.exe -Algorithm SHA256).Hash.ToLower()
-          "$hash  srs.exe" | Set-Content release/srs.exe.sha256 -Encoding utf8NoBOM
-          Compress-Archive -Path dist/examples/* -DestinationPath release/srs-examples.zip -Force
+          Copy-Item target/release/sins.exe release/sins.exe
+          $hash = (Get-FileHash release/sins.exe -Algorithm SHA256).Hash.ToLower()
+          "$hash  sins.exe" | Set-Content release/sins.exe.sha256 -Encoding utf8NoBOM
+          Compress-Archive -Path dist/examples/* -DestinationPath release/sins-examples.zip -Force
           "sha256=$hash" >> $env:GITHUB_OUTPUT
       - uses: actions/upload-artifact@v4
         with:
-          name: srs-${{ github.sha }}
+          name: sins-${{ github.sha }}
           path: dist/
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
-          name: srs-release
+          name: sins-release
           path: release/
           if-no-files-found: error
 
@@ -146,7 +146,7 @@ jobs:
     steps:
       - uses: actions/download-artifact@v4
         with:
-          name: srs-release
+          name: sins-release
           path: staging
       - name: Publish release and update manifest
         env:
@@ -164,12 +164,12 @@ jobs:
             is_release=false
             release_tag="pre-release"
             manifest_version="$VERSION-dev.$SHORT_SHA"
-            asset_url="https://github.com/$GH_REPO/releases/download/pre-release/srs.exe"
+            asset_url="https://github.com/$GH_REPO/releases/download/pre-release/sins.exe"
           else
             is_release=true
             release_tag="$tag"
             manifest_version="$VERSION"
-            asset_url="https://github.com/$GH_REPO/releases/download/$tag/srs.exe"
+            asset_url="https://github.com/$GH_REPO/releases/download/$tag/sins.exe"
           fi
 
           jq -n \
@@ -182,30 +182,30 @@ jobs:
             > staging/update.json
 
           if [ "$is_release" = "true" ]; then
-            gh release create "$release_tag" staging/srs.exe staging/srs.exe.sha256 staging/srs-examples.zip staging/update.json \
+            gh release create "$release_tag" staging/sins.exe staging/sins.exe.sha256 staging/sins-examples.zip staging/update.json \
               --repo "$GH_REPO" \
               --target "$COMMIT" \
-              --title "srs $release_tag" \
+              --title "sins $release_tag" \
               --notes "Windows x64 release \`$release_tag\` (commit \`$SHORT_SHA\`)." \
               --latest
           else
             if gh release view "$release_tag" --repo "$GH_REPO" >/dev/null 2>&1; then
               # Move rolling pre-release tag before updating assets so update.json URLs stay available.
               gh api -X PATCH "repos/$GH_REPO/git/refs/tags/$release_tag" -f "sha=$COMMIT" -F force=true >/dev/null
-              gh release upload "$release_tag" staging/srs.exe staging/srs.exe.sha256 staging/srs-examples.zip staging/update.json \
+              gh release upload "$release_tag" staging/sins.exe staging/sins.exe.sha256 staging/sins-examples.zip staging/update.json \
                 --repo "$GH_REPO" \
                 --clobber
               gh release edit "$release_tag" \
                 --repo "$GH_REPO" \
-                --title "srs pre-release" \
+                --title "sins pre-release" \
                 --notes "Rolling development build from \`main\`: \`$manifest_version\` (commit \`$COMMIT\`)." \
                 --prerelease \
                 --latest=false
             else
-              gh release create "$release_tag" staging/srs.exe staging/srs.exe.sha256 staging/srs-examples.zip staging/update.json \
+              gh release create "$release_tag" staging/sins.exe staging/sins.exe.sha256 staging/sins-examples.zip staging/update.json \
                 --repo "$GH_REPO" \
                 --target "$COMMIT" \
-                --title "srs pre-release" \
+                --title "sins pre-release" \
                 --notes "Rolling development build from \`main\`: \`$manifest_version\` (commit \`$COMMIT\`)." \
                 --prerelease \
                 --latest=false

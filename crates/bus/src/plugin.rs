@@ -19,7 +19,7 @@ thread_local! {
 }
 
 /// Raises the priority of the calling thread for good: it is on a path the game waits for. That
-/// is a thread that carries the game's I/O (the hook's and srs's ends of a device connection), or
+/// is a thread that carries the game's I/O (the hook's and sins's ends of a device connection), or
 /// one on the way of an input to a mirrored answer that the game reads: it sets a state that
 /// answers are made from (one with forwards or feeding subscriptions, see [`crate::State::forward`]
 /// and [`crate::Subscription::feeds`]), or rebuilds answers (see [`crate::State::is_pending`]). At

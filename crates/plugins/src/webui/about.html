@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>srs</title>
-<link rel="stylesheet" href="/ui/srs.css">
+<title>sins</title>
+<link rel="stylesheet" href="/ui/sins.css">
 <style>
   main { display: grid; gap: 14px; max-width: 960px; }
   dl { margin: 14px 0 0; display: grid; grid-template-columns: max-content 1fr; font-size: 13px; }
@@ -21,8 +21,8 @@
 <body>
 <main>
   <section class="panel">
-    <h1>srs</h1>
-    <a href="https://github.com/nerimoe/srs" target="_blank" rel="noreferrer">github.com/nerimoe/srs</a>
+    <h1>sins</h1>
+    <a href="https://github.com/nerimoe/sins" target="_blank" rel="noreferrer">github.com/nerimoe/sins</a>
     <dl id="facts"></dl>
   </section>
   <section class="panel" id="plugins" hidden>
@@ -31,7 +31,7 @@
   </section>
 </main>
 <script type="module">
-import { bus, el, onLang, words } from "/ui/srs.js";
+import { bus, el, onLang, words } from "/ui/sins.js";
 
 const t = words({
   version: ["Version", "版本", "バージョン"],
@@ -49,19 +49,19 @@ const t = words({
   notProviding: ["Does not provide {0}", "未提供 {0}", "{0} を提供していません"],
 });
 const $ = (id) => document.getElementById(id);
-const FACTS = ["srs.version", "srs.commit", "srs.game_id", "srs.game_version", "srs.platform_id", "srs.config", "srs.plugins"];
+const FACTS = ["sins.version", "sins.commit", "sins.game_id", "sins.game_version", "sins.platform_id", "sins.config", "sins.plugins"];
 let plugins = [];
 let config = "";
 
 function draw() {
   const text = (id) => bus.state(id).value?.text ?? "";
-  const commit = text("srs.commit").slice(0, 7);
+  const commit = text("sins.commit").slice(0, 7);
   const facts = [
-    ["version", text("srs.version") + (commit ? ` (${commit})` : "")],
-    ["game", `${text("srs.game_id")} ${text("srs.game_version")}`.trim()],
-    ["platform", text("srs.platform_id")],
-    ["config", config || text("srs.config")],
-    ["folder", text("srs.plugins")],
+    ["version", text("sins.version") + (commit ? ` (${commit})` : "")],
+    ["game", `${text("sins.game_id")} ${text("sins.game_version")}`.trim()],
+    ["platform", text("sins.platform_id")],
+    ["config", config || text("sins.config")],
+    ["folder", text("sins.plugins")],
   ];
   $("facts").replaceChildren(...facts.flatMap(([what, value]) => [el("dt", {}, t(what)), el("dd", {}, value || t("unknown"))]));
   $("h-plugins").textContent = t("plugins");

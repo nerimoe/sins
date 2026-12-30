@@ -52,7 +52,7 @@ mod tests {
 
     #[test]
     fn a_file_that_comes_or_is_written_is_told_and_nothing_else() {
-        let dir = std::env::temp_dir().join(format!("srs-folder-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sins-folder-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         assert!(Changes::of(&dir).is_none());
         std::fs::create_dir_all(dir.join("inner")).unwrap();

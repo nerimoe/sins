@@ -1,4 +1,4 @@
-"""Makes patch files for the `patch` plugin of srs from a BemaniPatcher page.
+"""Makes patch files for the `patch` plugin of sins from a BemaniPatcher page.
 
     python from_bemanipatcher.py <page.html> <folder for the patch files> <program>...
 

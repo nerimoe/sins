@@ -5,7 +5,7 @@ edition.workspace = true
 build = "build.rs"
 
 [lib]
-name = "srs_hook"
+name = "sins_hook"
 crate-type = ["cdylib"]
 
 [dependencies]

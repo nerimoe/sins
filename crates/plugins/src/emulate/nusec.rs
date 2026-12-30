@@ -10,9 +10,9 @@ use windows_sys::Win32::Foundation::{
     ERROR_DISK_FULL, ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, ERROR_INVALID_PARAMETER,
 };
 
-use srs_plugin::command::{Handlers, Request};
-use srs_plugin::{config, Ctx, Export, Flow, MergeMode, Result, State};
-use srs_sega as builtin;
+use sins_plugin::command::{Handlers, Request};
+use sins_plugin::{config, Ctx, Export, Flow, MergeMode, Result, State};
+use sins_sega as builtin;
 
 use super::{handle_state, Emulator};
 
@@ -174,24 +174,24 @@ impl Keychip {
 config! {
     #[name(en = "Keychip (emulated)", zh = "Keychip（模拟）", ja = "キーチップ（エミュレート）")]
     #[doc(
-        en = "The keychip that the game talks to, emulated by srs according to [keychip]. The settings below are for billing.",
-        zh = "游戏所连接的 keychip，由 srs 按 [keychip] 的设置模拟。以下各项用于计费。",
-        ja = "ゲームが接続するキーチップ。srs が [keychip] の設定に従ってエミュレートします。以下の項目は課金用です。",
+        en = "The keychip that the game talks to, emulated by sins according to [keychip]. The settings below are for billing.",
+        zh = "游戏所连接的 keychip，由 sins 按 [keychip] 的设置模拟。以下各项用于计费。",
+        ja = "ゲームが接続するキーチップ。sins が [keychip] の設定に従ってエミュレートします。以下の項目は課金用です。",
     )]
     pub struct Settings {
         #[name(en = "Billing certificate", zh = "计费证书", ja = "課金の証明書")]
         #[doc(
-            en = "The certificate file of the billing server. Empty: the one built into srs, the same as that of segatools.",
-            zh = "计费服务器的证书文件。留空则使用 srs 内置的证书，与 segatools 附带的相同。",
-            ja = "課金サーバーの証明書ファイル。空欄なら srs 内蔵の証明書（segatools 付属のものと同じ）を使います。",
+            en = "The certificate file of the billing server. Empty: the one built into sins, the same as that of segatools.",
+            zh = "计费服务器的证书文件。留空则使用 sins 内置的证书，与 segatools 附带的相同。",
+            ja = "課金サーバーの証明書ファイル。空欄なら sins 内蔵の証明書（segatools 付属のものと同じ）を使います。",
         )]
         #[advanced]
         billing_ca: String = "",
         #[name(en = "Billing key", zh = "计费公钥", ja = "課金の公開鍵")]
         #[doc(
-            en = "The public key file of the keychip, whose other half the billing server has. Empty: the one built into srs, the same as that of segatools.",
-            zh = "keychip 的公钥文件，与计费服务器持有的私钥配对。留空则使用 srs 内置的公钥，与 segatools 附带的相同。",
-            ja = "キーチップの公開鍵ファイル。課金サーバーが持つ秘密鍵と対になります。空欄なら srs 内蔵の公開鍵（segatools 付属のものと同じ）を使います。",
+            en = "The public key file of the keychip, whose other half the billing server has. Empty: the one built into sins, the same as that of segatools.",
+            zh = "keychip 的公钥文件，与计费服务器持有的私钥配对。留空则使用 sins 内置的公钥，与 segatools 附带的相同。",
+            ja = "キーチップの公開鍵ファイル。課金サーバーが持つ秘密鍵と対になります。空欄なら sins 内蔵の公開鍵（segatools 付属のものと同じ）を使います。",
         )]
         #[advanced]
         billing_pub: String = "",
@@ -205,7 +205,7 @@ pub struct Nusec;
 
 impl Emulator for Nusec {
     const NAME: &'static str = "nusec";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::NETWORK;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::NETWORK;
     const PLUGIN: &'static str = "emulate.nusec";
     type Device = builtin::Nusec;
     type Config = Settings;
@@ -242,7 +242,7 @@ mod tests {
         assert_eq!(billing_file("", BILLING_CA).unwrap(), BILLING_CA);
         assert_eq!(billing_file("  ", BILLING_PUB).unwrap(), BILLING_PUB);
 
-        let file = std::env::temp_dir().join(format!("srs_billing_{}.pub", std::process::id()));
+        let file = std::env::temp_dir().join(format!("sins_billing_{}.pub", std::process::id()));
         std::fs::write(&file, b"another").unwrap();
         assert_eq!(billing_file(&file.to_string_lossy(), BILLING_PUB).unwrap(), b"another");
         std::fs::remove_file(&file).unwrap();

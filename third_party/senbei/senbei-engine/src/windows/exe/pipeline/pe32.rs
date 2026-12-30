@@ -1097,7 +1097,7 @@ impl<'a> Unpacker<'a> {
         // like a missing/broken export table).
         let is_dll = (get_u16(&self.decompressed, exe_pe.wrapping_add(22)) & 0x2000) != 0;
         if !is_dll && super::super::super::keep_exe_relocations() {
-            // Left as restored: the image is moved by this table (srs).
+            // Left as restored: the image is moved by this table (sins).
         } else if !is_dll {
             // EXE: clear BaseReloc (index 5 = pe+0xA0) and DllCharacteristics (pe+0x5E).
             write_u32(&mut self.decompressed, exe_pe.wrapping_add(0xA0), 0);

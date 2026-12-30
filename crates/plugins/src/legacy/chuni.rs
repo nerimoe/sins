@@ -3,9 +3,9 @@
 use std::sync::{Arc, Mutex};
 
 use dllhost::Arg;
-use srs_plugin::{Ctx, Result};
-use srs_sega::games::{Cabinet, Chuni, ChuniSlider, ChusanLed};
-use srs_sega::SLIDER_CELLS;
+use sins_plugin::{Ctx, Result};
+use sins_sega::games::{Cabinet, Chuni, ChuniSlider, ChusanLed};
+use sins_sega::SLIDER_CELLS;
 
 use super::Io;
 

@@ -1,5 +1,5 @@
-use srs_plugin::abi::VALUE_STR;
-use srs_plugin::settings::{IntoSetting, Raw, Value};
+use sins_plugin::abi::VALUE_STR;
+use sins_plugin::settings::{IntoSetting, Raw, Value};
 
 /// A key on the keyboard. 0 is none.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

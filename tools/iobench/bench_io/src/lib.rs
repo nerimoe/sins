@@ -308,7 +308,7 @@ pub extern "C" fn aime_io_nfc_radio_off(_unit_no: u8) -> i32 {
 #[no_mangle]
 pub extern "C" fn aime_io_led_set_color(_unit_no: u8, _r: u8, _g: u8, _b: u8) {}
 
-// ---- x86: chuniio (hosted in x86 dllhost by srs) ----
+// ---- x86: chuniio (hosted in x86 dllhost by sins) ----
 
 #[cfg(target_arch = "x86")]
 #[no_mangle]

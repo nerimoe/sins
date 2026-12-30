@@ -1,9 +1,9 @@
 use std::sync::atomic::{AtomicU8, Ordering};
 use std::sync::Arc;
 
-use srs_plugin::command::Dispatcher;
-use srs_plugin::device::{Device, MirrorEvent, MirrorKind, MirrorSpec, RawDevice};
-use srs_sega as builtin;
+use sins_plugin::command::Dispatcher;
+use sins_plugin::device::{Device, MirrorEvent, MirrorKind, MirrorSpec, RawDevice};
+use sins_sega as builtin;
 use windows_sys::core::HRESULT;
 use windows_sys::Win32::Foundation::{ERROR_INSUFFICIENT_BUFFER, E_FAIL, S_OK};
 use winhook::{dprintf, hr_from_win32};
@@ -48,7 +48,7 @@ impl Board {
         Self { commands, mirrors, system_status: AtomicU8::new(0x02) }
     }
 
-    pub fn attach(commands: Dispatcher, device: Device) -> srs_plugin::Result<Arc<Self>> {
+    pub fn attach(commands: Dispatcher, device: Device) -> sins_plugin::Result<Arc<Self>> {
         let mirrors = Mirrors::new(&commands, "", &["poll"])?;
         mirrors.bind(&device, &[("poll", MirrorSpec::hid_read())])?;
         let board = Arc::new(Self {

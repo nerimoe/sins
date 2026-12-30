@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>srs</title>
-<link rel="stylesheet" href="/ui/srs.css">
+<title>sins</title>
+<link rel="stylesheet" href="/ui/sins.css">
 <style>
   main { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; align-items: start; }
   .game { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; margin-block-end: 12px; }
@@ -60,7 +60,7 @@
   </aside>
 </main>
 <script type="module">
-import { bus, declared, el, onLang, say, sketch, svg, words } from "/ui/srs.js";
+import { bus, declared, el, onLang, say, sketch, svg, words } from "/ui/sins.js";
 
 const t = words({
   from: ["Plugins that press", "影响输入的插件", "入力に関わるプラグイン"],
@@ -393,12 +393,12 @@ function title() {
   const text = (id) => bus.state(id).value?.text ?? "";
   const boxes = [...$("panels").querySelectorAll(".cabinet")];
   for (const box of boxes) box.firstChild.setAttribute("aria-label", say(box.texts));
-  $("game").textContent = boxes.map((box) => say(box.texts)).join(", ") || text("srs.game_id") || t("noGame");
-  $("version").textContent = `${text("srs.game_id")} ${text("srs.game_version")}`.trim();
+  $("game").textContent = boxes.map((box) => say(box.texts)).join(", ") || text("sins.game_id") || t("noGame");
+  $("version").textContent = `${text("sins.game_id")} ${text("sins.game_version")}`.trim();
   if (!boxes.length && started) $("panels").replaceChildren(el("p", { class: "muted" }, t("noPanel")));
 }
 
-for (const id of ["srs.game_id", "srs.game_version"]) bus.watch(id, title);
+for (const id of ["sins.game_id", "sins.game_version"]) bus.watch(id, title);
 bus.onGraph((graph) => {
   // The graph says what kind each part is, so nothing is drawn before it is there.
   if (!graph.members.length) return;

@@ -2,10 +2,10 @@
 
 use std::sync::Arc;
 
-use srs_plugin::abi::{HResult, S_OK};
-use srs_plugin::command::Dispatcher;
-use srs_plugin::device::{Device, MirrorEvent, MirrorKind, MirrorSpec, RawDevice};
-use srs_plugin::Result as PluginResult;
+use sins_plugin::abi::{HResult, S_OK};
+use sins_plugin::command::Dispatcher;
+use sins_plugin::device::{Device, MirrorEvent, MirrorKind, MirrorSpec, RawDevice};
+use sins_plugin::Result as PluginResult;
 
 use super::mirror::{follow, Making, Mirrored, Mirrors};
 

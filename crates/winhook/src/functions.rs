@@ -1,4 +1,4 @@
-//! Functions of DLLs that answer what plugins say (the state `functions` of `srs`), for whoever asks
+//! Functions of DLLs that answer what plugins say (the state `functions` of `sins`), for whoever asks
 //! for them with `GetProcAddress`. The DLL may be one that is not there: a name that starts with
 //! `$` is loaded all the same, and has what is said of it and nothing else.
 

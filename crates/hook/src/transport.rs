@@ -1,9 +1,9 @@
 //! Pure generic raw OS transport proxies installed in the game process.
 //!
-//! `srs.exe` announces each registered device's `(id, Transport)` during the IPC handshake.
+//! `sins.exe` announces each registered device's `(id, Transport)` during the IPC handshake.
 //! This module knows nothing about arcade hardware protocols (IO4, NFC, LED15070, VFD, etc.);
 //! it only hooks the requested Win32 transport (COM port, HID phantom device or IOCTL driver path)
-//! and forwards raw I/O to `srs.exe` over IPC.
+//! and forwards raw I/O to `sins.exe` over IPC.
 
 use std::sync::atomic::{fence, AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex, OnceLock};
@@ -275,7 +275,7 @@ fn raw_ioctl(raw: &dyn RawDevice, irp: &mut Irp) -> Option<HRESULT> {
     }
 }
 
-/// How long a read waits at a time before it looks for bytes again: srs.exe does not say when
+/// How long a read waits at a time before it looks for bytes again: sins.exe does not say when
 /// it has some. As long as a read waits in all where the game does not wait for it to end (an
 /// overlapped one) or has not set how long (it goes on to read by itself).
 const SERIAL_WAIT: Duration = Duration::from_millis(1);
@@ -288,7 +288,7 @@ struct SerialProxy {
     /// Set when the game has written: an answer may be there.
     written: wait_timer::Signal,
     stream_due: Mutex<Option<Instant>>,
-    /// Whether srs.exe may still have bytes for the game that it has made for something that
+    /// Whether sins.exe may still have bytes for the game that it has made for something that
     /// the game wrote: the game reads them before any that are made here for what it writes
     /// later, see [`Self::answer_here`]. Not once a read has taken less than there was room
     /// for, which is all that there was.
@@ -310,7 +310,7 @@ impl SerialProxy {
         })
     }
 
-    /// The game reads `answer`, which was made here for what it has just written. What srs.exe
+    /// The game reads `answer`, which was made here for what it has just written. What sins.exe
     /// still has for what the game wrote before comes first: the game reads the answers in the
     /// order of what it wrote.
     fn answer_here(&self, answer: &[u8]) {
@@ -544,7 +544,7 @@ struct PendingRead {
     session: u32,
 }
 
-/// The report of a HID device as `srs.exe` has given it last.
+/// The report of a HID device as `sins.exe` has given it last.
 #[derive(Default)]
 struct Latest {
     report: Vec<u8>,
@@ -578,8 +578,8 @@ impl Latest {
 
 /// A real HID device has an input report ready all the time, and games such as the amdaemon of
 /// CHUNITHM give up on one that has none for a few dozen of their updates (error 6401). So reads
-/// fetch on demand from `srs.exe` on a 1 ms cadence, and fall back to the latest report while it
-/// is not [`STALE`] if `srs.exe` is held up.
+/// fetch on demand from `sins.exe` on a 1 ms cadence, and fall back to the latest report while it
+/// is not [`STALE`] if `sins.exe` is held up.
 struct HidProxy {
     path: String,
     report_len: usize,
@@ -664,7 +664,7 @@ impl HidProxy {
         }
     }
 
-    /// Fetches fresh reports from `srs.exe` on demand as reads arrive.
+    /// Fetches fresh reports from `sins.exe` on demand as reads arrive.
     fn fetch(&self) {
         let mut report = vec![0u8; self.report_len];
         loop {
@@ -704,7 +704,7 @@ impl HidProxy {
         }
     }
 
-    /// Waits for a fresh report from `srs.exe`, or returns the cached report if fresh wait stalls.
+    /// Waits for a fresh report from `sins.exe`, or returns the cached report if fresh wait stalls.
     fn wait_report(
         &self,
         keep_waiting: impl Fn() -> bool,
@@ -968,8 +968,8 @@ struct Registry {
 
 static REGISTRY: OnceLock<Registry> = OnceLock::new();
 
-/// Installs raw Win32 transport proxies for every device announced by `srs.exe`.
-/// Hooks the devices of srs.exe, or only those of `only` if it names some.
+/// Installs raw Win32 transport proxies for every device announced by `sins.exe`.
+/// Hooks the devices of sins.exe, or only those of `only` if it names some.
 pub fn init(client: &Client, only: Option<&[&str]>) -> Result<(), HRESULT> {
     let mut serials = Vec::new();
     let mut hids = Vec::new();
@@ -1247,7 +1247,7 @@ mod tests {
         assert_eq!(proxy.write(&[0x10, 0x41]), S_OK);
         let counts = (raw.read.load(Ordering::Relaxed), raw.looked.load(Ordering::Relaxed));
         assert_eq!(counts, (0, 1));
-        // What it saw is what the next read gets if srs.exe is held up: it knows of the write.
+        // What it saw is what the next read gets if sins.exe is held up: it knows of the write.
         let latest = proxy.latest.lock().unwrap();
         assert_eq!((latest.report[0], latest.report_write_gen), (0x77, latest.write_gen));
     }
@@ -1472,7 +1472,7 @@ mod tests {
     }
 
     /// The game reads the answers in the order of what it wrote, whether an answer was made by
-    /// srs.exe, which has it until it is asked, or here.
+    /// sins.exe, which has it until it is asked, or here.
     #[test]
     fn answers_are_read_in_the_order_of_what_was_written() {
         /// Answers every write with its first byte: here if that is 0x80 or more.

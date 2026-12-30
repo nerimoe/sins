@@ -15,12 +15,12 @@ use std::collections::BTreeSet;
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex};
 
-use srs_plugin::command::Dispatcher;
-use srs_plugin::device::{
+use sins_plugin::command::Dispatcher;
+use sins_plugin::device::{
     ChecksumKind, Declared, Device, EscapeMode, FramingMode, RawDevice, WireFraming,
 };
-use srs_plugin::plugin::register;
-use srs_plugin::{Ctx, Import, Interface, Plugin, Registrar, Result};
+use sins_plugin::plugin::register;
+use sins_plugin::{Ctx, Import, Interface, Plugin, Registrar, Result};
 
 pub(crate) const fn sdk_framing(f: bus::WireFraming) -> WireFraming {
     WireFraming {
@@ -57,7 +57,7 @@ pub(crate) use {io4::Board as Io4Board, nfc::Reader, vfd::Display};
 /// How to speak to a device. Becomes a plugin as [`FrameParser`].
 pub trait Parser: 'static {
     /// `raw.<kind>` of `devices`, for the kind of device that this speaks with. It is there
-    /// while the cabinet has such a device that srs handles, and has them as its hooks: this
+    /// while the cabinet has such a device that sins handles, and has them as its hooks: this
     /// takes them all, and without one, this plugin and all that build on it do not run.
     type Kind: Kind;
     /// Name of the plugin, and of its service
@@ -86,7 +86,7 @@ impl<P: Parser> Plugin for FrameParser<P> {
         // The mux says here whether answers may be kept, and asks for them to be made again,
         // before there is a device to keep them.
         let _ = (commands.snapshot()?, commands.snapshot_refresh()?);
-        // Those of this kind that srs handles, of which more may come at any time: each is taken
+        // Those of this kind that sins handles, of which more may come at any time: each is taken
         // once.
         let service = kind.interface();
         let listed = service.state("devices")?;
@@ -155,7 +155,7 @@ parsers! {
     Io4 / RawIo4: "io4", io4::COMMANDS, Arc<io4::Board>, |c, d, _| io4::Board::attach(c, d);
     Led15070 / RawLed15070: "led15070", led15070::COMMANDS, Arc<led15070::Board>, |c, d, u| led15070::Board::attach(c, d, u);
     Led15093 / RawLed15093: "led15093", led15093::COMMANDS, Arc<led15093::Board>, |c, d, u| led15093::Board::attach(c, d, u);
-    Nfc / RawNfc: "nfc", nfc::COMMANDS, Arc<nfc::Reader>, |c, d, _| nfc::Reader::attach(c.waits(srs_sega::Nfc::WAIT_FOR_CARD), d);
+    Nfc / RawNfc: "nfc", nfc::COMMANDS, Arc<nfc::Reader>, |c, d, _| nfc::Reader::attach(c.waits(sins_sega::Nfc::WAIT_FOR_CARD), d);
     Nusec / RawNusec: "nusec", ioctl::NUSEC, Arc<ioctl::Ioctls>, |c, _, _| Ok(Arc::new(ioctl::Ioctls::new(c)));
     Slider / RawSlider: "slider", slider::COMMANDS, Arc<slider::Slider>, |c, d, _| slider::Slider::attach(c, d);
     Vfd / RawVfd: "vfd", vfd::COMMANDS, vfd::Display, |c, _, _| Ok(vfd::Display::new(c));

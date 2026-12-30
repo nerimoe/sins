@@ -3,8 +3,8 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>srs</title>
-<link rel="stylesheet" href="/ui/srs.css">
+<title>sins</title>
+<link rel="stylesheet" href="/ui/sins.css">
 <style>
   main { display: grid; gap: 14px; max-width: 960px; }
   header { display: flex; align-items: center; gap: 16px; }
@@ -27,14 +27,14 @@
   </section>
 </main>
 <script type="module">
-import { bus, el, onLang, words } from "/ui/srs.js";
+import { bus, el, onLang, words } from "/ui/sins.js";
 
 const t = words({
   title: ["Updates", "更新", "更新"],
   check: ["Check now", "检查更新", "今すぐ確認"],
-  hint: ["A new version is downloaded in the background and takes effect when srs starts again.",
-    "新版本在后台下载，下次启动 srs 时生效。",
-    "新しいバージョンはバックグラウンドでダウンロードされ、次回 srs を起動したときに有効になります。"],
+  hint: ["A new version is downloaded in the background and takes effect when sins starts again.",
+    "新版本在后台下载，下次启动 sins 时生效。",
+    "新しいバージョンはバックグラウンドでダウンロードされ、次回 sins を起動したときに有効になります。"],
   name: ["Name", "名称", "名前"],
   version: ["Version", "版本", "バージョン"],
   state: ["State", "状态", "状態"],
@@ -45,9 +45,9 @@ const t = words({
   failed: ["Failed", "失败", "失敗"],
   off: ["Not updated", "不更新", "更新しない"],
   unused: ["Not used", "未使用", "未使用"],
-  unusedNote: ["It is not for this version of srs, and no later version of it is there yet.",
-    "不适用于此版本的 srs，目前还没有更新的版本。",
-    "このバージョンの srs では使えず、より新しいバージョンもまだありません。"],
+  unusedNote: ["It is not for this version of sins, and no later version of it is there yet.",
+    "不适用于此版本的 sins，目前还没有更新的版本。",
+    "このバージョンの sins では使えず、より新しいバージョンもまだありません。"],
   none: ["Nothing here is updated.", "没有可更新的项目。", "更新するものはありません。"],
 });
 const $ = (id) => document.getElementById(id);

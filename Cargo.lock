@@ -226,23 +226,23 @@ dependencies = [
 name = "net-router"
 version = "0.1.0"
 dependencies = [
- "srs-plugin",
+ "sins-plugin",
 ]
 
 [[package]]
 name = "network-card"
 version = "0.1.0"
 dependencies = [
- "srs-plugin",
- "srs-sega",
+ "sins-plugin",
+ "sins-sega",
 ]
 
 [[package]]
 name = "nfc-monitor"
 version = "0.1.0"
 dependencies = [
- "srs-plugin",
- "srs-sega",
+ "sins-plugin",
+ "sins-sega",
 ]
 
 [[package]]
@@ -274,8 +274,8 @@ dependencies = [
  "miniz_oxide",
  "senbei-engine",
  "serde_json",
- "srs-plugin",
- "srs-sega",
+ "sins-plugin",
+ "sins-sega",
  "windows-sys",
  "winhook",
 ]
@@ -430,7 +430,7 @@ dependencies = [
 name = "serial-bridge"
 version = "0.1.0"
 dependencies = [
- "srs-plugin",
+ "sins-plugin",
  "windows-sys",
 ]
 
@@ -446,26 +446,26 @@ dependencies = [
 ]
 
 [[package]]
-name = "srs"
+name = "sins"
 version = "0.5.0"
 dependencies = [
  "bus",
  "plugins",
- "srs-plugin",
- "srs-sega",
+ "sins-plugin",
+ "sins-sega",
  "windows-sys",
  "winhook",
 ]
 
 [[package]]
-name = "srs-plugin"
+name = "sins-plugin"
 version = "0.5.0"
 
 [[package]]
-name = "srs-sega"
+name = "sins-sega"
 version = "0.5.0"
 dependencies = [
- "srs-plugin",
+ "sins-plugin",
 ]
 
 [[package]]
@@ -608,16 +608,16 @@ dependencies = [
 name = "wled-lights"
 version = "0.1.0"
 dependencies = [
- "srs-plugin",
- "srs-sega",
+ "sins-plugin",
+ "sins-sega",
 ]
 
 [[package]]
 name = "xbox-controller"
 version = "0.1.0"
 dependencies = [
- "srs-plugin",
- "srs-sega",
+ "sins-plugin",
+ "sins-sega",
  "windows-sys",
 ]
 

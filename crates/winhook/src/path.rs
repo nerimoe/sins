@@ -75,7 +75,7 @@ pub fn redirect(src: &str, from: &str, to: &str) -> Option<String> {
     })
 }
 
-/// A redirection as one line of text, which is how srs.exe tells of them: `<from> <to>`, with
+/// A redirection as one line of text, which is how sins.exe tells of them: `<from> <to>`, with
 /// `%20` for a space and `%25` for a `%` in `from`, and `to` up to the end of the line.
 pub fn parse_line(line: &str) -> Result<(String, String), String> {
     let (from, to) = line.trim().split_once(' ').ok_or("there is no path to go to")?;

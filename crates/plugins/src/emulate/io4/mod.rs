@@ -3,10 +3,10 @@ use std::sync::Arc;
 
 use windows_sys::Win32::Foundation::ERROR_INSUFFICIENT_BUFFER;
 
-use srs_plugin::command::{Handlers, Request};
-use srs_plugin::control::Control;
-use srs_plugin::{config, Ctx, Export, Flow, Hook, MergeMode, Result, State};
-use srs_sega as builtin;
+use sins_plugin::command::{Handlers, Request};
+use sins_plugin::control::Control;
+use sins_plugin::{config, Ctx, Export, Flow, Hook, MergeMode, Result, State};
+use sins_sega as builtin;
 
 use super::Emulator;
 
@@ -144,9 +144,9 @@ fn reply_utf16(cmd: &mut Request, text: &str) {
 config! {
     #[name(en = "IO4 (emulated)", zh = "IO4（模拟）", ja = "IO4（エミュレート）")]
     #[doc(
-        en = "The IO4 that the game talks to, emulated by srs. Inputs from the keyboard, controllers, a real board and other plugins reach the game through it.",
-        zh = "游戏所连接的 IO4，由 srs 模拟。键盘、手柄、实体板等各插件的输入都经由它送给游戏。",
-        ja = "ゲームが接続する IO4。srs がエミュレートします。キーボード、コントローラー、実機ボードなど各プラグインの入力は、これを経由してゲームに届きます。",
+        en = "The IO4 that the game talks to, emulated by sins. Inputs from the keyboard, controllers, a real board and other plugins reach the game through it.",
+        zh = "游戏所连接的 IO4，由 sins 模拟。键盘、手柄、实体板等各插件的输入都经由它送给游戏。",
+        ja = "ゲームが接続する IO4。sins がエミュレートします。キーボード、コントローラー、実機ボードなど各プラグインの入力は、これを経由してゲームに届きます。",
     )]
     pub struct Settings {}
 }
@@ -155,7 +155,7 @@ pub struct Io4Board;
 
 impl Emulator for Io4Board {
     const NAME: &'static str = "io4";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::INPUT;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::INPUT;
     const PLUGIN: &'static str = "emulate.io4";
     type Device = builtin::Io4;
     type Config = Settings;
@@ -341,7 +341,7 @@ mod tests {
 
     use windows_sys::Win32::Foundation::E_FAIL;
 
-    use srs_sega::Io4;
+    use sins_sega::Io4;
 
     use super::*;
     use crate::emulate::test::Rig;
@@ -418,7 +418,7 @@ mod tests {
         mid_ctx
             .provide("mid")
             .unwrap()
-            .reference("st_ref", svc_iface.target("st"), srs_plugin::RefTransform::Identity)
+            .reference("st_ref", svc_iface.target("st"), sins_plugin::RefTransform::Identity)
             .unwrap();
 
         let (_, user_ctx) = t.plugin_with("user", &[], &["mid"]);
@@ -452,7 +452,7 @@ mod tests {
         _sw.set(true);
         // Extension plugin hooks `frame` and ORs switch(0, 4) into the assembled report
         io4.on_hook("frame", |h| {
-            let mut frame = srs_sega::Io4Frame::from_slice(h.data()).unwrap();
+            let mut frame = sins_sega::Io4Frame::from_slice(h.data()).unwrap();
             let mut sw = frame.switches();
             sw[0] |= 1 << 4;
             frame.set_switches(sw);
@@ -561,7 +561,7 @@ mod tests {
     #[test]
     fn a_plugin_can_replace_poll() {
         let (rig, _) = rig("");
-        rig.service_as::<srs_plugin::command::Mux<Io4>>()
+        rig.service_as::<sins_plugin::command::Mux<Io4>>()
             .on_command(|cmd| match cmd.opcode {
                 OP_POLL => {
                     cmd.reply(&[1, 0xAB]);
@@ -584,7 +584,7 @@ mod tests {
         assert_eq!(words(&rig.device.poll().unwrap(), 29), [1 << 3, 0]);
         // An override, such as one in the plugins folder, has the whole say.
         let (_, ctx) = rig.plugin_using("override", &["io4"]);
-        let other: Io4 = srs_plugin::Import::new(ctx.service("io4").unwrap()).unwrap();
+        let other: Io4 = sins_plugin::Import::new(ctx.service("io4").unwrap()).unwrap();
         let _al2 = other.set_active_low([1 << 1, 1 << 15]).unwrap();
         assert_eq!(words(&rig.device.poll().unwrap(), 29), [(1 << 1) | (1 << 2), 1 << 15]);
     }
@@ -594,8 +594,8 @@ mod tests {
         use std::time::{Duration, Instant};
 
         use bus::{MirrorSink, ShmMirrorSpec, Transport, MAX_MIRROR_SLOTS};
-        use srs_plugin::command::{serve_mux, Commands, Dispatcher, Mux};
-        use srs_plugin::Import;
+        use sins_plugin::command::{serve_mux, Commands, Dispatcher, Mux};
+        use sins_plugin::Import;
 
         #[derive(Default)]
         struct TestSink(Mutex<(bool, [Option<Vec<u8>>; MAX_MIRROR_SLOTS])>);
@@ -626,7 +626,7 @@ mod tests {
         let sdk_dev = frame_ctx
             .register_transport(
                 "io4",
-                &srs_plugin::device::Transport::Hid {
+                &sins_plugin::device::Transport::Hid {
                     path: r"\\?\hid#io4".into(),
                     report_len: 64,
                     period_us: 1000,
@@ -684,7 +684,7 @@ mod tests {
             .service("io4")
             .unwrap()
             .on_hook("frame", move |h| {
-                let mut frame = srs_sega::Io4Frame::from_slice(h.data()).unwrap();
+                let mut frame = sins_sega::Io4Frame::from_slice(h.data()).unwrap();
                 let mut sw = frame.switches();
                 sw[0] |= extra_cb.load(Ordering::Acquire);
                 frame.set_switches(sw);
@@ -865,8 +865,8 @@ mod tests {
         use std::time::{Duration, Instant};
 
         use bus::{MirrorSink, ShmMirrorSpec};
-        use srs_plugin::command::{serve_mux, Commands, Dispatcher, Mux};
-        use srs_plugin::Import;
+        use sins_plugin::command::{serve_mux, Commands, Dispatcher, Mux};
+        use sins_plugin::Import;
 
         /// The switch word of the last published report, and when it came.
         struct Sink {
@@ -886,7 +886,7 @@ mod tests {
 
         let t = crate::host::test::TestBus::new("");
         let (_frame_plugin, frame_ctx) = t.plugin_with("frame.io4", &["frame.io4"], &[]);
-        let transport = srs_plugin::device::Transport::Hid {
+        let transport = sins_plugin::device::Transport::Hid {
             path: r"\\?\hid#io4".into(),
             report_len: 64,
             period_us: 1000,

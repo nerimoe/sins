@@ -5,9 +5,9 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use srs_plugin::command::Dispatcher;
-use srs_plugin::device::{Device, MirrorEvent, MirrorSpec, RawDevice};
-use srs_plugin::{Result, State};
+use sins_plugin::command::Dispatcher;
+use sins_plugin::device::{Device, MirrorEvent, MirrorSpec, RawDevice};
+use sins_plugin::{Result, State};
 
 /// The answers that a device has made ahead of time, by the name of their mirror.
 ///

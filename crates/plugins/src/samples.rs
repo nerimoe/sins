@@ -1,16 +1,16 @@
-//! Samples of what goes between srs and plugins, and between plugins, as text and as bytes: the
-//! side of srs. `srs_plugin::samples` says what they are for and how they are kept; the files are
-//! with the SDK, in `samples` of `srs-plugin` and of `srs-sega`.
+//! Samples of what goes between sins and plugins, and between plugins, as text and as bytes: the
+//! side of sins. `sins_plugin::samples` says what they are for and how they are kept; the files are
+//! with the SDK, in `samples` of `sins-plugin` and of `sins-sega`.
 
 use std::ffi::{c_void, CString};
 use std::path::{Path, PathBuf};
 
 use bus::wire;
 use bus::{MirrorEvent, MirrorKind, RefTransform, Transport};
-use srs_plugin::abi;
-use srs_plugin::control::Control;
-use srs_plugin::{MergeMode, RefTransform as Said};
-use srs_sega::{Card, CardEvent, Exchange};
+use sins_plugin::abi;
+use sins_plugin::control::Control;
+use sins_plugin::{MergeMode, RefTransform as Said};
+use sins_sega::{Card, CardEvent, Exchange};
 use winhook::toml::TomlValue;
 
 use crate::host::test::TestBus;
@@ -27,10 +27,10 @@ fn read(of: &str, name: &str) -> String {
     text.replace("\r\n", "\n")
 }
 
-/// The sample `name` is what is written now, `now`. What srs writes in lines of fields may get
+/// The sample `name` is what is written now, `now`. What sins writes in lines of fields may get
 /// more fields at the end of a line, so that much may be more than the sample has.
 fn written(of: &str, name: &str, now: &str) {
-    if std::env::var_os("SRS_WRITE").is_some() {
+    if std::env::var_os("SINS_WRITE").is_some() {
         std::fs::create_dir_all(path(of, "")).unwrap();
         std::fs::write(path(of, name), now).unwrap();
     }
@@ -66,7 +66,7 @@ fn bytes(hex: &str) -> Vec<u8> {
     (0..hex.len() / 2).map(|n| u8::from_str_radix(&hex[n * 2..n * 2 + 2], 16).unwrap()).collect()
 }
 
-const SDK: &str = "srs-plugin";
+const SDK: &str = "sins-plugin";
 
 #[test]
 fn what_a_plugin_says_of_itself_is_read_as_the_sample_has_it() {
@@ -74,7 +74,7 @@ fn what_a_plugin_says_of_itself_is_read_as_the_sample_has_it() {
     assert_eq!(read.unknown, Vec::<String>::new());
     assert_eq!((read.name.as_str(), read.version.as_str()), ("example", "1.2.0"));
     assert_eq!(read.update_url, "https://example.com/update.json");
-    assert_eq!((read.min_srs.as_str(), read.resident), ("1.0.0", true));
+    assert_eq!((read.min_sins.as_str(), read.resident), ("1.0.0", true));
     assert_eq!(read.provides.join(" "), "example raw.*");
     assert_eq!((read.uses.join(" "), read.category.order), ("nfc mux.nfc".into(), 30));
     let texts: Vec<(&str, &str)> =
@@ -104,7 +104,7 @@ fn what_a_plugin_says_of_itself_is_read_as_the_sample_has_it() {
     };
     assert_eq!(said(0), ["en: Example / Shows \"how\".\nIn two lines."]);
     assert_eq!(said(1), ["en: Port / Where it is.", "zh: 端口 / 在哪里。"]);
-    use srs_plugin::settings::Level;
+    use sins_plugin::settings::Level;
     let (count, token) = (&settings[2], &settings[3]);
     assert_eq!((count.range, count.level, count.secret), ((1, 8), Level::Advanced, false));
     assert_eq!((token.level, token.secret), (Level::Hidden, true));
@@ -162,7 +162,7 @@ fn what_a_plugin_says_of_devices_is_read_as_the_samples_have_it() {
         RefTransform::IntConvert { offset: 5, invert: false },
     ];
     assert_eq!(read, want);
-    // And srs says them of a reference as the plugin said them.
+    // And sins says them of a reference as the plugin said them.
     let said: Vec<String> = read.iter().map(write_transform).collect();
     assert_eq!(said, transforms.lines().collect::<Vec<_>>());
 }
@@ -171,9 +171,9 @@ unsafe extern "C" fn to_vec(user_data: *mut c_void, data: *const u8, len: usize)
     (*user_data.cast::<Vec<u8>>()).extend_from_slice(std::slice::from_raw_parts(data, len));
 }
 
-/// What srs says of the bus, as plugins read it: for a bus with all that there is to say.
+/// What sins says of the bus, as plugins read it: for a bus with all that there is to say.
 #[test]
-fn what_srs_says_of_the_bus_is_written_as_the_sample_has_it() {
+fn what_sins_says_of_the_bus_is_written_as_the_sample_has_it() {
     let t = TestBus::new("");
     let (_, raw) = t.plugin_with("raw", &["raw"], &[]);
     let service = raw.provide("raw").unwrap();
@@ -184,7 +184,7 @@ fn what_srs_says_of_the_bus_is_written_as_the_sample_has_it() {
 
     let (_, game) = t.plugin_with("game", &["game"], &["raw"]);
     let buttons = game.provide("game").unwrap();
-    let pairs = vec![srs_plugin::BitMap { src_bit: 0, dst_bit: 2 }];
+    let pairs = vec![sins_plugin::BitMap { src_bit: 0, dst_bit: 2 }];
     let bits = Said::BitRemap { src_len: 1, dst_len: 1, pairs };
     let button = Control::button().group("1P").text("en", "Button 1", "Main");
     let target = game.service("raw").unwrap();
@@ -195,7 +195,7 @@ fn what_srs_says_of_the_bus_is_written_as_the_sample_has_it() {
     key.set(&[1]);
     let used = user.service("raw").unwrap();
     let _heard = used.state("switch.0.2").unwrap().subscribe(|_| {}).unwrap();
-    used.hook("poll").unwrap().attach(|_| srs_plugin::Flow::Continue).unwrap();
+    used.hook("poll").unwrap().attach(|_| sins_plugin::Flow::Continue).unwrap();
     drop(pin);
 
     let said = |what: &str| {
@@ -210,9 +210,9 @@ fn what_srs_says_of_the_bus_is_written_as_the_sample_has_it() {
 }
 
 #[test]
-fn what_srs_hands_a_plugin_is_written_as_the_samples_have_it() {
+fn what_sins_hands_a_plugin_is_written_as_the_samples_have_it() {
     let exports = vec!["aime_io_init".to_string(), "aime_io_nfc_poll".to_string()];
-    let file = Unknown::for_test(r"C:\game\srs_plugins\old io.dll", exports);
+    let file = Unknown::for_test(r"C:\game\sins\plugins\old io.dll", exports);
     written(SDK, "loader-file.txt", &format!("{}\n", file.asked()));
 
     let list = vec![
@@ -278,10 +278,10 @@ fn the_numbers_of_the_bus_are_those_of_plugins() {
     assert!(merges.iter().all(|(bus, plugins)| *bus as u32 == *plugins));
 }
 
-/// What plugins say to each other of the hardware of SEGA, with what `srs-sega` has for it.
+/// What plugins say to each other of the hardware of SEGA, with what `sins-sega` has for it.
 #[test]
 fn what_plugins_say_of_cards_and_servers_is_as_the_samples_have_it() {
-    const SEGA: &str = "srs-sega";
+    const SEGA: &str = "sins-sega";
     let mut sector0 = [0u8; 64];
     sector0[..4].copy_from_slice(&[1, 2, 3, 4]);
     sector0[63] = 0xff;

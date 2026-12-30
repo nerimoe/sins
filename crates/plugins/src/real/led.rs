@@ -6,7 +6,7 @@
 //! after, and what the game says to its board is not what is said to the real one:
 //!
 //! - The plugin looks for each board by a clock of its own, whatever the game does, so a board
-//!   may come and go while srs runs.
+//!   may come and go while sins runs.
 //! - A board that comes is told how to behave by the plugin, and brought to what the emulated
 //!   board shows then, which the states of that board say ([`Boards::STATES`]). A game sets some of it
 //!   once as it starts, such as how bright the lights of maimai are, so what the game has sent
@@ -28,11 +28,11 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use srs_plugin::command::{HasCommands, Mux};
-use srs_plugin::device::{Real, Transport};
-use srs_plugin::settings::{Config, Setting, Settings};
-use srs_plugin::{Ctx, Import, Interface, Plugin, Registrar, Result};
-use srs_sega::{Led15070, Led15093};
+use sins_plugin::command::{HasCommands, Mux};
+use sins_plugin::device::{Real, Transport};
+use sins_plugin::settings::{Config, Setting, Settings};
+use sins_plugin::{Ctx, Import, Interface, Plugin, Registrar, Result};
+use sins_sega::{Led15070, Led15093};
 use windows_sys::Win32::Devices::Communication::{
     SetCommState, SetCommTimeouts, COMMTIMEOUTS, DCB,
 };
@@ -44,11 +44,11 @@ use windows_sys::Win32::Storage::FileSystem::{CreateFileW, ReadFile, WriteFile, 
 use crate::frame::{led15070, led15093};
 
 pub fn register_15070(reg: &mut Registrar<'_>) {
-    srs_plugin::plugin::register::<RealLed<Boards15070>>(reg);
+    sins_plugin::plugin::register::<RealLed<Boards15070>>(reg);
 }
 
 pub fn register_15093(reg: &mut Registrar<'_>) {
-    srs_plugin::plugin::register::<RealLed<Boards15093>>(reg);
+    sins_plugin::plugin::register::<RealLed<Boards15093>>(reg);
 }
 
 /// How long a board has to say what it is.
@@ -477,7 +477,7 @@ struct RealLed<B>(PhantomData<fn() -> B>);
 
 impl<B: Boards> Plugin for RealLed<B> {
     const NAME: &'static str = B::NAME;
-    const CATEGORY: srs_plugin::Category = srs_sega::category::LIGHTS;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::LIGHTS;
     type Config = About<B>;
     type Uses = (Mux<B::Device>, Real, B::Device);
 

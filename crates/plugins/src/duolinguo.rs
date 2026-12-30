@@ -1,11 +1,11 @@
 //! Built-in `duolinguo`: finds duolinguo, a mod for CHUNITHM that segatools users inject with the
-//! game, in the plugins folder, and has `launch` load it into the game. It is not loaded into srs,
+//! game, in the plugins folder, and has `launch` load it into the game. It is not loaded into sins,
 //! and is used only with that game (while its service, `chusan`, is there).
 //!
 //! It is known by its name, which its builds have in them, whatever the file is called, and by
 //! having no exports, as it does all it does when it is loaded.
 
-use srs_plugin::Registrar;
+use sins_plugin::Registrar;
 
 /// What every build of it has in it, in any case of letters: in what it says, and where it was
 /// built.
@@ -20,7 +20,7 @@ fn is_duolinguo(path: &std::path::Path, exports: &[String]) -> bool {
 }
 
 pub fn register(reg: &mut Registrar<'_>) {
-    reg.name("duolinguo").category(&srs_sega::category::SRS);
+    reg.name("duolinguo").category(&sins_sega::category::SINS);
     reg.on_init(|ctx| {
         ctx.add_loader(|file, reg| {
             if !is_duolinguo(file.path(), &file.exports()) {
@@ -48,7 +48,7 @@ mod tests {
 
     #[test]
     fn known_by_what_it_says_and_nothing_else() {
-        let dir = std::env::temp_dir().join(format!("srs_duolinguo_{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sins_duolinguo_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let (mod_dll, other) = (dir.join("anything.dll"), dir.join("other.dll"));
         std::fs::write(&mod_dll, b"MZ...\\repos\\Duolinguo\\Release\\x.pdb...").unwrap();

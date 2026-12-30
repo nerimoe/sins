@@ -1,7 +1,7 @@
-//! Built-in `page.about`: the page of `webui` that says which srs this is, and with which plugins.
+//! Built-in `page.about`: the page of `webui` that says which sins this is, and with which plugins.
 
-use srs_plugin::web::{Http, Page, WebUi};
-use srs_plugin::{Ctx, Plugin, Result, State};
+use sins_plugin::web::{Http, Page, WebUi};
+use sins_plugin::{Ctx, Plugin, Result, State};
 
 pub struct About {
     _page: State,
@@ -9,7 +9,7 @@ pub struct About {
 
 impl Plugin for About {
     const NAME: &'static str = "page.about";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::SRS;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::SINS;
     type Config = ();
     type Uses = (Http, WebUi);
 

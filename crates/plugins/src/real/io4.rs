@@ -7,24 +7,24 @@
 //! says can be told apart from the rest (see `Ignore` of the bus). What the game sets on its
 //! board, such as the lights, goes on to the real one.
 //!
-//! The board may come and go while srs runs. It is a source only while it is there, so what it
+//! The board may come and go while sins runs. It is a source only while it is there, so what it
 //! pressed is let go of when it goes.
 //!
 //! Not to be mixed up with `io4 = false` in `[devices]`, which has the game talk to the real
-//! board itself, without srs in between.
+//! board itself, without sins in between.
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use srs_plugin::device::Real;
-use srs_plugin::{config, Ctx, Plugin, Registrar, Result, State};
-use srs_sega::{Adc, Button, Io4};
+use sins_plugin::device::Real;
+use sins_plugin::{config, Ctx, Plugin, Registrar, Result, State};
+use sins_sega::{Adc, Button, Io4};
 
 use super::hid::{self, Hid};
 
 pub fn register(reg: &mut Registrar<'_>) {
-    srs_plugin::plugin::register::<RealIo4>(reg);
+    sins_plugin::plugin::register::<RealIo4>(reg);
 }
 
 const VID: u16 = 0x0CA3;
@@ -233,7 +233,7 @@ pub struct RealIo4;
 
 impl Plugin for RealIo4 {
     const NAME: &'static str = "real.io4";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::INPUT;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::INPUT;
     type Config = Settings;
     type Uses = (Io4, Real);
 

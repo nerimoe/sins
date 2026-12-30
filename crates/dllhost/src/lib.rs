@@ -48,9 +48,9 @@ pub trait Dll: Send + Sync {
     fn on_callback(&self, handler: Handler);
 }
 
-/// Loads `path`, here or in a process of its own (for srs.exe, which is x64). `exports` are its functions, which a host does
+/// Loads `path`, here or in a process of its own (for sins.exe, which is x64). `exports` are its functions, which a host does
 /// not need to be asked about; `x86_hook` is the
-/// x86 hook of srs, which hosts x86 DLLs.
+/// x86 hook of sins, which hosts x86 DLLs.
 #[cfg(target_pointer_width = "64")]
 pub fn open(
     path: &Path,

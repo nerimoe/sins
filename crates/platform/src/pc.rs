@@ -1,5 +1,5 @@
 //! What the PC says of itself to the game, and what the game may do to it, as plugins have it (the
-//! state `pc` of `srs`). Nothing is different without them.
+//! state `pc` of `sins`). Nothing is different without them.
 
 use std::ffi::c_void;
 use std::ptr;

@@ -1,8 +1,8 @@
 //! Built-in `pcbid` plugin: the serial number of the board of the cabinet, which games find as the
-//! name of the computer (`Srs::set_pc`).
+//! name of the computer (`Sins::set_pc`).
 
-use srs_plugin::srs::Pc;
-use srs_plugin::{config, Ctx, Error, Plugin, Result, Srs, Update};
+use sins_plugin::sins::Pc;
+use sins_plugin::{config, Ctx, Error, Plugin, Result, Sins, Update};
 
 config! {
     #[name(en = "Board", zh = "主板", ja = "基板")]
@@ -38,17 +38,17 @@ impl Settings {
     }
 }
 
-pub struct Pcbid(Srs);
+pub struct Pcbid(Sins);
 
 impl Plugin for Pcbid {
     const NAME: &'static str = "pcbid";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::CABINET;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::CABINET;
     type Config = Settings;
-    type Uses = Srs;
+    type Uses = Sins;
 
-    fn start(_ctx: Ctx, settings: Settings, srs: Srs) -> Result<Self> {
-        srs.set_pc(&settings.pc()?)?;
-        Ok(Self(srs))
+    fn start(_ctx: Ctx, settings: Settings, sins: Sins) -> Result<Self> {
+        sins.set_pc(&settings.pc()?)?;
+        Ok(Self(sins))
     }
 
     /// The game has learned it as it started; the next one learns this.

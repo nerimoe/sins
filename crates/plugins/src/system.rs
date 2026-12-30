@@ -1,15 +1,15 @@
 //! Built-in `system` plugin: the settings that the board of a cabinet keeps, which the game reads
 //! from `sysfile.dat` on the drive of the system files: free play, and the DIP switches as plugins
-//! have set them (`Srs::dipsw`). It writes them there when a game connects, before the game reads
-//! them. Where the file is follows from the state `paths` of `srs`.
+//! have set them (`Sins::dipsw`). It writes them there when a game connects, before the game reads
+//! them. Where the file is follows from the state `paths` of `sins`.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
-use srs_plugin::{config, Ctx, Plugin, Result, Srs, Update};
+use sins_plugin::{config, Ctx, Plugin, Result, Sins, Update};
 use winhook::path::{parse_line, redirect};
 
-use srs_plugin::icf::crc32;
+use sins_plugin::icf::crc32;
 
 /// On a cabinet.
 const FILE: &str = r"E:\sysfile.dat";
@@ -53,7 +53,7 @@ fn set(data: &mut [u8], block: usize, at: usize, value: u8) {
     }
 }
 
-/// Where `lines`, which are those of `paths` of `srs`, lead `path`: by the longest start of it.
+/// Where `lines`, which are those of `paths` of `sins`, lead `path`: by the longest start of it.
 fn find(lines: &str, path: &str) -> Option<PathBuf> {
     let mut rules: Vec<_> = lines.lines().filter_map(|line| parse_line(line).ok()).collect();
     rules.sort_by_key(|(from, _)| std::cmp::Reverse(from.len()));
@@ -88,15 +88,15 @@ pub struct System {
 
 impl Plugin for System {
     const NAME: &'static str = "system";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::CABINET;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::CABINET;
     type Config = Settings;
-    type Uses = Srs;
+    type Uses = Sins;
 
-    fn start(ctx: Ctx, settings: Settings, srs: Srs) -> Result<Self> {
+    fn start(ctx: Ctx, settings: Settings, sins: Sins) -> Result<Self> {
         let freeplay = Arc::new(Mutex::new(settings.freeplay));
-        let (wanted, paths) = (freeplay.clone(), srs.state("paths")?);
-        let switches = (1..=8).map(|n| srs.dipsw(n)).collect::<Result<Vec<_>>>()?;
-        srs.on_handshake(move || {
+        let (wanted, paths) = (freeplay.clone(), sins.state("paths")?);
+        let switches = (1..=8).map(|n| sins.dipsw(n)).collect::<Result<Vec<_>>>()?;
+        sins.on_handshake(move || {
             let lines = paths.value(|v| String::from_utf8_lossy(v.unwrap_or(&[])).into_owned());
             // Without that drive, the game is at a real one.
             let Some(path) = find(&lines, FILE) else { return };
@@ -136,7 +136,7 @@ mod tests {
 
     #[test]
     fn both_copies_of_both_blocks_change_and_nothing_else() {
-        let dir = std::env::temp_dir().join(format!("srs-system-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sins-system-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("sysfile.dat");
         assert!(write(&path, true, 1).unwrap_err().contains("not there yet"));

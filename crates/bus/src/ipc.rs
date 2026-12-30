@@ -1,4 +1,4 @@
-//! Cross-process transport between devices in game processes and the bus in `srs.exe`.
+//! Cross-process transport between devices in game processes and the bus in `sins.exe`.
 //!
 //! Each device in each game process gets its own message-mode named pipe and server thread, so
 //! commands of one device stay in order and a stuck handler never delays other devices. All wire
@@ -177,7 +177,7 @@ impl MirrorSlotShm {
     }
 
     /// Waits while the answer is pending, at most [`MIRROR_PENDING_WAIT`] and never past the time
-    /// `srs.exe` gave. Returns whether it waited, so the caller reads the slot again.
+    /// `sins.exe` gave. Returns whether it waited, so the caller reads the slot again.
     fn wait_pending(&self, freq: i64) -> bool {
         let until = self.pending_until.load(Ordering::Acquire);
         if until == 0 {
@@ -420,7 +420,7 @@ impl Drop for MappedMirror {
 impl MappedMirror {
     fn create(sec: &UserSecurity) -> Result<(String, Self), String> {
         let hex = random_hex()?;
-        let name = format!(r"Local\srs-snap-{}-{hex}", std::process::id());
+        let name = format!(r"Local\sins-snap-{}-{hex}", std::process::id());
         let name_w = to_wide(&name);
         let sa = sec.attributes();
         let size = std::mem::size_of::<MirrorShm>() as u32;
@@ -494,7 +494,7 @@ const MSG_RAW_WRITE_BEHIND: u8 = wire::WRITE_BEHIND;
 // Flags in `OP_HELLO` device entries.
 pub const DEV_FLAG_CLAIMED: u8 = 1 << 0;
 
-/// Info about a device registered on `srs.exe`, learned during the initial handshake.
+/// Info about a device registered on `sins.exe`, learned during the initial handshake.
 #[derive(Debug, Clone)]
 pub struct DeviceSummary {
     pub id: String,
@@ -502,7 +502,7 @@ pub struct DeviceSummary {
     pub transport: Transport,
 }
 
-/// What `srs.exe` does when a hook connects.
+/// What `sins.exe` does when a hook connects.
 #[derive(Clone)]
 pub struct Handshake {
     /// Before the hook learns its devices, so that they are complete.
@@ -645,7 +645,7 @@ fn random_hex() -> Result<String, String> {
 }
 
 fn random_pipe_name() -> Result<String, String> {
-    Ok(format!(r"\\.\pipe\srs-{}-{}", std::process::id(), random_hex()?))
+    Ok(format!(r"\\.\pipe\sins-{}-{}", std::process::id(), random_hex()?))
 }
 
 fn create_pipe_instance(
@@ -803,7 +803,7 @@ fn le_i32(b: &[u8], at: usize) -> Option<i32> {
 }
 
 // ============================================================================
-// Server (runs in srs.exe)
+// Server (runs in sins.exe)
 // ============================================================================
 
 /// Serves the bus to any number of connected game processes.
@@ -1022,7 +1022,7 @@ fn decode_used_keys(mut data: &[u8]) -> Option<Vec<String>> {
 }
 
 /// How long the game may have to wait while a device changes hands. Games give up after 2 seconds.
-/// The same as `srs_plugin::mux::TIMEOUT`, which is about plugins behind a device.
+/// The same as `sins_plugin::mux::TIMEOUT`, which is about plugins behind a device.
 const HANDOVER_TIMEOUT: Duration = Duration::from_millis(1500);
 
 /// Who answers for a device: the plugin that has its hook. The game keeps the device open while
@@ -1253,7 +1253,7 @@ impl ClientMirror {
         self.state.lock().unwrap().open = true;
     }
 
-    /// A game write is on its way to srs: nothing may be read from the mirrors until it is done.
+    /// A game write is on its way to sins: nothing may be read from the mirrors until it is done.
     fn begin_write(&self) {
         let mut st = self.state.lock().unwrap();
         st.in_write = true;
@@ -1316,7 +1316,7 @@ impl MirrorSink for ClientMirror {
     }
 }
 
-/// Server-wide low-frequency heartbeat keeping unchanged mirrors from timing out while `srs`
+/// Server-wide low-frequency heartbeat keeping unchanged mirrors from timing out while `sins`
 /// is healthy. It also drains the event rings, and hands what it finds to the claiming plugins'
 /// own threads: it never runs plugin code, so a plugin that blocks stops no heartbeat.
 struct MirrorHub {
@@ -1477,7 +1477,7 @@ fn serve_device(pipe: PipeHandle, bus: &'static Bus, id: &str, cs: Option<Arc<Cl
 // Client (runs in the hook DLL inside each game process)
 // ============================================================================
 
-/// Connection to `srs.exe`, used during hook startup to query devices and open device channels.
+/// Connection to `sins.exe`, used during hook startup to query devices and open device channels.
 pub struct Client {
     pipe_name_w: Vec<u16>,
     control: PipeHandle,
@@ -1500,14 +1500,14 @@ impl Client {
         &self.devices
     }
 
-    /// The settings as `srs.exe` sees them, so a replaced `config` service counts here, too.
+    /// The settings as `sins.exe` sees them, so a replaced `config` service counts here, too.
     pub fn config(&self) -> Result<Vec<u8>, String> {
         let reply = transact_message(self.control.0, &[OP_CONFIG])
             .map_err(|e| format!("cannot get the settings: Win32 error {e}"))?;
         Ok(reply.as_slice().get(1..).unwrap_or_default().to_vec())
     }
 
-    /// Tells `srs.exe` which config keys the hook read, so unused-setting warnings cover both sides.
+    /// Tells `sins.exe` which config keys the hook read, so unused-setting warnings cover both sides.
     pub fn report_used_keys(&self, keys: &[String]) -> Result<(), String> {
         let mut req = Vec::with_capacity(5 + keys.len() * 24);
         req.push(OP_USED_KEYS);
@@ -1522,7 +1522,7 @@ impl Client {
         Ok(())
     }
 
-    /// Tells `srs.exe` that this process has written to the file at `path`, one of those that it
+    /// Tells `sins.exe` that this process has written to the file at `path`, one of those that it
     /// was told to watch.
     pub fn report_written(&self, path: &str) -> Result<(), String> {
         let req = [&[OP_WRITTEN], path.as_bytes()].concat();
@@ -1545,7 +1545,7 @@ impl Client {
             .map_err(|e| format!("attaching device '{id}' failed: Win32 error {e}"))?;
         let rep = reply.as_slice();
         if rep.len() < 2 || rep[0] == 0 {
-            return Err(format!("device '{id}' is not registered in srs.exe"));
+            return Err(format!("device '{id}' is not registered in sins.exe"));
         }
         let shm = if rep.len() >= 4 {
             le_u16(rep, 2)
@@ -1622,7 +1622,7 @@ struct RemoteRaw {
     write_behind: Option<WriteBehind>,
 }
 
-/// The thread that hands the game's writes on to srs after the game got their acknowledgement.
+/// The thread that hands the game's writes on to sins after the game got their acknowledgement.
 /// It starts with the device's connection: a thread started under load takes tens of ms to run its
 /// first instruction, and the first writes of the game would wait for that.
 struct WriteBehind {
@@ -1637,8 +1637,8 @@ impl WriteBehind {
         let pipe = Arc::clone(pipe);
         let pending = Arc::new(AtomicUsize::new(0));
         let done = pending.clone();
-        let spawned = std::thread::Builder::new().name("srs-wb".into()).spawn(move || {
-            // It carries the game's writes to srs.
+        let spawned = std::thread::Builder::new().name("sins-wb".into()).spawn(move || {
+            // It carries the game's writes to sins.
             crate::plugin::raise_for_game();
             for job in rx {
                 match job {
@@ -1896,7 +1896,7 @@ mod tests {
         assert_eq!(counting::count(), before);
 
         // Pending until long after: waits for [`MIRROR_PENDING_WAIT`], no longer, then takes what
-        // is there, so a dead srs.exe costs a read no more than that.
+        // is there, so a dead sins.exe costs a read no more than that.
         let ticks = |d: Duration| (qpc_freq() as u128 * d.as_nanos() / 1_000_000_000) as i64;
         shm.slots[0]
             .pending_until
@@ -1911,7 +1911,7 @@ mod tests {
         let took: Vec<Duration> = (0..50).map(|_| read(&mut out).1).collect();
         assert!(took.iter().any(|took| *took < Duration::from_millis(50)), "{took:?}");
 
-        // A time given by srs.exe that has passed means no wait.
+        // A time given by sins.exe that has passed means no wait.
         shm.slots[0].pending_until.store(qpc_now() - 1, Ordering::Release);
         let took: Vec<Duration> = (0..50).map(|_| read(&mut out).1).collect();
         assert!(took.iter().any(|took| *took < MIRROR_PENDING_WAIT), "{took:?}");
@@ -2197,7 +2197,7 @@ mod tests {
     }
 
     /// A bus whose plugin `frame` claims device `dev` with `raw` and mirrors its state `answer`,
-    /// set to `[1, 2, 3]`, and a game process attached to the device: srs's end of its mirror
+    /// set to `[1, 2, 3]`, and a game process attached to the device: sins's end of its mirror
     /// page, registered with the device as a sink, and the game's end.
     struct Attached {
         bus: Bus,
@@ -2243,7 +2243,7 @@ mod tests {
             self.game.shm().slots[0].pending_until.load(Ordering::Acquire) != 0
         }
 
-        /// What `serve_device` does around a game write that srs answers itself.
+        /// What `serve_device` does around a game write that sins answers itself.
         fn write(&self, during: impl FnOnce()) {
             self.cs.drain();
             self.cs.begin_write();
@@ -2260,7 +2260,7 @@ mod tests {
         let dev = attached("dev", Arc::new(Quiet));
         assert_eq!(dev.read().as_deref(), Some(&[1, 2, 3][..]));
         dev.cs.begin_write();
-        assert_eq!(dev.read(), None, "srs answers reads while the write is on its way");
+        assert_eq!(dev.read(), None, "sins answers reads while the write is on its way");
         dev.device.sync_sink(&*dev.cs, || dev.cs.end_write());
         assert_eq!(dev.read().as_deref(), Some(&[1, 2, 3][..]));
     }
@@ -2377,7 +2377,7 @@ mod tests {
     }
 
     /// What the game read by itself is told to whoever made the answer that it read, with the
-    /// name of that answer, whoever has the device by the time srs hears of the read. Of a read
+    /// name of that answer, whoever has the device by the time sins hears of the read. Of a read
     /// whose answer is no more, nobody is told.
     #[test]
     fn what_the_game_read_by_itself_is_told_to_whoever_made_that_answer() {
@@ -2391,7 +2391,7 @@ mod tests {
         };
         let told = |of: &mpsc::Receiver<String>| of.try_iter().collect::<Vec<_>>();
 
-        // Another plugin takes the device before srs hears of the read, with an answer of its
+        // Another plugin takes the device before sins hears of the read, with an answer of its
         // own where that of the first one was.
         assert_eq!(read(), Some(3));
         let (others, other_saw) = mpsc::channel();
@@ -2408,7 +2408,7 @@ mod tests {
         other.flush();
         assert_eq!((told(&saw), told(&other_saw)), (vec!["a".to_string()], vec!["b".to_string()]));
 
-        // The first one has the device again, and takes its answer back before srs hears that
+        // The first one has the device again, and takes its answer back before sins hears that
         // the game has read it: there is nobody to tell.
         assert!(dev.bus.remove_plugin(&other));
         assert_eq!(read(), Some(3));

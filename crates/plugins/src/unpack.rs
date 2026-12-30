@@ -3,7 +3,7 @@
 //! A game comes with its programs packed: a small loader in place of the program, which unpacks
 //! the rest when the program starts, after it has looked for debuggers and for drivers of the
 //! cabinet. What is in the file is enough to unpack it, which Senbei does (`third_party/senbei`),
-//! and srs unpacks such a program itself when it starts it: `launch` puts what it unpacks to
+//! and sins unpacks such a program itself when it starts it: `launch` puts what it unpacks to
 //! into the new process before the process runs, so that none of the loader ever does, and the
 //! file of the game stays as it is. A program that is not packed is itself.
 //!

@@ -15,7 +15,7 @@ use windows_sys::Win32::System::Threading::{
     CreateEventW, OpenEventW, SetEvent, WaitForSingleObject, EVENT_MODIFY_STATE,
 };
 
-pub const SHM_ENV: &str = "SRS_BENCH_SHM";
+pub const SHM_ENV: &str = "SINS_BENCH_SHM";
 pub const SHM_MAGIC: u64 = 0x5352_5342_454E_4348;
 pub const LED_SLOTS: usize = 256;
 pub const LED_MAGIC_BYTE: u8 = 0xA5;
@@ -594,7 +594,7 @@ pub fn set_bench_io_priority(priority: i32) {
 
 /// Runs the calling thread of the bench at a raised priority. The bench's threads stand for the
 /// game's I/O threads; with `--load`, a reader at normal priority would measure how the load
-/// starves the reader itself, not how quickly srs or segatools answer it.
+/// starves the reader itself, not how quickly sins or segatools answer it.
 pub fn bench_io_thread() {
     set_thread_priority(IO_PRIORITY.load(Ordering::Relaxed) as i32);
 }

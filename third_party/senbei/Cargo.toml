@@ -1,4 +1,4 @@
-# The crates of Senbei that srs uses, as a workspace of their own: see README.md here.
+# The crates of Senbei that sins uses, as a workspace of their own: see README.md here.
 [workspace]
 members = ["senbei-crypto", "senbei-elf", "senbei-engine", "senbei-i18n", "senbei-pe"]
 resolver = "2"

@@ -31,7 +31,7 @@ impl Reader<'_> {
     }
 
     /// Where the sections are, how many, and where the directories are. `Err` for a file of a
-    /// machine that srs does not know.
+    /// machine that sins does not know.
     fn layout(&self) -> Option<Result<Layout, ()>> {
         let pe = self.u32(0x3C)?;
         if self.0.get(..2)? != b"MZ" || self.u32(pe)? != 0x4550 {

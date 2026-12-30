@@ -11,7 +11,7 @@
 //! [devices]
 //! declare = ["led_left led15093.0 serial 22 115200"]
 //!
-//! [srs]
+//! [sins]
 //! dipsw.1 = false
 //! ```
 //!
@@ -21,11 +21,11 @@
 
 use std::collections::BTreeMap;
 
-use srs_plugin::Registrar;
+use sins_plugin::Registrar;
 use winhook::toml::{TomlDoc, TomlValue};
 
 pub fn register(reg: &mut Registrar<'_>) {
-    reg.name("data").category(&srs_sega::category::SRS);
+    reg.name("data").category(&sins_sega::category::SINS);
     reg.on_init(|ctx| {
         ctx.add_loader(|file, reg| {
             let is_toml = file.path().extension().is_some_and(|e| e.eq_ignore_ascii_case("toml"));
@@ -129,15 +129,15 @@ mod tests {
         let data = Data::of(&TomlDoc::parse(
             "uses = ['chusan']\n\
              [devices]\ndeclare = ['a serial 1 115200', 'b off']\n\
-             [srs]\ndipsw.1 = false\n\"dipsw.2\" = true\n\
+             [sins]\ndipsw.1 = false\n\"dipsw.2\" = true\n\
              [io4]\nactive_low = [0x00, 0x38, 0, 56]\n\
              [launch]\ngame = 'bin\\x.exe'\nbad = 300\n",
         ));
         assert_eq!(data.uses, ["chusan"]);
         let state = |key: &str| data.states.get(key).cloned();
         assert_eq!(state("devices.declare").unwrap(), b"a serial 1 115200\nb off");
-        assert_eq!(state("srs.dipsw.1").unwrap(), [0]);
-        assert_eq!(state("srs.dipsw.2").unwrap(), [1]);
+        assert_eq!(state("sins.dipsw.1").unwrap(), [0]);
+        assert_eq!(state("sins.dipsw.2").unwrap(), [1]);
         assert_eq!(state("io4.active_low").unwrap(), [0, 0x38, 0, 0x38]);
         assert_eq!(state("launch.game").unwrap(), br"bin\x.exe");
         assert_eq!(

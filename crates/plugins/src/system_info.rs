@@ -1,10 +1,10 @@
 //! Built-in `system_info` plugin: what the system of a cabinet says about itself, which games
-//! expect to find in the registry. It has no settings; it makes the values up through `srs`
-//! (`Srs::set_registry`), as any plugin could. Without it, a game may stop with an error, as it
+//! expect to find in the registry. It has no settings; it makes the values up through `sins`
+//! (`Sins::set_registry`), as any plugin could. Without it, a game may stop with an error, as it
 //! does not find what it expects.
 
-use srs_plugin::srs::{RegValue, Srs};
-use srs_plugin::{Ctx, Plugin, Result};
+use sins_plugin::sins::{RegValue, Sins};
+use sins_plugin::{Ctx, Plugin, Result};
 
 const ROOT: &str = r"HKLM\SYSTEM\SEGA\SystemProperty";
 
@@ -27,24 +27,24 @@ fn values(platform_id: &str) -> Vec<(String, &'static str, RegValue)> {
     values.into_iter().map(|(sub, name, value)| (key(sub), name, value)).collect()
 }
 
-fn tell(srs: &Srs) -> Result<()> {
-    let values = values(&srs.platform_id()?);
+fn tell(sins: &Sins) -> Result<()> {
+    let values = values(&sins.platform_id()?);
     let values: Vec<_> = values.iter().map(|(k, n, v)| (k.as_str(), *n, v.clone())).collect();
-    srs.set_registry(&values)
+    sins.set_registry(&values)
 }
 
 pub struct SystemInfo;
 
 impl Plugin for SystemInfo {
     const NAME: &'static str = "system_info";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::CABINET;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::CABINET;
     type Config = ();
-    type Uses = Srs;
+    type Uses = Sins;
 
-    fn start(_ctx: Ctx, (): (), srs: Srs) -> Result<Self> {
-        let again = srs;
-        srs.interface.state("platform_id")?.subscribe(move |_| _ = tell(&again))?;
-        tell(&srs)?;
+    fn start(_ctx: Ctx, (): (), sins: Sins) -> Result<Self> {
+        let again = sins;
+        sins.interface.state("platform_id")?.subscribe(move |_| _ = tell(&again))?;
+        tell(&sins)?;
         Ok(Self)
     }
 }

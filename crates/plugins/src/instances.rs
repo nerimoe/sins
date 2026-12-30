@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
 use bus::{Plugin, PluginOrder};
-use srs_plugin::abi::InitFn;
+use sins_plugin::abi::InitFn;
 use windows_sys::Win32::Foundation::S_FALSE;
 use winhook::dprintf;
 use winhook::toml::TomlValue;
@@ -37,10 +37,10 @@ pub struct Spec {
     pub copy_of: Option<String>,
     pub settings: Arc<[Setting]>,
     pub version: String,
-    pub min_srs: String,
+    pub min_sins: String,
     pub provides: Vec<String>,
     pub uses: Vec<String>,
-    /// Cannot be stopped before srs ends.
+    /// Cannot be stopped before sins ends.
     pub resident: bool,
     /// Where its DLL gets new versions from: the URL of an update manifest, or empty.
     pub update_url: String,
@@ -69,7 +69,7 @@ pub struct Updatable {
     pub url: String,
     /// The DLL in the plugins folder, not the copy that runs.
     pub path: PathBuf,
-    /// srs does not load the DLL, as it is for another interface of srs: all of this is what it
+    /// sins does not load the DLL, as it is for another interface of sins: all of this is what it
     /// says in its file.
     pub unused: bool,
 }
@@ -121,7 +121,7 @@ pub struct Overview {
     /// plugin that runs and has none of the services open that it has declared by name: it is
     /// there for them, so it takes no part now, such as the plugin of a game that is not here.
     pub state: &'static str,
-    /// Why it does not run, if srs knows.
+    /// Why it does not run, if sins knows.
     pub why: Option<String>,
 }
 
@@ -349,7 +349,7 @@ pub struct Instances {
     unknown: Mutex<Vec<Unknown>>,
     /// Held while something starts or stops, as that happens one at a time.
     busy: Mutex<()>,
-    /// srs ends: everything has stopped, and nothing starts any more, whatever asks for it. Set
+    /// sins ends: everything has stopped, and nothing starts any more, whatever asks for it. Set
     /// with `busy` held.
     ended: AtomicBool,
     /// Told when there is something to settle, once [`watch`] runs.
@@ -375,9 +375,9 @@ impl Instances {
         self.unknown.lock().unwrap().extend(files);
     }
 
-    /// Files have come into the plugins folder while srs runs, or have changed while nothing
-    /// was made of them: the plugins that srs makes of them, and what loaders may know. They are
-    /// taken as those that were there when srs started.
+    /// Files have come into the plugins folder while sins runs, or have changed while nothing
+    /// was made of them: the plugins that sins makes of them, and what loaders may know. They are
+    /// taken as those that were there when sins started.
     pub fn arrive(&self, context: &'static Context, plugins: Vec<Spec>, unknown: Vec<Unknown>) {
         let came: Vec<PathBuf> = unknown.iter().map(|file| file.path().to_path_buf()).collect();
         self.add(plugins);
@@ -801,7 +801,7 @@ impl Instances {
         Offered::Left(Box::new(file))
     }
 
-    /// The file at `path`, of which plugins have been made, has changed: what srs or a loader
+    /// The file at `path`, of which plugins have been made, has changed: what sins or a loader
     /// makes of it now takes the place of what runs of the old one. `Err` says why nothing does,
     /// and then the old one goes on.
     pub fn changed(
@@ -955,7 +955,7 @@ impl Instances {
                 self.with(id, |u| (u.spec.clone(), u.state.clone(), u.live.clone()));
             match (loader::objection(context, &spec), state, live) {
                 (Some(why), State::Running, _) if spec.resident => {
-                    dprintf!("Plugins: {}: {why}, but that needs a restart of srs\n", spec.name);
+                    dprintf!("Plugins: {}: {why}, but that needs a restart of sins\n", spec.name);
                 }
                 (Some(why), state, _) => {
                     if state == State::Running {
@@ -973,7 +973,7 @@ impl Instances {
                         continue;
                     }
                     if spec.resident {
-                        dprintf!("Plugins: {}: new settings need a restart of srs\n", spec.name);
+                        dprintf!("Plugins: {}: new settings need a restart of sins\n", spec.name);
                         continue;
                     }
                     dprintf!("Plugins: {} starts again with new settings\n", spec.name);
@@ -1096,7 +1096,7 @@ impl Instances {
     }
 
     /// The settings that nothing uses, whether they are set or turned off (`TomlDoc::off`): no
-    /// plugin that srs has, running or not, has said anything about them, or the plugin whose
+    /// plugin that sins has, running or not, has said anything about them, or the plugin whose
     /// they are says that it has no use for them. What is turned off is in use again once a
     /// plugin names it, also while it runs.
     pub fn unused(&self, context: &Context) -> Vec<String> {
@@ -1211,7 +1211,7 @@ impl Instances {
         all
     }
 
-    /// Lets everything clean up before srs ends, for good: what plugins take back as they stop is
+    /// Lets everything clean up before sins ends, for good: what plugins take back as they stop is
     /// something to settle at any other time, and would have them start again. What plugins have said of their settings goes
     /// with them, which says nothing about the config: nobody is told (`describe_settings`).
     pub fn stop_all(&self, context: &'static Context) {
@@ -1287,7 +1287,7 @@ impl Instances {
 
     /// The file at `path` has changed, and `new` has been made of it: what runs of the old one
     /// stops, and the new one takes its place, with as many instances. `loader` is the unit that
-    /// the loader runs as which has made it, if it is not srs itself.
+    /// the loader runs as which has made it, if it is not sins itself.
     fn replace(&self, context: &'static Context, path: &Path, new: Spec, loader: Option<usize>) {
         let _busy = self.busy();
         let _changing = context.changing();
@@ -1300,7 +1300,7 @@ impl Instances {
         for id in ids {
             let (old, state) = self.with(id, |u| (u.spec.clone(), u.state.clone()));
             if old.resident && state == State::Running {
-                dprintf!("Plugins: {}: the new one needs a restart of srs\n", old.name);
+                dprintf!("Plugins: {}: the new one needs a restart of sins\n", old.name);
                 let source = new.source.clone();
                 self.with(id, |u| u.spec = Arc::new(Spec { source, ..(*old).clone() }));
                 continue;
@@ -1392,8 +1392,8 @@ fn follow(dir: PathBuf, mut changed: impl FnMut() -> bool + Send + 'static) {
     });
 }
 
-/// Follows changes of the config and of the plugins folder, which had `files` when srs looked at
-/// it, on threads of their own, as long as srs runs. Windows tells when files change.
+/// Follows changes of the config and of the plugins folder, which had `files` when sins looked at
+/// it, on threads of their own, as long as sins runs. Windows tells when files change.
 pub fn watch(context: &'static Context, path: PathBuf, folder: PathBuf, seen: loader::Seen) {
     let path = std::path::absolute(&path).unwrap_or(path);
     if let Some(dir) = path.parent().map(Path::to_path_buf) {
@@ -1446,7 +1446,7 @@ pub fn watch(context: &'static Context, path: PathBuf, folder: PathBuf, seen: lo
     });
     // Files of which plugins have been made, which may be replaced, and files that come into the
     // folder.
-    // Each as it was when srs looked at it, not as it is by now.
+    // Each as it was when sins looked at it, not as it is by now.
     let loader::Seen { files: mut known, mut useless } = seen;
     // Files that have changed, as they were a moment ago, while they may still be written.
     let mut written: BTreeMap<PathBuf, loader::Stamp> = BTreeMap::new();
@@ -1483,7 +1483,7 @@ pub fn watch(context: &'static Context, path: PathBuf, folder: PathBuf, seen: lo
                 dprintf!("Plugins: {name} has come\n");
                 count += 1;
             } else if loader::deferred(&file, now) {
-                dprintf!("Plugins: {name} has been replaced; it is used when srs starts again\n");
+                dprintf!("Plugins: {name} has been replaced; it is used when sins starts again\n");
                 continue;
             }
             let order = context.instances.forget(&file);
@@ -1515,7 +1515,7 @@ pub fn watch(context: &'static Context, path: PathBuf, folder: PathBuf, seen: lo
             }
             if loader::deferred(&source.path, now) {
                 let file = source.path.display();
-                dprintf!("Plugins: {file} has been replaced; it is used when srs starts again\n");
+                dprintf!("Plugins: {file} has been replaced; it is used when sins starts again\n");
                 context.instances.seen(&source.path, now);
                 continue;
             }
@@ -1538,9 +1538,9 @@ mod tests {
     use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
     use std::time::Duration;
 
-    use srs_plugin::command::{serve_mux, Commands, Dispatcher, Handlers, Request};
-    use srs_plugin::device::{RawDevice, Transport};
-    use srs_plugin::{config, Ctx, Flow, Interface, Registrar, Result, Update};
+    use sins_plugin::command::{serve_mux, Commands, Dispatcher, Handlers, Request};
+    use sins_plugin::device::{RawDevice, Transport};
+    use sins_plugin::{config, Ctx, Flow, Interface, Registrar, Result, Update};
 
     use super::*;
     use crate::host::test::TestBus;
@@ -1657,14 +1657,14 @@ mod tests {
     /// Each of the plugins that run for `game` is turned off and on again, which starts most of
     /// the others again each time: a test for each game, so that they run side by side.
     fn built_in_plugins_leave_nothing_behind_and_come_back(game: &str) {
-        let dir = format!("srs_instances_{}_{game}", std::process::id());
+        let dir = format!("sins_instances_{}_{game}", std::process::id());
         let dir = std::env::temp_dir().join(dir);
         std::fs::create_dir_all(dir.join("plugins")).unwrap();
         {
-            let config = dir.join("srs.toml");
+            let config = dir.join("sins.toml");
             // A port of its own: other tests have plugins listen as well, and http has to start.
             let text = format!(
-                "[srs]\nplugins = '{}'\n[srs.platform]\ngame = '{game}'\n[http]\nlisten = \
+                "[sins]\nplugins = '{}'\n[sins.platform]\ngame = '{game}'\n[http]\nlisten = \
                  '127.0.0.1:0'\n",
                 dir.join("plugins").display()
             );
@@ -1814,7 +1814,7 @@ mod tests {
         add(c, None, |reg| {
             reg.name("base").provides("svc");
             reg.on_init(|ctx| {
-                ctx.provide("svc")?.state("bye", srs_plugin::MergeMode::Highest).map(|_| ())
+                ctx.provide("svc")?.state("bye", sins_plugin::MergeMode::Highest).map(|_| ())
             });
         });
         for (name, uses) in [("middle", "svc"), ("top", "middle"), ("other", "svc")] {
@@ -1856,19 +1856,19 @@ mod tests {
         let (opened, is_open) = std::sync::mpsc::channel();
         let (go_on, waits) = std::sync::mpsc::channel::<()>();
         let waits = Arc::new(Mutex::new(waits));
-        let trigger: Arc<Mutex<Option<srs_plugin::State>>> = Arc::default();
+        let trigger: Arc<Mutex<Option<sins_plugin::State>>> = Arc::default();
         let kept = trigger.clone();
         add(c, None, |reg| {
             reg.name("base").provides("trigger").provides("svc");
             reg.on_init(move |ctx| {
-                let go = ctx.provide("trigger")?.state("go", srs_plugin::MergeMode::Event)?;
+                let go = ctx.provide("trigger")?.state("go", sins_plugin::MergeMode::Event)?;
                 let (opened, waits) = (opened.clone(), waits.clone());
                 // As a plugin does that opens a service for what it has heard: in one call.
                 go.subscribe(move |_| {
                     let svc = ctx.provide("svc").unwrap();
                     let _ = opened.send(());
                     let _ = waits.lock().unwrap().recv();
-                    let _ = svc.state("member", srs_plugin::MergeMode::Highest).unwrap();
+                    let _ = svc.state("member", sins_plugin::MergeMode::Highest).unwrap();
                 })?;
                 *kept.lock().unwrap() = Some(go);
                 Ok(())
@@ -1895,18 +1895,18 @@ mod tests {
     #[test]
     fn a_service_that_is_taken_back_and_opened_again_is_another_one_to_whoever_uses_it() {
         let c = context();
-        let trigger: Arc<Mutex<Option<srs_plugin::State>>> = Arc::default();
+        let trigger: Arc<Mutex<Option<sins_plugin::State>>> = Arc::default();
         let kept = trigger.clone();
         add(c, None, |reg| {
             reg.name("base").provides("trigger").provides("svc");
             reg.on_init(move |ctx| {
                 let open = move || {
                     let svc = ctx.provide("svc")?;
-                    let _member = svc.state("member", srs_plugin::MergeMode::Highest)?;
-                    Ok::<_, srs_plugin::Error>(svc)
+                    let _member = svc.state("member", sins_plugin::MergeMode::Highest)?;
+                    Ok::<_, sins_plugin::Error>(svc)
                 };
                 let svc = Mutex::new(Some(open()?));
-                let go = ctx.provide("trigger")?.state("go", srs_plugin::MergeMode::Event)?;
+                let go = ctx.provide("trigger")?.state("go", sins_plugin::MergeMode::Event)?;
                 // As a cabinet does that is wired anew: in one call.
                 go.subscribe(move |_| {
                     let mut svc = svc.lock().unwrap();
@@ -1957,13 +1957,13 @@ mod tests {
                 Ok(())
             });
         });
-        let trigger: Arc<Mutex<Option<srs_plugin::State>>> = Arc::default();
+        let trigger: Arc<Mutex<Option<sins_plugin::State>>> = Arc::default();
         let kept = trigger.clone();
         add(c, None, |reg| {
             reg.name("late").provides("relay").on_init(move |ctx| {
                 let relay = ctx.provide("relay")?;
-                let word = relay.state("word", srs_plugin::MergeMode::Highest)?;
-                let go = relay.state("go", srs_plugin::MergeMode::Event)?;
+                let word = relay.state("word", sins_plugin::MergeMode::Highest)?;
+                let go = relay.state("go", sins_plugin::MergeMode::Event)?;
                 go.subscribe(move |_| _ = word.set(&[1]))?;
                 *kept.lock().unwrap() = Some(go);
                 Ok(())
@@ -2015,7 +2015,7 @@ mod tests {
     /// Plugins take back their services as they stop, and whoever waits for that to settle, the
     /// config or a game that asks for its devices may come right after.
     #[test]
-    fn nothing_starts_again_once_srs_ends() {
+    fn nothing_starts_again_once_sins_ends() {
         let c = context();
         add_simple(c, "a", None, "one", "");
         add_simple(c, "b", None, "two", "one");
@@ -2093,7 +2093,7 @@ mod tests {
                 ctx.provide("vfd")?;
                 ctx.service("reader")?;
                 count.fetch_add(1, Ordering::Relaxed);
-                Err(srs_plugin::Error("no".into()))
+                Err(sins_plugin::Error("no".into()))
             });
         });
         add_simple(c, "vfd", None, "vfd", "");
@@ -2125,7 +2125,7 @@ mod tests {
             add(c, None, |reg| {
                 reg.name(name).provides(name);
                 reg.on_init(move |ctx| {
-                    ctx.provide(name)?.state("event", srs_plugin::MergeMode::Event).map(|_| ())
+                    ctx.provide(name)?.state("event", sins_plugin::MergeMode::Event).map(|_| ())
                 });
             });
         }
@@ -2183,7 +2183,7 @@ mod tests {
         add(c, None, |reg| {
             reg.name("one").provides("one");
             reg.on_init(|ctx| {
-                ctx.provide("one")?.state("state", srs_plugin::MergeMode::Highest).map(|_| ())
+                ctx.provide("one")?.state("state", sins_plugin::MergeMode::Highest).map(|_| ())
             });
         });
         let (tx, rx) = std::sync::mpsc::channel();
@@ -2231,8 +2231,8 @@ mod tests {
         c.instances.settle(c);
         let (svc, commands) = rx.recv().unwrap();
         let (hook, event) =
-            (svc.hook("hook").unwrap(), svc.state("event", srs_plugin::MergeMode::Event).unwrap());
-        let state = svc.state("state", srs_plugin::MergeMode::Highest).unwrap();
+            (svc.hook("hook").unwrap(), svc.state("event", sins_plugin::MergeMode::Event).unwrap());
+        let state = svc.state("state", sins_plugin::MergeMode::Highest).unwrap();
         t.bus.test_device_with("dev", bus::Transport::Ioctl { path: "x".into() });
 
         struct Echo(Arc<()>);
@@ -2405,7 +2405,7 @@ mod tests {
             });
             add(c, None, |reg| {
                 reg.name("emulate.x").provides("x").uses("mux.x").on_init(|ctx| {
-                    let _ = ctx.provide("x")?.state("state", srs_plugin::MergeMode::Highest)?;
+                    let _ = ctx.provide("x")?.state("state", sins_plugin::MergeMode::Highest)?;
                     Handlers::new(ctx.service("mux.x")?)?.on_command(answer(ctx))
                 });
             });
@@ -2547,7 +2547,7 @@ mod tests {
         let (_, base) = t.plugin_with("base", &["svc"], &[]);
         let svc = base.provide("svc").unwrap();
         let own = (
-            svc.state("state", srs_plugin::MergeMode::Highest).unwrap(),
+            svc.state("state", sins_plugin::MergeMode::Highest).unwrap(),
             svc.hook("hook").unwrap(),
         );
         let (plugin, ctx) = t.plugin_with("gone", &["own", "later"], &["svc"]);
@@ -2610,7 +2610,7 @@ mod tests {
         }
     }
 
-    impl srs_plugin::Plugin for Tunable {
+    impl sins_plugin::Plugin for Tunable {
         const NAME: &'static str = "tunable";
         const PROVIDES: &'static [&'static str] = &["tunable"];
         type Config = Settings;
@@ -2643,7 +2643,7 @@ mod tests {
     #[test]
     fn settings_are_checked_and_handed_over_to_any_number_of_instances() {
         let c = context();
-        add(c, Some(0), srs_plugin::plugin::register::<Tunable>);
+        add(c, Some(0), sins_plugin::plugin::register::<Tunable>);
         let configure = |text: &str| {
             c.set_doc(Arc::new(winhook::toml::TomlDoc::parse(text)));
             c.instances.configure(c);
@@ -2719,7 +2719,7 @@ mod tests {
         });
         add(c, None, |reg| {
             reg.name("emulate.x").provides("x").uses("mux.x").on_init(|ctx| {
-                let _ = ctx.provide("x")?.state("state", srs_plugin::MergeMode::Highest)?;
+                let _ = ctx.provide("x")?.state("state", sins_plugin::MergeMode::Highest)?;
                 Handlers::new(ctx.service("mux.x")?)?.on_command(layers::answer(ctx))
             });
         });
@@ -2792,7 +2792,7 @@ mod tests {
         });
         add(c, None, |reg| {
             reg.name("emulate.x").provides("x").uses("mux.x").on_init(|ctx| {
-                let _ = ctx.provide("x")?.state("state", srs_plugin::MergeMode::Highest)?;
+                let _ = ctx.provide("x")?.state("state", sins_plugin::MergeMode::Highest)?;
                 Handlers::new(ctx.service("mux.x")?)?.on_command(layers::answer(ctx))
             });
         });
@@ -2931,12 +2931,12 @@ mod tests {
         let count = asked.clone();
         add_simple(c, "base", None, "svc", "");
         add(c, None, move |reg| {
-            reg.name("p").setting(&srs_plugin::settings::Setting::new("flag", Some(false)));
+            reg.name("p").setting(&sins_plugin::settings::Setting::new("flag", Some(false)));
             reg.on_init(move |ctx| {
                 let count = count.clone();
                 ctx.when_service("svc", move |ctx, _| {
                     let count = count.clone();
-                    ctx.describe_settings(&[srs_plugin::settings::Setting::new(
+                    ctx.describe_settings(&[sins_plugin::settings::Setting::new(
                         "found",
                         Some(true),
                     )])?;
@@ -3003,7 +3003,7 @@ mod tests {
     #[test]
     fn a_file_is_offered_to_the_loaders_again_when_it_changes() {
         let c = context();
-        let dir = std::env::temp_dir().join(format!("srs-offer-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sins-offer-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (log, asked) = (Arc::new(Mutex::new(Vec::new())), Arc::new(AtomicUsize::new(0)));
@@ -3060,7 +3060,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A file that comes into the plugins folder while srs runs is taken like one that was there.
+    /// A file that comes into the plugins folder while sins runs is taken like one that was there.
     #[test]
     fn what_comes_into_the_folder_later_starts_like_what_was_there() {
         let c = context();

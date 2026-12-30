@@ -1,6 +1,6 @@
-use srs_plugin::command::Handlers;
-use srs_plugin::{config, Ctx, Export, Flow, MergeMode, Result};
-use srs_sega as builtin;
+use sins_plugin::command::Handlers;
+use sins_plugin::{config, Ctx, Export, Flow, MergeMode, Result};
+use sins_sega as builtin;
 
 use super::Emulator;
 
@@ -21,7 +21,7 @@ config! {
 
 impl Emulator for Hwmon {
     const NAME: &'static str = "hwmon";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::CABINET;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::CABINET;
     const PLUGIN: &'static str = "emulate.hwmon";
     type Device = builtin::Hwmon;
     type Config = Settings;
@@ -53,7 +53,7 @@ mod tests {
     use std::time::{Duration, Instant};
 
     use bus::{MirrorSink, ShmMirrorSpec, MAX_MIRROR_SLOTS};
-    use srs_plugin::command::{serve_mux, Commands, Dispatcher, Mux};
+    use sins_plugin::command::{serve_mux, Commands, Dispatcher, Mux};
 
     use super::*;
 
@@ -73,7 +73,7 @@ mod tests {
         let dev = frame_ctx
             .register_transport(
                 "hwmon",
-                &srs_plugin::device::Transport::Ioctl { path: r"\\.\sghwmonitor".into() },
+                &sins_plugin::device::Transport::Ioctl { path: r"\\.\sghwmonitor".into() },
             )
             .unwrap();
         let sink = Arc::new(Sink::default());

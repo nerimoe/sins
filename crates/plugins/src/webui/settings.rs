@@ -3,12 +3,12 @@
 //! it, see [`crate::manage`].
 //!
 //! Only for this PC, also where `[http] allow_remote` lets others in: whoever can change the settings
-//! can have srs start any program.
+//! can have sins start any program.
 
 use std::sync::Arc;
 
 use bus::PluginOrder;
-use srs_plugin::web::{Http, Page, Request, Response, WebUi};
+use sins_plugin::web::{Http, Page, Request, Response, WebUi};
 
 use crate::instances::Spec;
 
@@ -21,7 +21,7 @@ pub fn spec(
     let settings = Arc::new(settings);
     crate::loader::collect_builtin(order, |reg| {
         reg.name("page.settings").version(env!("CARGO_PKG_VERSION"));
-        reg.uses("http").uses("webui").category(&srs_sega::category::SRS);
+        reg.uses("http").uses("webui").category(&sins_sega::category::SINS);
         reg.on_init(move |ctx| {
             let (http, webui) = (ctx.service_as::<Http>()?, ctx.service_as::<WebUi>()?);
             let settings = Arc::clone(&settings);
@@ -46,7 +46,7 @@ fn answer(request: &Request, settings: &dyn Fn(&[u8]) -> Vec<u8>) -> Response {
         Response::json(serde_json::json!({ "error": why }).to_string()).status(status)
     };
     if !request.is_local() {
-        return error(403, "settings are only for the PC that srs runs on");
+        return error(403, "settings are only for the PC that sins runs on");
     }
     match request.method {
         "GET" => Response::json(settings(&[])),
@@ -72,9 +72,9 @@ mod tests {
         assert_eq!(ask(&at, "POST", path, "", "").0, 400);
         assert_eq!(ask(&at, "PUT", path, "", "x").0, 405);
         // What a client says of itself does not count.
-        assert_eq!(ask(&at, "GET", path, "X-Srs-Peer: remote\r\n", "").0, 200);
+        assert_eq!(ask(&at, "GET", path, "X-Sins-Peer: remote\r\n", "").0, 200);
         assert_eq!(ask(&at, "POST", path, "Origin: http://evil.example\r\n", "x").0, 403);
-        let request = b"GET /api/settings HTTP/1.1\r\nx-srs-peer: remote\r\n\r\n";
+        let request = b"GET /api/settings HTTP/1.1\r\nx-sins-peer: remote\r\n\r\n";
         let request = Request::parse(request).unwrap();
         assert_eq!(answer(&request, &|_| panic!("it is not asked")).status, 403);
         context.instances.stop_all(context);

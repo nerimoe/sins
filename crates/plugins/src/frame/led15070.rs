@@ -6,9 +6,9 @@ use bus::{ChecksumKind, EscapeMode, FramingMode, WireFraming};
 use windows_sys::core::HRESULT;
 use windows_sys::Win32::Foundation::{ERROR_CRC, S_OK};
 
-use srs_plugin::command::Dispatcher;
-use srs_plugin::device::{Device, MirrorEvent, MirrorSpec, RawDevice};
-use srs_plugin::Result as PluginResult;
+use sins_plugin::command::Dispatcher;
+use sins_plugin::device::{Device, MirrorEvent, MirrorSpec, RawDevice};
+use sins_plugin::Result as PluginResult;
 use winhook::{dprintf, hr_from_win32};
 
 use super::mirror::{follow, Making, Mirrored, Mirrors};
@@ -320,11 +320,11 @@ mod tests {
         let (_, ctx) = t.plugin_with("frame", &["frame"], &[]);
         let board = Board::new(Dispatcher::provide(ctx, "frame", COMMANDS).unwrap(), 0);
         let (_, ctx) = t.plugin_with("handler", &[], &["frame"]);
-        let commands = srs_plugin::command::Commands::new(ctx.service("frame").unwrap()).unwrap();
+        let commands = sins_plugin::command::Commands::new(ctx.service("frame").unwrap()).unwrap();
         commands
             .claim(|cmd| match cmd.opcode {
-                0x10 | 0x31 | 0xF1 => srs_plugin::Flow::Stop,
-                _ => srs_plugin::Flow::Continue,
+                0x10 | 0x31 | 0xF1 => sins_plugin::Flow::Stop,
+                _ => sins_plugin::Flow::Continue,
             })
             .unwrap();
         assert!(board.process(&mut request(0x31, &[0, 1, 2, 3])).is_empty());

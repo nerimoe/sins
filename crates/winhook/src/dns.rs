@@ -15,7 +15,7 @@ use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress
 use crate::dprintf;
 use crate::pe::{hook_table_apply, HookSymbol};
 
-/// Where a name that the game looks up leads, as a line of the state `names` of `srs` has it.
+/// Where a name that the game looks up leads, as a line of the state `names` of `sins` has it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum DnsDecision {
     /// To this host or address instead.
@@ -26,7 +26,7 @@ pub enum DnsDecision {
     Passthrough,
 }
 
-/// What srs.exe told of names when the game started. Nothing here knows any name: without a
+/// What sins.exe told of names when the game started. Nothing here knows any name: without a
 /// line, there are no hooks.
 static NAMES: OnceLock<Mutex<Vec<(String, DnsDecision)>>> = OnceLock::new();
 static INIT: OnceLock<()> = OnceLock::new();

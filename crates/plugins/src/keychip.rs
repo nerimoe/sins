@@ -1,5 +1,5 @@
 //! Built-in `keychip` plugin: what the system of a cabinet tells the game about its keychip. That is
-//! a handful of values in the registry, which it makes up through `srs` (`Srs::set_registry`), as
+//! a handful of values in the registry, which it makes up through `sins` (`Sins::set_registry`), as
 //! any plugin could. The security functions of the keychip are the device `nusec`.
 //!
 //! - Service `keychip`, state `subnet`: the network of the shop as the keychip has it, 4 bytes.
@@ -8,8 +8,8 @@
 use std::net::Ipv4Addr;
 use std::sync::{Arc, Mutex};
 
-use srs_plugin::srs::{RegValue, Srs};
-use srs_plugin::{config, Ctx, MergeMode, Plugin, Result, State, Update};
+use sins_plugin::sins::{RegValue, Sins};
+use sins_plugin::{config, Ctx, MergeMode, Plugin, Result, State, Update};
 
 const KEY: &str = r"HKLM\SYSTEM\SEGA\SystemProperty\keychip";
 pub const SUBNET: Ipv4Addr = Ipv4Addr::new(192, 168, 100, 0);
@@ -34,17 +34,17 @@ config! {
         id: String = "A69E-01A88888888",
         #[name(en = "Other game ID", zh = "另行指定游戏 ID", ja = "別のゲーム ID")]
         #[doc(
-            en = "Empty: the game ID as [srs.platform] has it, or else as the game plugin finds it. The game reports an error if it does not match.",
-            zh = "留空则使用 [srs.platform] 的游戏 ID；那里也留空时使用游戏插件识别出的。与游戏不符时游戏会报错。",
-            ja = "空欄なら [srs.platform] のゲーム ID、そこも空欄ならゲームのプラグインが判別した ID。ゲームと一致しないとエラーになります。",
+            en = "Empty: the game ID as [sins.platform] has it, or else as the game plugin finds it. The game reports an error if it does not match.",
+            zh = "留空则使用 [sins.platform] 的游戏 ID；那里也留空时使用游戏插件识别出的。与游戏不符时游戏会报错。",
+            ja = "空欄なら [sins.platform] のゲーム ID、そこも空欄ならゲームのプラグインが判別した ID。ゲームと一致しないとエラーになります。",
         )]
         #[advanced]
         game_id: String = "",
         #[name(en = "Other platform ID", zh = "另行指定平台 ID", ja = "別のプラットフォーム ID")]
         #[doc(
-            en = "Empty: the platform ID as [srs.platform] has it, or else as the game plugin finds it.",
-            zh = "留空则使用 [srs.platform] 的平台 ID；那里也留空时使用游戏插件识别出的。",
-            ja = "空欄なら [srs.platform] のプラットフォーム ID、そこも空欄ならゲームのプラグインが判別した ID。",
+            en = "Empty: the platform ID as [sins.platform] has it, or else as the game plugin finds it.",
+            zh = "留空则使用 [sins.platform] 的平台 ID；那里也留空时使用游戏插件识别出的。",
+            ja = "空欄なら [sins.platform] のプラットフォーム ID、そこも空欄ならゲームのプラグインが判別した ID。",
         )]
         #[advanced]
         platform_id: String = "",
@@ -114,7 +114,7 @@ impl Settings {
 }
 
 pub struct Keychip {
-    srs: Srs,
+    sins: Sins,
     settings: Arc<Mutex<Settings>>,
     said: Said,
 }
@@ -127,8 +127,8 @@ struct Said {
 }
 
 /// Tells the game and other plugins about the keychip, as the settings and the game are now.
-fn tell(srs: &Srs, settings: &Settings, said: &Said) -> Result<()> {
-    srs.set_registry(&settings.values(&srs.game_id()?, &srs.platform_id()?))?;
+fn tell(sins: &Sins, settings: &Settings, said: &Said) -> Result<()> {
+    sins.set_registry(&settings.values(&sins.game_id()?, &sins.platform_id()?))?;
     said.subnet.set(&settings.subnet().octets());
     said.region.set(&settings.region.to_le_bytes());
     Ok(())
@@ -136,12 +136,12 @@ fn tell(srs: &Srs, settings: &Settings, said: &Said) -> Result<()> {
 
 impl Plugin for Keychip {
     const NAME: &'static str = "keychip";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::NETWORK;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::NETWORK;
     const PROVIDES: &'static [&'static str] = &["keychip"];
     type Config = Settings;
-    type Uses = Srs;
+    type Uses = Sins;
 
-    fn start(ctx: Ctx, settings: Settings, srs: Srs) -> Result<Self> {
+    fn start(ctx: Ctx, settings: Settings, sins: Sins) -> Result<Self> {
         let keychip = ctx.provide("keychip")?;
         let said = Said {
             subnet: keychip.state("subnet", MergeMode::Highest)?,
@@ -151,19 +151,19 @@ impl Plugin for Keychip {
         // The game may be another one from now on. Whoever tells has the settings to itself
         // meanwhile, so what is told last is told with the settings that are the last.
         for id in ["game_id", "platform_id"] {
-            let (srs, settings, said) = (srs, Arc::clone(&settings), said.clone());
-            srs.interface.state(id)?.subscribe(move |_| {
-                let _ = tell(&srs, &settings.lock().unwrap(), &said);
+            let (sins, settings, said) = (sins, Arc::clone(&settings), said.clone());
+            sins.interface.state(id)?.subscribe(move |_| {
+                let _ = tell(&sins, &settings.lock().unwrap(), &said);
             })?;
         }
-        tell(&srs, &settings.lock().unwrap(), &said)?;
-        Ok(Self { srs, settings, said })
+        tell(&sins, &settings.lock().unwrap(), &said)?;
+        Ok(Self { sins, settings, said })
     }
 
     /// Games read the registry as they start; the next one reads these.
     fn update(&mut self, _ctx: Ctx, settings: Settings) -> Result<Update> {
         let mut kept = self.settings.lock().unwrap();
-        tell(&self.srs, &settings, &self.said)?;
+        tell(&self.sins, &settings, &self.said)?;
         *kept = settings;
         Ok(Update::Applied)
     }

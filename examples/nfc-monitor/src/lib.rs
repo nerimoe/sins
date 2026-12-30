@@ -3,9 +3,9 @@
 //!   without bypassing built-in `nfc`, virtual card `State("card")`, or LED/card broadcasts.
 //! - Subscribes to `nfc.card.detected`, `nfc.led.changed`, and the raw command stream.
 
-use srs_plugin::command::Mux;
-use srs_plugin::{config, export, Ctx, Flow, Plugin, Result};
-use srs_sega::Nfc;
+use sins_plugin::command::Mux;
+use sins_plugin::{config, export, Ctx, Flow, Plugin, Result};
+use sins_sega::Nfc;
 
 const CMD_GET_FW_VERSION: u32 = 0x30;
 
@@ -19,9 +19,9 @@ config! {
     struct Settings {
         #[name(en = "Reader version", zh = "读卡器版本", ja = "リーダーのバージョン")]
         #[doc(
-            en = "The version of the reader that the game gets to see. Empty for that of srs.",
-            zh = "游戏看到的读卡器版本。留空则使用 srs 的。",
-            ja = "ゲームに見せるリーダーのバージョン。空欄なら srs のもの。",
+            en = "The version of the reader that the game gets to see. Empty for that of sins.",
+            zh = "游戏看到的读卡器版本。留空则使用 sins 的。",
+            ja = "ゲームに見せるリーダーのバージョン。空欄なら sins のもの。",
         )]
         #[advanced]
         fw_version: String = "",

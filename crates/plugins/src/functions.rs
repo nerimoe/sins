@@ -1,10 +1,10 @@
-//! srs has the functions that plugins call, each as it is listed, and makes the table of a
-//! plugin of them (`srs_plugin::interface::table`), as a loader can that runs plugin DLLs made
-//! for an srs before this one. These are the tests of that with the functions of srs itself.
+//! sins has the functions that plugins call, each as it is listed, and makes the table of a
+//! plugin of them (`sins_plugin::interface::table`), as a loader can that runs plugin DLLs made
+//! for a sins before this one. These are the tests of that with the functions of sins itself.
 
-use srs_plugin::abi::Api;
-use srs_plugin::functions::FUNCTIONS;
-use srs_plugin::interface::table;
+use sins_plugin::abi::Api;
+use sins_plugin::functions::FUNCTIONS;
+use sins_plugin::interface::table;
 
 mod tests {
     use super::*;
@@ -18,7 +18,7 @@ mod tests {
         crate::host::bind();
         let api = crate::host::api();
         let all = listed();
-        // As srs has them itself.
+        // As sins has them itself.
         let own = table(&all).unwrap();
         assert_eq!(own.len() * size_of::<usize>(), size_of::<Api>());
         let own = unsafe { &*own.as_ptr().cast::<Api>() };
@@ -35,11 +35,11 @@ mod tests {
     }
 
     /// A plugin built before lists the functions of its day, which
-    /// `srs-plugin/samples/functions.txt` has all: srs goes on having each as it was.
+    /// `sins-plugin/samples/functions.txt` has all: sins goes on having each as it was.
     #[test]
     fn what_plugins_were_built_with_is_still_there() {
         crate::host::bind();
-        let text = include_str!("../../srs-plugin/samples/functions.txt");
+        let text = include_str!("../../sins-plugin/samples/functions.txt");
         let functions = text.lines().filter(|line| !line.starts_with('#') && !line.is_empty());
         let mut seen = 0;
         for line in functions {
@@ -48,7 +48,7 @@ mod tests {
             if let Err(why) = table(&[function]) {
                 panic!(
                     "{line}: {why}\nPlugins that are built use this function: have it as it \
-                     was, or take its line out of srs-plugin/samples/functions.txt, which says \
+                     was, or take its line out of sins-plugin/samples/functions.txt, which says \
                      that such plugins are left out from now on"
                 );
             }

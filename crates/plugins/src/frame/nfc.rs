@@ -4,10 +4,10 @@ use std::sync::{Arc, Mutex};
 use windows_sys::core::HRESULT;
 use windows_sys::Win32::Foundation::S_OK;
 
-use srs_plugin::command::Dispatcher;
-use srs_plugin::device::{Device, MirrorEvent, MirrorSpec, RawDevice};
-use srs_plugin::Result as PluginResult;
-use srs_sega as builtin;
+use sins_plugin::command::Dispatcher;
+use sins_plugin::device::{Device, MirrorEvent, MirrorSpec, RawDevice};
+use sins_plugin::Result as PluginResult;
+use sins_sega as builtin;
 use winhook::dprintf;
 
 use super::mirror::{follow, Making, Mirrored, Mirrors};

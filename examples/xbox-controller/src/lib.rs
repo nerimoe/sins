@@ -2,7 +2,7 @@
 //! services of the controls of the games (`mai2/io`, `mu3/io`) and of what every cabinet has
 //! (`cabinet/io`), with labelled state connections.
 //!
-//! Every button can be changed in srs.toml:
+//! Every button can be changed in sins.toml:
 //!
 //! ```toml
 //! [xbox_controller]
@@ -13,10 +13,10 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use srs_plugin::settings::{Config, Setting, Settings};
-use srs_plugin::{export, Ctx, Interface, Plugin, Result, State};
-use srs_sega::games::{Cabinet, Lever, Mai2, Mu3};
-use srs_sega::Button;
+use sins_plugin::settings::{Config, Setting, Settings};
+use sins_plugin::{export, Ctx, Interface, Plugin, Result, State};
+use sins_sega::games::{Cabinet, Lever, Mai2, Mu3};
+use sins_sega::Button;
 use windows_sys::Win32::UI::Input::XboxController::{
     XInputGetState, XINPUT_GAMEPAD, XINPUT_GAMEPAD_LEFT_THUMB_DEADZONE, XINPUT_STATE,
 };

@@ -1,7 +1,7 @@
-//! Example plugin that sends names the game looks up to other servers: `Srs::set_names`.
+//! Example plugin that sends names the game looks up to other servers: `Sins::set_names`.
 //! The game learns them when it starts.
 
-use srs_plugin::{config, export, Ctx, Plugin, Result, Srs, Update};
+use sins_plugin::{config, export, Ctx, Plugin, Result, Sins, Update};
 
 config! {
     #[name(en = "Server routing", zh = "服务器转向", ja = "サーバーの振り分け")]
@@ -22,7 +22,7 @@ config! {
 }
 
 struct NetRouter {
-    srs: Srs,
+    sins: Sins,
 }
 export!(NetRouter);
 
@@ -38,15 +38,15 @@ fn names(raw: &str) -> Vec<(&str, &str)> {
 impl Plugin for NetRouter {
     const NAME: &'static str = "net_router";
     type Config = Settings;
-    type Uses = Srs;
+    type Uses = Sins;
 
-    fn start(_ctx: Ctx, config: Settings, srs: Srs) -> Result<Self> {
-        srs.set_names(&names(&config.rules))?;
-        Ok(Self { srs })
+    fn start(_ctx: Ctx, config: Settings, sins: Sins) -> Result<Self> {
+        sins.set_names(&names(&config.rules))?;
+        Ok(Self { sins })
     }
 
     fn update(&mut self, _ctx: Ctx, config: Settings) -> Result<Update> {
-        self.srs.set_names(&names(&config.rules))?;
+        self.sins.set_names(&names(&config.rules))?;
         Ok(Update::Applied)
     }
 }

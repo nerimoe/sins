@@ -1,7 +1,7 @@
-//! Built-in `dvd` plugin: hides DVD drives from games (`Srs::set_pc`).
+//! Built-in `dvd` plugin: hides DVD drives from games (`Sins::set_pc`).
 
-use srs_plugin::srs::Pc;
-use srs_plugin::{config, Ctx, Plugin, Result, Srs};
+use sins_plugin::sins::Pc;
+use sins_plugin::{config, Ctx, Plugin, Result, Sins};
 
 config! {
     #[name(en = "DVD drive", zh = "光驱", ja = "DVD ドライブ")]
@@ -21,12 +21,12 @@ pub struct Dvd;
 
 impl Plugin for Dvd {
     const NAME: &'static str = "dvd";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::CABINET;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::CABINET;
     type Config = Settings;
-    type Uses = Srs;
+    type Uses = Sins;
 
-    fn start(_ctx: Ctx, _: Settings, srs: Srs) -> Result<Self> {
-        srs.set_pc(&Pc { hidden: vec!["CdRom".into()], ..Pc::default() })?;
+    fn start(_ctx: Ctx, _: Settings, sins: Sins) -> Result<Self> {
+        sins.set_pc(&Pc { hidden: vec!["CdRom".into()], ..Pc::default() })?;
         Ok(Self)
     }
 }

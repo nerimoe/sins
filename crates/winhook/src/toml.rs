@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::sync::Mutex;
 
-/// Minimal, zero-dependency TOML subset parser for `srs.toml`.
+/// Minimal, zero-dependency TOML subset parser for `sins.toml`.
 /// Supports:
 /// - `[section]` and `[section.subsection]` table headers
 /// - `#` line comments
@@ -108,7 +108,7 @@ pub struct TomlDoc {
 }
 
 /// What a line starts with that holds a setting that is turned off: `#~ <table>.<key> = <value>`,
-/// with the whole key, wherever the line is. To everything else it is a comment; srs writes such
+/// with the whole key, wherever the line is. To everything else it is a comment; sins writes such
 /// lines for what nothing uses, and takes them back when something does.
 pub const OFF_MARK: &str = "#~";
 

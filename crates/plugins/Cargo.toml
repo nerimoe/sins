@@ -8,8 +8,8 @@ windows-sys.workspace = true
 winhook.workspace = true
 dllhost.workspace = true
 bus.workspace = true
-srs-plugin.workspace = true
-srs-sega.workspace = true
+sins-plugin.workspace = true
+sins-sega.workspace = true
 serde_json.workspace = true
 miniz_oxide.workspace = true
 # Unpacks a packed program of a game, see `unpack.rs`. A copy in this repository.

@@ -23,9 +23,9 @@ use std::os::windows::io::AsRawHandle;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use srs_plugin::abi::{HResult, S_OK};
-use srs_plugin::device::{Device, Devices, RawDevice};
-use srs_plugin::{config, export, Ctx, Error, Plugin, Result};
+use sins_plugin::abi::{HResult, S_OK};
+use sins_plugin::device::{Device, Devices, RawDevice};
+use sins_plugin::{config, export, Ctx, Error, Plugin, Result};
 use windows_sys::Win32::Devices::Communication::{
     GetCommState, SetCommState, SetCommTimeouts, COMMTIMEOUTS, DCB, NOPARITY, ONESTOPBIT,
 };
@@ -33,9 +33,9 @@ use windows_sys::Win32::Devices::Communication::{
 config! {
     #[name(en = "Real device", zh = "真实设备", ja = "本物のデバイス")]
     #[doc(
-        en = "Lets a real device on another port, or on another PC, answer the game. Whenever it is unplugged, srs answers again.",
-        zh = "让接在其他端口或其他电脑上的真实设备应答游戏。设备拔掉时由 srs 接着应答。",
-        ja = "別のポートや別の PC につないだ本物のデバイスにゲームへ応答させます。抜かれている間は srs が応答します。",
+        en = "Lets a real device on another port, or on another PC, answer the game. Whenever it is unplugged, sins answers again.",
+        zh = "让接在其他端口或其他电脑上的真实设备应答游戏。设备拔掉时由 sins 接着应答。",
+        ja = "別のポートや別の PC につないだ本物のデバイスにゲームへ応答させます。抜かれている間は sins が応答します。",
     )]
     struct Settings {
         #[name(en = "Device", zh = "设备", ja = "デバイス")]
@@ -153,7 +153,7 @@ impl RawDevice for Bridge {
     }
 }
 
-struct SerialBridge(#[allow(dead_code)] srs_plugin::Subscription);
+struct SerialBridge(#[allow(dead_code)] sins_plugin::Subscription);
 export!(SerialBridge);
 
 impl Plugin for SerialBridge {
@@ -164,9 +164,9 @@ impl Plugin for SerialBridge {
     fn start(ctx: Ctx, config: Settings, devices: Devices) -> Result<Self> {
         let Settings { device, port, baud } = config;
         if port.is_empty() {
-            return Err(Error("no port in srs.toml".into()));
+            return Err(Error("no port in sins.toml".into()));
         }
-        // Whenever srs handles the device: it is of the service `raw.<kind>` of its kind.
+        // Whenever sins handles the device: it is of the service `raw.<kind>` of its kind.
         let name = device.clone();
         let taken = devices.when_device(ctx, &name, move |ctx, taken| {
             let bridge = Bridge { ctx, device: taken, port: Arc::default() };

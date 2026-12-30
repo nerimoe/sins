@@ -1,5 +1,5 @@
 //! Built-in `keyboard` plugin: maps keyboard keys (and mouse movement for axis controls) onto
-//! any member in the bus [`Graph`](srs_plugin::graph::Graph).
+//! any member in the bus [`Graph`](sins_plugin::graph::Graph).
 //!
 //! Configuration lives in `[keyboard]`:
 //! - `enable = true`
@@ -37,13 +37,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     QS_ALLINPUT, SM_CXSCREEN, WM_INPUT, WM_QUIT,
 };
 
-use srs_plugin::abi::VALUE_STR;
-use srs_plugin::control::ControlKind;
-use srs_plugin::graph::{resolve, MemberInfo, MemberKind};
-use srs_plugin::plugin::register;
-use srs_plugin::settings::{Config, Setting, Settings};
-use srs_plugin::web::{Http, Page, Place, WebUi};
-use srs_plugin::{Ctx, Interface, Plugin, Registrar, Result, State, Update};
+use sins_plugin::abi::VALUE_STR;
+use sins_plugin::control::ControlKind;
+use sins_plugin::graph::{resolve, MemberInfo, MemberKind};
+use sins_plugin::plugin::register;
+use sins_plugin::settings::{Config, Setting, Settings};
+use sins_plugin::web::{Http, Page, Place, WebUi};
+use sins_plugin::{Ctx, Interface, Plugin, Registrar, Result, State, Update};
 
 use crate::keys::Key;
 
@@ -646,7 +646,7 @@ struct Keyboard {
 
 impl Plugin for Keyboard {
     const NAME: &'static str = "keyboard";
-    const CATEGORY: srs_plugin::Category = srs_sega::category::INPUT;
+    const CATEGORY: sins_plugin::Category = sins_sega::category::INPUT;
     type Config = KeyboardConfig;
     type Uses = ();
 
@@ -976,7 +976,7 @@ impl InputWindow {
 /// Hears of keys, and of the mouse while something is bound to it, until the plugin stops: what
 /// Windows sends, and that the bindings have changed.
 fn run_input(
-    stop: &srs_plugin::Stop,
+    stop: &sins_plugin::Stop,
     coord: &Coordinator,
     stop_event: HANDLE,
 ) -> std::result::Result<(), String> {
@@ -1059,8 +1059,8 @@ fn mouse_position() -> i16 {
 mod tests {
     use std::collections::BTreeSet;
 
-    use srs_plugin::control::Level;
-    use srs_plugin::settings::Config;
+    use sins_plugin::control::Level;
+    use sins_plugin::settings::Config;
 
     use super::*;
     use crate::games;
@@ -1068,7 +1068,7 @@ mod tests {
     use crate::host::Context;
     use crate::loader::{builtin_spec, collect_builtin};
     use bus::PluginOrder;
-    use srs_plugin::{MergeMode, RefTransform};
+    use sins_plugin::{MergeMode, RefTransform};
     use winhook::toml::TomlDoc;
 
     #[test]
@@ -1088,7 +1088,7 @@ mod tests {
 
     #[test]
     fn only_controls_of_a_fitting_kind_are_bound() {
-        let member = |kind, control: Option<srs_plugin::control::Control>| MemberInfo {
+        let member = |kind, control: Option<sins_plugin::control::Control>| MemberInfo {
             service: "svc".into(),
             name: "m".into(),
             kind,
@@ -1099,7 +1099,7 @@ mod tests {
         };
         let key = BindingValue::parse("A").unwrap();
         let bound = |m: &MemberInfo, v: &BindingValue| binding_kind(m, v).map(|(k, _)| k);
-        use srs_plugin::control::Control;
+        use sins_plugin::control::Control;
         // Internal states without a description are never written.
         assert!(bound(&member(MemberKind::State, None), &key).is_none());
         assert!(bound(&member(MemberKind::Hook, None), &key).is_none());
@@ -1125,14 +1125,14 @@ mod tests {
         let t = TestBus { bus, context };
         // Where `launch` looks, and no game is: which one it is, is named below.
         let folder =
-            std::env::temp_dir().join(format!("srs_keyboard_games_{}", std::process::id()));
+            std::env::temp_dir().join(format!("sins_keyboard_games_{}", std::process::id()));
         std::fs::create_dir_all(&folder).unwrap();
         let places = folder.to_string_lossy().into_owned();
 
         let mut specs = vec![
             builtin_spec(|reg| {
-                reg.name("mock.srs").provides("srs").on_init(|ctx| {
-                    let exp = ctx.provide("srs")?;
+                reg.name("mock.sins").provides("sins").on_init(|ctx| {
+                    let exp = ctx.provide("sins")?;
                     let mut keep = Vec::new();
                     let names =
                         ["platform.game", "platform.game_id", "proposed.game", "proposed.game_id"];
@@ -1182,7 +1182,7 @@ mod tests {
                             keep.push(exp.state(&name, MergeMode::Or)?);
                             exp.describe(
                                 &name,
-                                &srs_plugin::control::Control::button()
+                                &sins_plugin::control::Control::button()
                                     .advanced()
                                     .text("en", &name, ""),
                             )?;
@@ -1197,7 +1197,7 @@ mod tests {
                     keep.push(exp.state("io4.unique.changed", MergeMode::Latest)?);
                     exp.describe(
                         "coin",
-                        &srs_plugin::control::Control::button().advanced().text("en", "Coin", ""),
+                        &sins_plugin::control::Control::button().advanced().text("en", "Coin", ""),
                     )?;
                     ctx.on_stop(move || drop(keep));
                     Ok(())
@@ -1213,7 +1213,7 @@ mod tests {
                         keep.push(exp.state(&name, MergeMode::Max)?);
                         exp.describe(
                             &name,
-                            &srs_plugin::control::Control::pressure()
+                            &sins_plugin::control::Control::pressure()
                                 .advanced()
                                 .text("en", &name, ""),
                         )?;
@@ -1228,7 +1228,7 @@ mod tests {
                     let scan = exp.state("scan", MergeMode::Or)?;
                     exp.describe(
                         "scan",
-                        &srs_plugin::control::Control::button().text("en", "Scan card", ""),
+                        &sins_plugin::control::Control::button().text("en", "Scan card", ""),
                     )?;
                     ctx.on_stop(move || drop(scan));
                     Ok(())
@@ -1242,10 +1242,10 @@ mod tests {
         context.instances.add(specs);
         context.instances.configure_quietly(context);
 
-        // The controls of each game in turn, as `[srs.platform] game` names it: a cabinet is of
+        // The controls of each game in turn, as `[sins.platform] game` names it: a cabinet is of
         // one game at a time, and what every cabinet has is of whichever that is.
-        let (_, viewer) = t.plugin_with("viewer", &[], &["srs", "amdaemon"]);
-        let wanted = viewer.service("srs").unwrap().state("platform.game").unwrap();
+        let (_, viewer) = t.plugin_with("viewer", &[], &["sins", "amdaemon"]);
+        let wanted = viewer.service("sins").unwrap().state("platform.game").unwrap();
         // Where the controls are on the IO board is what the files of the game for amdaemon say.
         let settings = viewer.service("amdaemon").unwrap().state("settings").unwrap();
         let graph = viewer.graph();
@@ -1279,7 +1279,7 @@ mod tests {
 
         // A key is that of one control of a service, or of several cells of its slider.
         let mut per_service_keys: HashMap<String, BTreeSet<(u16, String)>> = HashMap::new();
-        let among = |id: &str, control: &srs_plugin::control::Control| match control.kind {
+        let among = |id: &str, control: &sins_plugin::control::Control| match control.kind {
             ControlKind::Pressure => control.group.clone(),
             _ => id.to_string(),
         };
@@ -1296,7 +1296,7 @@ mod tests {
                 (ControlKind::Button | ControlKind::Pressure, BindingValue::Key(k)) => {
                     assert_eq!(member.kind, MemberKind::State);
                     // Of a game: it has its controls in a service for each device.
-                    let game = srs_plugin::graph::known_as(&member.service).to_string();
+                    let game = sins_plugin::graph::known_as(&member.service).to_string();
                     let keys = per_service_keys.entry(game).or_default();
                     assert!(
                         keys.iter().all(|(key, of)| *key != k.0 || *of == among(id, &ctrl)),
@@ -1384,11 +1384,11 @@ mod tests {
             reg.name("mock.io4").provides("io4").on_init(|ctx| {
                 let exp = ctx.provide("io4")?;
                 let sw = exp.state("switch.0.2", MergeMode::Or)?;
-                exp.describe("switch.0.2", &srs_plugin::control::Control::button().advanced())?;
+                exp.describe("switch.0.2", &sins_plugin::control::Control::button().advanced())?;
                 let test = exp.state("switch.0.9", MergeMode::Or)?;
-                exp.describe("switch.0.9", &srs_plugin::control::Control::button().advanced())?;
+                exp.describe("switch.0.9", &sins_plugin::control::Control::button().advanced())?;
                 let coin = exp.state("coin", MergeMode::Latest)?;
-                exp.describe("coin", &srs_plugin::control::Control::button().advanced())?;
+                exp.describe("coin", &sins_plugin::control::Control::button().advanced())?;
                 ctx.on_stop(move || drop((sw, test, coin)));
                 Ok(())
             });
@@ -1401,13 +1401,13 @@ mod tests {
                     "test",
                     io4.target("switch.0.9"),
                     RefTransform::Identity,
-                    srs_plugin::control::Control::button(),
+                    sins_plugin::control::Control::button(),
                 )?;
                 exp.control(
                     "coin",
                     io4.target("coin"),
                     RefTransform::Identity,
-                    srs_plugin::control::Control::button(),
+                    sins_plugin::control::Control::button(),
                 )?;
                 Ok(())
             });
@@ -1492,7 +1492,7 @@ mod tests {
             reg.name("mock.io4").provides("io4").on_init(|ctx| {
                 let exp = ctx.provide("io4")?;
                 let sw = exp.state("switch.0.2", MergeMode::Or)?;
-                exp.describe("switch.0.2", &srs_plugin::control::Control::button().advanced())?;
+                exp.describe("switch.0.2", &sins_plugin::control::Control::button().advanced())?;
                 ctx.on_stop(move || drop(sw));
                 Ok(())
             });
@@ -1505,8 +1505,8 @@ mod tests {
         let tx = Arc::new(Mutex::new(Some(tx)));
         extern "C" fn init_counted(
             data: *mut std::ffi::c_void,
-            ctx: *mut srs_plugin::abi::Handle,
-        ) -> srs_plugin::abi::HResult {
+            ctx: *mut sins_plugin::abi::Handle,
+        ) -> sins_plugin::abi::HResult {
             unsafe {
                 let state = &*(data as *const (
                     Arc<AtomicUsize>,
@@ -1514,7 +1514,7 @@ mod tests {
                 ));
                 let rebuilds = Arc::clone(&state.0);
                 let tx = Arc::clone(&state.1);
-                srs_plugin::run_init(ctx, move |ctx| {
+                sins_plugin::run_init(ctx, move |ctx| {
                     let config = KeyboardConfig::read(&ctx.settings());
                     let kbd = Keyboard::start_with_counter(ctx, config, rebuilds)?;
                     ctx.on_stop(move || drop(kbd));
@@ -1584,7 +1584,7 @@ mod tests {
                         ));
                     }
                 })?;
-                exp.describe("coin", &srs_plugin::control::Control::button().advanced())?;
+                exp.describe("coin", &sins_plugin::control::Control::button().advanced())?;
                 Ok(())
             });
         });
@@ -1596,7 +1596,7 @@ mod tests {
                     "coin",
                     io4.target("coin"),
                     RefTransform::Identity,
-                    srs_plugin::control::Control::button(),
+                    sins_plugin::control::Control::button(),
                 )?;
                 Ok(())
             });
@@ -1606,12 +1606,12 @@ mod tests {
         let slot_for_init = Arc::clone(&coord_slot);
         extern "C" fn init_capture(
             data: *mut std::ffi::c_void,
-            ctx: *mut srs_plugin::abi::Handle,
-        ) -> srs_plugin::abi::HResult {
+            ctx: *mut sins_plugin::abi::Handle,
+        ) -> sins_plugin::abi::HResult {
             unsafe {
                 let slot = &*(data as *const Arc<Mutex<Option<Arc<Coordinator>>>>);
                 let slot = Arc::clone(slot);
-                srs_plugin::run_init(ctx, move |ctx| {
+                sins_plugin::run_init(ctx, move |ctx| {
                     let config = KeyboardConfig::read(&ctx.settings());
                     let kbd =
                         Keyboard::start_with_counter(ctx, config, Arc::new(AtomicUsize::new(0)))?;
@@ -1689,11 +1689,11 @@ mod tests {
             reg.name("mock.game").provides("game").on_init(|ctx| {
                 let exp = ctx.provide("game")?;
                 let btn = exp.state("btn", MergeMode::Or)?;
-                exp.describe("btn", &srs_plugin::control::Control::button())?;
+                exp.describe("btn", &sins_plugin::control::Control::button())?;
                 let coin = exp.state("coin", MergeMode::Latest)?;
-                exp.describe("coin", &srs_plugin::control::Control::button())?;
+                exp.describe("coin", &sins_plugin::control::Control::button())?;
                 let axis = exp.state("axis", MergeMode::Latest)?;
-                exp.describe("axis", &srs_plugin::control::Control::axis())?;
+                exp.describe("axis", &sins_plugin::control::Control::axis())?;
                 ctx.on_stop(move || drop((btn, coin, axis)));
                 Ok(())
             });
@@ -1704,12 +1704,12 @@ mod tests {
         let slot_for_init = Arc::clone(&coord_slot);
         extern "C" fn init_capture(
             data: *mut std::ffi::c_void,
-            ctx: *mut srs_plugin::abi::Handle,
-        ) -> srs_plugin::abi::HResult {
+            ctx: *mut sins_plugin::abi::Handle,
+        ) -> sins_plugin::abi::HResult {
             unsafe {
                 let slot = &*(data as *const Arc<Mutex<Option<Arc<Coordinator>>>>);
                 let slot = Arc::clone(slot);
-                srs_plugin::run_init(ctx, move |ctx| {
+                sins_plugin::run_init(ctx, move |ctx| {
                     let config = KeyboardConfig::read(&ctx.settings());
                     let kbd =
                         Keyboard::start_with_counter(ctx, config, Arc::new(AtomicUsize::new(0)))?;

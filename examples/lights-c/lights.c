@@ -6,17 +6,17 @@
 #include <stdio.h>
 #include <stdint.h>
 
-/* What the plugin is: the header puts it into what the DLL says of itself, which srs reads
+/* What the plugin is: the header puts it into what the DLL says of itself, which sins reads
    from the file. */
-#define SRS_PLUGIN_NAME "lights"
-#define SRS_PLUGIN_VERSION "0.1.0"
+#define SINS_PLUGIN_NAME "lights"
+#define SINS_PLUGIN_VERSION "0.1.0"
 
-#include "srs_plugin.h"
+#include "sins_plugin.h"
 
-static srs_ctx *srs;
+static sins_ctx *sins;
 static int show_light;
 
-/* State subscribers (`srs_state_subscribe`) run asynchronously on a thread of this plugin, so they
+/* State subscribers (`sins_state_subscribe`) run asynchronously on a thread of this plugin, so they
    may take their time without blocking anyone else. A real plugin would talk to an LED strip here. */
 static void on_led(
         void *user_data, uint32_t source_id, const char *source_name, uint64_t conn,
@@ -35,7 +35,7 @@ static void on_led(
     (void) changed;
     if (show_light && rgb != NULL && len == 3) {
         snprintf(text, sizeof(text), "reader light #%02x%02x%02x", rgb[0], rgb[1], rgb[2]);
-        srs_log(srs, text);
+        sins_log(sins, text);
     }
 }
 
@@ -54,53 +54,53 @@ static void on_card(
     (void) value_len;
     (void) changed;
     if (card != NULL) {
-        srs_log(srs, (const char *) user_data);
+        sins_log(sins, (const char *) user_data);
     }
 }
 
-/* Advanced: `srs_on_command` runs synchronously on the mux worker thread, so it must return
+/* Advanced: `sins_on_command` runs synchronously on the mux worker thread, so it must return
    quickly (slow handlers >= 50 ms are logged by plugin name, and handlers stalling > 1.5 s are
-   disabled until the plugin restarts). Most plugins only need `srs_state_set` / `srs_state_subscribe`. */
-static int32_t on_command(void *user_data, srs_command *cmd)
+   disabled until the plugin restarts). Most plugins only need `sins_state_set` / `sins_state_subscribe`. */
+static int32_t on_command(void *user_data, sins_command *cmd)
 {
     const char *version = (const char *) user_data;
 
     if (cmd->opcode != 0x030 || version[0] == '\0') {
-        return SRS_HOOK_CONTINUE;
+        return SINS_HOOK_CONTINUE;
     }
 
-    srs_reply(cmd, version, strlen(version));
+    sins_reply(cmd, version, strlen(version));
 
-    return SRS_HOOK_STOP;
+    return SINS_HOOK_STOP;
 }
 
-static HRESULT init(void *user_data, srs_ctx *ctx)
+static HRESULT init(void *user_data, sins_ctx *ctx)
 {
     static char version[32];
-    srs_interface *nfc;
-    srs_interface *mux;
+    sins_interface *nfc;
+    sins_interface *mux;
 
     (void) user_data;
-    srs = ctx;
-    show_light = srs_setting_bool(ctx, "show_light", 1);
-    srs_setting_string(ctx, "fw_version", "", version, sizeof(version));
-    nfc = srs_resolve_service(ctx, "nfc");
-    mux = srs_resolve_service(ctx, "mux.nfc");
+    sins = ctx;
+    show_light = sins_setting_bool(ctx, "show_light", 1);
+    sins_setting_string(ctx, "fw_version", "", version, sizeof(version));
+    nfc = sins_resolve_service(ctx, "nfc");
+    mux = sins_resolve_service(ctx, "mux.nfc");
 
     if (nfc == NULL || mux == NULL) {
         return E_FAIL;
     }
 
-    srs_state *led = srs_get_state(nfc, "nfc.led.changed");
-    srs_state *detected = srs_get_state(nfc, "nfc.card.detected");
-    srs_state *removed = srs_get_state(nfc, "nfc.card.removed");
+    sins_state *led = sins_get_state(nfc, "nfc.led.changed");
+    sins_state *detected = sins_get_state(nfc, "nfc.card.detected");
+    sins_state *removed = sins_get_state(nfc, "nfc.card.removed");
     if (led == NULL || detected == NULL || removed == NULL) {
         return E_FAIL;
     }
-    srs_state_subscribe(led, on_led, NULL, NULL);
-    srs_state_subscribe(detected, on_card, "card detected", NULL);
-    srs_state_subscribe(removed, on_card, "card removed", NULL);
-    srs_on_command(mux, on_command, version);
+    sins_state_subscribe(led, on_led, NULL, NULL);
+    sins_state_subscribe(detected, on_card, "card detected", NULL);
+    sins_state_subscribe(removed, on_card, "card removed", NULL);
+    sins_on_command(mux, on_command, version);
 
     return S_OK;
 }
@@ -123,11 +123,11 @@ static const char manifest[] =
     "[about.fw_version]\n"
     "default = ''\n"
     "level = 'advanced'\n"
-    "en = ['Reader version', 'The version of the reader that the game gets to see. Empty for that of srs.']\n"
-    "zh = ['读卡器版本', '游戏看到的读卡器版本。留空则使用 srs 的。']\n"
-    "ja = ['リーダーのバージョン', 'ゲームに見せるリーダーのバージョン。空欄なら srs のものを使います。']\n";
+    "en = ['Reader version', 'The version of the reader that the game gets to see. Empty for that of sins.']\n"
+    "zh = ['读卡器版本', '游戏看到的读卡器版本。留空则使用 sins 的。']\n"
+    "ja = ['リーダーのバージョン', 'ゲームに見せるリーダーのバージョン。空欄なら sins のものを使います。']\n";
 
-SRS_EXPORT HRESULT srs_plugin_register(const srs_api *api, srs_registrar *reg)
+SINS_EXPORT HRESULT sins_plugin_register(const sins_api *api, sins_registrar *reg)
 {
-    return srs_register(api, reg, manifest, init, NULL);
+    return sins_register(api, reg, manifest, init, NULL);
 }

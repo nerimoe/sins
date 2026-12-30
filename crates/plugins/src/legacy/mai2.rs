@@ -1,6 +1,6 @@
 use dllhost::Arg;
-use srs_plugin::{Ctx, Result};
-use srs_sega::games::{Cabinet, Mai2, Mai2Led};
+use sins_plugin::{Ctx, Result};
+use sins_sega::games::{Cabinet, Mai2, Mai2Led};
 
 use super::Io;
 

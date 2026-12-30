@@ -1,4 +1,4 @@
-//! Loading DLLs into a process that srs starts, x64 or x86 alike.
+//! Loading DLLs into a process that sins starts, x64 or x86 alike.
 
 use std::ffi::c_void;
 use std::path::PathBuf;
@@ -288,7 +288,7 @@ unsafe fn start_at(hthread: HANDLE, pe64: bool, entry: u64) -> std::result::Resu
         Ok(())
     }
     #[cfg(not(target_pointer_width = "64"))]
-    Err("an x64 process is started by an x64 srs".to_string())
+    Err("an x64 process is started by an x64 sins".to_string())
 }
 
 /// Puts the program of `file` in the place of the program of a process that has not run yet,

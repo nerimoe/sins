@@ -470,7 +470,7 @@ impl Bus {
         let mut seen = watch.seq();
         let sent = self.topology_sent.clone();
         *sent.0.lock().unwrap() = seen;
-        let teller = std::thread::Builder::new().name("srs-topology".into());
+        let teller = std::thread::Builder::new().name("sins-topology".into());
         let _ = teller.spawn(move || {
             // What it tells follows from what has changed.
             let _follows = Following::begin();

@@ -1,12 +1,12 @@
-//! What srs says, from srs.exe and from the hook in each game process: on the console, which the
-//! processes that srs starts share, and in one file, `SRS_LOG_FILE`, which srs.exe makes anew each
+//! What sins says, from sins.exe and from the hook in each game process: on the console, which the
+//! processes that sins starts share, and in one file, `SINS_LOG_FILE`, which sins.exe makes anew each
 //! time and the others add to. Lines in the file say when and which process.
 //!
-//! srs.exe writes on a thread of its own (see [`write_in_background`]): a console that is slow,
+//! sins.exe writes on a thread of its own (see [`write_in_background`]): a console that is slow,
 //! or a file that is busy, must not hold up devices, as games give up on those that do not answer.
 //!
-//! - `SRS_LOG_STDERR=0`: not on the console.
-//! - `SRS_LOG_COMMANDS=1`: also every command the game sends to a device.
+//! - `SINS_LOG_STDERR=0`: not on the console.
+//! - `SINS_LOG_COMMANDS=1`: also every command the game sends to a device.
 
 use std::fs::File;
 use std::io::Write;
@@ -18,8 +18,8 @@ use std::time::Duration;
 
 use windows_sys::Win32::System::SystemInformation::GetLocalTime;
 
-/// The variable that names the file, for processes that srs starts.
-pub const FILE_VAR: &str = "SRS_LOG_FILE";
+/// The variable that names the file, for processes that sins starts.
+pub const FILE_VAR: &str = "SINS_LOG_FILE";
 
 static LOG_STDERR: AtomicBool = AtomicBool::new(true);
 static LOG_COMMANDS: AtomicBool = AtomicBool::new(false);
@@ -87,10 +87,10 @@ fn flag(var: &str) -> Option<bool> {
 
 /// Reads the variables, and opens the file to add to, if there is one.
 pub fn init_logging() {
-    if let Some(on) = flag("SRS_LOG_STDERR") {
+    if let Some(on) = flag("SINS_LOG_STDERR") {
         LOG_STDERR.store(on, Ordering::Relaxed);
     }
-    if let Some(on) = flag("SRS_LOG_COMMANDS") {
+    if let Some(on) = flag("SINS_LOG_COMMANDS") {
         LOG_COMMANDS.store(on, Ordering::Relaxed);
     }
     if let Some(path) = std::env::var_os(FILE_VAR) {
@@ -99,7 +99,7 @@ pub fn init_logging() {
     }
 }
 
-/// For srs.exe: starts `path` anew, and has the processes it starts add to it.
+/// For sins.exe: starts `path` anew, and has the processes it starts add to it.
 pub fn start_file(path: &Path) -> std::io::Result<()> {
     File::create(path)?;
     std::env::set_var(FILE_VAR, path);
@@ -107,12 +107,12 @@ pub fn start_file(path: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Set by srs for a process that is to have a console of its own.
-pub const OWN_CONSOLE: &str = "SRS_OWN_CONSOLE";
+/// Set by sins for a process that is to have a console of its own.
+pub const OWN_CONSOLE: &str = "SINS_OWN_CONSOLE";
 
 /// For a process that is to have a console of its own: Windows gives one only to programs of the
 /// console, and does not connect the output of others to it, so this does both, before the program
-/// sets up its own output. What it and srs write is seen there then.
+/// sets up its own output. What it and sins write is seen there then.
 pub fn use_own_console() {
     use windows_sys::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, INVALID_HANDLE_VALUE};
     use windows_sys::Win32::Storage::FileSystem::{
