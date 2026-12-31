@@ -271,6 +271,7 @@ version = "0.6.0"
 dependencies = [
  "bus",
  "dllhost",
+ "memchr",
  "miniz_oxide",
  "senbei-engine",
  "serde_json",

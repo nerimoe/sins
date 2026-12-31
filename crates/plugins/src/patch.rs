@@ -2,11 +2,17 @@
 //! memory when the game starts (`Sins::set_patches`). The files of the game stay as they are, and
 //! sins has no patch of its own: what there is to turn on comes from patch files.
 //!
-//! A patch file is for one build of one program of the game, and is called after it:
-//! `<file name of the program>-<time of its build>.json`, all in lower case, the time being the
-//! `TimeDateStamp` of the program in hex, such as `chusanapp.exe-6ad0af0b.json`. That time is the
-//! same in every copy of a build, however it was unpacked, which the entry point is not. The
-//! files are in the folder `sins\patches` next to that of the plugins. One puts them there by
+//! A patch file is for one program of the game, and is called after it, all in lower case:
+//! - `<file name of the program>-<time of its build>.json` for one build of it, the time being
+//!   the `TimeDateStamp` of the program in hex, such as `chusanapp.exe-6ad0af0b.json`. That time
+//!   is the same in every copy of a build, however it was unpacked, which the entry point is not.
+//! - `<file name of the program>.json` for every build, such as `chusanapp.exe.json`, which is
+//!   for patches that find their places themselves.
+//!
+//! Patches of one name are one patch, for builds that differ: the first that fits counts, and
+//! those of the file for the build come first.
+//!
+//! The files are in the folder `sins\patches` next to that of the plugins. One puts them there by
 //! hand, or names an address in `[patch] url`: sins then asks it for `<url>/<file>` for each
 //! program that it starts, as `launch` says them (its state `programs`), once each time sins
 //! runs, and again when the page of the plugin says so. What comes takes the place of the file
@@ -15,11 +21,17 @@
 //! starts itself: with `launch` turned off, there are none to patch.
 //!
 //! In a file is a list of patches as spice2x has them (its `patches.json`), of which those of
-//! the type `memory` are taken: each has a name, a description, and places, with the name of the
-//! module (`dllName`), where in it (`offset`), and the bytes without and with the patch
-//! (`dataDisabled`, `dataEnabled`) in hex. Unlike there, `offset` is where in the module as it
-//! is loaded, from its start, and not where in its file: copies of a build differ in how their
-//! files are laid out, and not in memory.
+//! two types are taken. Each has a name, a description, and places, with the name of the module
+//! (`dllName`):
+//! - `memory` says where each place is: where in the module (`offset`), and the bytes without
+//!   and with the patch (`dataDisabled`, `dataEnabled`) in hex. Unlike there, `offset` is where
+//!   in the module as it is loaded, from its start, and not where in its file: copies of a build
+//!   differ in how their files are laid out, and not in memory.
+//! - `signature` says what is there: the bytes in hex, with `??` for any (`signature`), and
+//!   those that go in their place (`replacement`), from `offset` in them on, `??` being what
+//!   stays. Unlike there, bytes that are found more than once are no place, unless `usage` says
+//!   which of them, from 0; and one with several places has them in a list `patches`, as
+//!   `memory` does.
 //!
 //! Each patch is a setting of `[patch.set]`, on or off, and without the user saying anything it
 //! is as the file of the game has it: a patch that the file comes with stays, and can be turned
@@ -121,9 +133,83 @@ impl Image {
         let from = (*raw + (at - *start)) as usize;
         self.bytes.get(from..from + len)
     }
+
+    /// Where the file has `pattern`, as places of the program as it is loaded.
+    fn find(&self, pattern: &Pattern) -> Vec<u32> {
+        // What is known for sure is looked for, and then the rest around it.
+        let sure = longest(pattern);
+        let bytes: Vec<u8> = pattern[sure.clone()].iter().copied().flatten().collect();
+        let finder = memchr::memmem::Finder::new(&bytes);
+        let mut found = Vec::new();
+        for (start, size, raw) in &self.sections {
+            let raw = *raw as usize;
+            let end = (raw + *size as usize).min(self.bytes.len());
+            let Some(section) = self.bytes.get(raw..end) else { continue };
+            let mut from = 0;
+            while let Some(at) = finder.find(&section[from..]).map(|at| from + at) {
+                from = at + 1;
+                let Some(first) = at.checked_sub(sure.start) else { continue };
+                let Some(here) = section.get(first..first + pattern.len()) else { continue };
+                if here.iter().zip(pattern).all(|(byte, want)| want.is_none_or(|w| w == *byte)) {
+                    found.push(*start + first as u32);
+                }
+            }
+        }
+        found
+    }
 }
 
-/// One place of a patch.
+impl Signature {
+    /// The place of `image` that is like this, whether that has the patch or not: only the bytes
+    /// that the patch changes, each part of them that is in one piece.
+    fn spots(&self, image: &Image) -> std::result::Result<Vec<Spot>, String> {
+        // The one without the patch is it. What the patch makes of it may be like much else, so
+        // that is looked for only if there is none, or to count all of them.
+        let mut found = image.find(&self.off);
+        if found.is_empty() || self.usage.is_some() {
+            found.extend(image.find(&self.on));
+            found.sort_unstable();
+            found.dedup();
+        }
+        let what = "what it looks for is";
+        let first = match (self.usage, &found[..]) {
+            (Some(n), found) => *found.get(n).ok_or(format!(
+                "{what} there {} times, and not {}",
+                found.len(),
+                n + 1
+            ))?,
+            (None, [one]) => *one,
+            (None, []) => return Err(format!("{what} not there")),
+            (None, _) => return Err(format!("{what} there {} times", found.len())),
+        };
+        let has = image.at(first, self.off.len()).ok_or(format!("{what} not in one part"))?;
+        let mut spots: Vec<Spot> = Vec::new();
+        for (n, ((off, on), has)) in self.off.iter().zip(&self.on).zip(has).enumerate() {
+            let (Some(on), true) = (on, off != on) else { continue };
+            let at = first + n as u32;
+            // What was there before the patch is not known, so there is no turning it off.
+            if off.is_none() && *on == *has {
+                return Err(format!("{}+{at:x} has the patch already", self.module));
+            }
+            let off = off.unwrap_or(*has);
+            match spots.last_mut() {
+                Some(last) if last.at + last.on.len() as u32 == at => {
+                    last.off.push(off);
+                    last.on.push(*on);
+                }
+                _ => spots.push(Spot {
+                    module: self.module.clone(),
+                    at,
+                    off: vec![off],
+                    on: vec![*on],
+                }),
+            }
+        }
+        Ok(spots)
+    }
+}
+
+/// One place of a patch, in the program that it was looked for in.
 #[derive(Clone, Debug, PartialEq)]
 struct Spot {
     module: String,
@@ -132,12 +218,33 @@ struct Spot {
     on: Vec<u8>,
 }
 
+/// Bytes of which some may be any.
+type Pattern = Vec<Option<u8>>;
+
+/// What is at one place of a patch, wherever that is.
+#[derive(Clone, Debug, PartialEq)]
+struct Signature {
+    module: String,
+    /// Without the patch and with it, of one length.
+    off: Pattern,
+    on: Pattern,
+    /// Which of those that are found, if there may be more than one.
+    usage: Option<usize>,
+}
+
+/// One place of a patch as a file has it.
+#[derive(Clone, Debug, PartialEq)]
+enum Sought {
+    At(Spot),
+    Like(Signature),
+}
+
 /// A patch as a file has it.
 #[derive(Clone, Debug, PartialEq)]
 struct Definition {
     name: String,
     about: String,
-    spots: Vec<Spot>,
+    places: Vec<Sought>,
 }
 
 fn hex(text: &str) -> Option<Vec<u8>> {
@@ -147,6 +254,57 @@ fn hex(text: &str) -> Option<Vec<u8>> {
     }
     let pairs = digits.chunks(2).map(|pair| std::str::from_utf8(pair).ok());
     pairs.map(|pair| u8::from_str_radix(pair?, 16).ok()).collect()
+}
+
+/// Hex in which `??`, or `XX`, is any byte.
+fn pattern(text: &str) -> Option<Pattern> {
+    let digits: Vec<u8> = text.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if digits.is_empty() || digits.len() % 2 != 0 {
+        return None;
+    }
+    let byte = |pair: &[u8]| match pair {
+        b"??" | b"XX" => Some(None),
+        pair => Some(Some(hex(std::str::from_utf8(pair).ok()?)?[0])),
+    };
+    digits.chunks(2).map(byte).collect()
+}
+
+fn signature(place: &Json) -> std::result::Result<Signature, String> {
+    let text = |key: &str| place.get(key).and_then(Json::as_str).ok_or(format!("no {key}"));
+    let number = |key: &str| match place.get(key) {
+        None => Ok(None),
+        Some(n) => n.as_u64().map(|n| Some(n as usize)).ok_or(format!("{key} is no number")),
+    };
+    let off = pattern(text("signature")?).ok_or("signature is not in hex")?;
+    let instead = pattern(text("replacement")?).ok_or("replacement is not in hex")?;
+    let from = number("offset")?.unwrap_or(0);
+    let mut on = off.clone();
+    let part = from.checked_add(instead.len()).and_then(|end| on.get_mut(from..end));
+    for (byte, instead) in part.ok_or("replacement goes beyond signature")?.iter_mut().zip(instead)
+    {
+        *byte = instead.or(*byte);
+    }
+    if off == on {
+        return Err("replacement changes nothing".to_string());
+    }
+    if longest(&off).is_empty() || longest(&on).is_empty() {
+        return Err("signature is of any bytes".to_string());
+    }
+    Ok(Signature { module: text("dllName")?.to_string(), off, on, usage: number("usage")? })
+}
+
+/// The longest part of `pattern` that is not of any bytes.
+fn longest(pattern: &Pattern) -> std::ops::Range<usize> {
+    let (mut best, mut start) = (0..0, 0);
+    for end in 0..=pattern.len() {
+        if pattern.get(end).copied().flatten().is_none() {
+            if end - start > best.len() {
+                best = start..end;
+            }
+            start = end + 1;
+        }
+    }
+    best
 }
 
 fn spot(place: &Json) -> std::result::Result<Spot, String> {
@@ -174,18 +332,27 @@ fn definitions(json: &str) -> std::result::Result<(Vec<Definition>, Vec<String>)
         if name.is_empty() || kind == "group" {
             continue;
         }
-        if kind != "memory" {
-            left.push(format!("'{name}': patches of the type '{kind}' are not taken yet"));
-            continue;
-        }
-        let places = patch.get("patches").and_then(Json::as_array);
-        let spots: std::result::Result<Vec<Spot>, String> =
-            places.into_iter().flatten().map(spot).collect();
-        match spots {
-            Ok(spots) if !spots.is_empty() => {
+        let places = patch.get("patches").and_then(Json::as_array).map(Vec::as_slice);
+        let places: std::result::Result<Vec<Sought>, String> = match kind {
+            "memory" => {
+                places.unwrap_or_default().iter().map(|p| spot(p).map(Sought::At)).collect()
+            }
+            // spice2x has the one place in the patch itself.
+            "signature" => places
+                .unwrap_or(std::slice::from_ref(patch))
+                .iter()
+                .map(|p| signature(p).map(Sought::Like))
+                .collect(),
+            _ => {
+                left.push(format!("'{name}': patches of the type '{kind}' are not taken yet"));
+                continue;
+            }
+        };
+        match places {
+            Ok(places) if !places.is_empty() => {
                 let about = [text("description"), text("caution")];
                 let about: Vec<&str> = about.into_iter().filter(|part| !part.is_empty()).collect();
-                taken.push(Definition { name: name.to_string(), about: about.join(" "), spots });
+                taken.push(Definition { name: name.to_string(), about: about.join(" "), places });
             }
             Ok(_) => left.push(format!("'{name}': it has no places")),
             Err(why) => left.push(format!("'{name}': {why}")),
@@ -197,11 +364,11 @@ fn definitions(json: &str) -> std::result::Result<(Vec<Definition>, Vec<String>)
 /// Whether the file of the game has a patch, by what `read` finds at each of its places. `Err`
 /// says where it has neither, or both: the patch is of another build then.
 fn on_disk(
-    patch: &Definition,
+    spots: &[Spot],
     read: impl Fn(&Spot) -> Option<Vec<u8>>,
 ) -> std::result::Result<bool, String> {
     let mut found: Option<bool> = None;
-    for spot in &patch.spots {
+    for spot in spots {
         let at = format!("{}+{:x}", spot.module, spot.at);
         let bytes = read(spot).ok_or(format!("{at} is not in the file"))?;
         let on = match bytes {
@@ -254,9 +421,11 @@ fn program_of(command: &str) -> Option<PathBuf> {
     (!path.is_empty()).then(|| PathBuf::from(path))
 }
 
-/// The patch file of a program: its file name and the time of its build, in lower case.
-fn file_of(name: &str, timestamp: u32) -> String {
-    format!("{}-{timestamp:08x}.json", name.to_ascii_lowercase())
+/// The patch files of a program, that of its build first: its file name in lower case, with the
+/// time of its build and without.
+fn files_of(name: &str, timestamp: u32) -> [String; 2] {
+    let name = name.to_ascii_lowercase();
+    [format!("{name}-{timestamp:08x}.json"), format!("{name}.json")]
 }
 
 /// A patch that fits the game, with whether its file has it.
@@ -264,7 +433,9 @@ struct Offer {
     /// `<program>_<patch>`, as `[patch.set]` and the hook have it.
     key: String,
     program: String,
-    patch: Definition,
+    name: String,
+    about: String,
+    spots: Vec<Spot>,
     on_disk: bool,
 }
 
@@ -283,58 +454,77 @@ impl Offer {
         };
         match on == self.on_disk {
             true => Vec::new(),
-            false => self.patch.spots.iter().map(place).collect(),
+            false => self.spots.iter().map(place).collect(),
         }
     }
 
     fn setting(&self) -> Setting {
-        let name = format!("{}: {}", self.program, self.patch.name);
+        let name = format!("{}: {}", self.program, self.name);
         let mut setting = Setting::new(format!("set.{}", self.key), Some(self.on_disk));
         for lang in ["en", "zh", "ja"] {
-            setting = setting.text(lang, &name, &self.patch.about);
+            setting = setting.text(lang, &name, &self.about);
         }
         setting
     }
 }
 
-/// What a patch file gives for the program at `path`: the patches that fit, and what to say of
-/// the others.
+/// Adds what a patch file gives for the program at `path` to `all`, what other files gave for it:
+/// the patches that fit. Returns what to say of the others.
 fn offers(
     path: &Path,
     image: &Image,
     json: &str,
-) -> std::result::Result<(Vec<Offer>, Vec<String>), String> {
+    all: &mut Vec<Offer>,
+) -> std::result::Result<Vec<String>, String> {
     let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let (patches, mut said) = definitions(json)?;
     // A patch may have places in DLLs next to the program.
     let others: Mutex<BTreeMap<String, Option<Arc<Image>>>> = Mutex::default();
+    let other = |module: &str| {
+        let mut others = others.lock().unwrap();
+        let read = || Image::read(&path.with_file_name(module)).ok().map(Arc::new);
+        others.entry(module.to_ascii_lowercase()).or_insert_with(read).clone()
+    };
     let read = |spot: &Spot| {
         if spot.module.eq_ignore_ascii_case(&name) {
             return image.at(spot.at, spot.off.len()).map(<[u8]>::to_vec);
         }
-        let mut others = others.lock().unwrap();
-        let other = others
-            .entry(spot.module.to_ascii_lowercase())
-            .or_insert_with(|| Image::read(&path.with_file_name(&spot.module)).ok().map(Arc::new));
-        other.as_ref()?.at(spot.at, spot.off.len()).map(<[u8]>::to_vec)
+        other(&spot.module)?.at(spot.at, spot.off.len()).map(<[u8]>::to_vec)
     };
-    let mut all: Vec<Offer> = Vec::new();
-    for patch in patches {
-        match on_disk(&patch, read) {
-            Ok(on_disk) => {
-                let base = format!("{}_{}", slug(&stem), slug(&patch.name));
+    let find = |place: Sought| match place {
+        Sought::At(spot) => Ok(vec![spot]),
+        Sought::Like(like) if like.module.eq_ignore_ascii_case(&name) => like.spots(image),
+        Sought::Like(like) => {
+            like.spots(&*other(&like.module).ok_or(format!("there is no {}", like.module))?)
+        }
+    };
+    let mut unfit = Vec::new();
+    for Definition { name: patch, about, places } in patches {
+        if all.iter().any(|offer| offer.name == patch) {
+            continue;
+        }
+        let spots: std::result::Result<Vec<_>, String> = places.into_iter().map(find).collect();
+        let spots = spots.map(|spots| spots.concat());
+        match spots.and_then(|spots| Ok((on_disk(&spots, read)?, spots))) {
+            Ok((on_disk, spots)) => {
+                let base = format!("{}_{}", slug(&stem), slug(&patch));
                 let taken = |key: &str| all.iter().any(|offer| offer.key == key);
                 let key = match taken(&base) {
                     false => base,
                     true => (2..).map(|n| format!("{base}_{n}")).find(|key| !taken(key)).unwrap(),
                 };
-                all.push(Offer { key, program: name.clone(), patch, on_disk });
+                all.push(Offer { key, program: name.clone(), name: patch, about, spots, on_disk });
             }
-            Err(why) => said.push(format!("'{}' is not for this {name}: {why}", patch.name)),
+            Err(why) => unfit.push((patch, why)),
         }
     }
-    Ok((all, said))
+    unfit.retain(|(patch, _)| !all.iter().any(|offer| offer.name == *patch));
+    unfit.dedup();
+    said.extend(
+        unfit.iter().map(|(patch, why)| format!("'{patch}' is not for this {name}: {why}")),
+    );
+    Ok(said)
 }
 
 /// Gets the patch file `file` from the address `base` and keeps it in `folder`, in place of the
@@ -414,8 +604,8 @@ impl Patcher {
         Some(image)
     }
 
-    fn programs(&self) -> Vec<(PathBuf, Arc<Image>, String)> {
-        let mut all: Vec<(PathBuf, Arc<Image>, String)> = Vec::new();
+    fn programs(&self) -> Vec<(PathBuf, Arc<Image>, [String; 2])> {
+        let mut all: Vec<(PathBuf, Arc<Image>, [String; 2])> = Vec::new();
         let said = self.programs.get().map(|heard| {
             heard.0.value(|v| String::from_utf8_lossy(v.unwrap_or_default()).into_owned())
         });
@@ -426,9 +616,9 @@ impl Patcher {
             let Some(path) = program_of(command) else { continue };
             let Some(image) = self.image(&path) else { continue };
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let file = file_of(&name, image.timestamp);
-            if !all.iter().any(|(.., other)| *other == file) {
-                all.push((path, image, file));
+            let files = files_of(&name, image.timestamp);
+            if !all.iter().any(|(.., other)| *other == files) {
+                all.push((path, image, files));
             }
         }
         all
@@ -438,58 +628,63 @@ impl Patcher {
     fn look(&self) {
         let (mut settings, mut places, mut items) = (Vec::new(), Vec::new(), Vec::new());
         let wanted = self.wanted.lock().unwrap().1.clone();
-        for (path, image, file) in self.programs() {
+        for (path, image, files) in self.programs() {
             let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let fetched = self.fetched.lock().unwrap().get(&file).cloned();
-            let json = std::fs::read_to_string(self.folder.join(&file));
-            let (state, note, said) = match json
-                .map_err(|e| e.to_string())
-                .and_then(|json| offers(&path, &image, &json))
-            {
-                Ok((offers, said)) => {
-                    let mut on = Vec::new();
-                    for offer in &offers {
-                        let key = offer.key.as_str();
-                        let turned = wanted.get(key).copied().unwrap_or(offer.on_disk);
-                        let changed = offer.places(turned);
-                        if !changed.is_empty() {
-                            on.push(format!(
-                                "{} {}",
-                                offer.patch.name,
-                                if turned { "on" } else { "off" }
-                            ));
+            let mut all = Vec::new();
+            for file in files {
+                let before = all.len();
+                let fetched = self.fetched.lock().unwrap().get(&file).cloned();
+                let json = std::fs::read_to_string(self.folder.join(&file));
+                let (state, note, said) = match json
+                    .map_err(|e| e.to_string())
+                    .and_then(|json| offers(&path, &image, &json, &mut all))
+                {
+                    Ok(mut said) => {
+                        let mut on: Vec<String> = Vec::new();
+                        for offer in &all[before..] {
+                            let key = offer.key.as_str();
+                            let turned = wanted.get(key).copied().unwrap_or(offer.on_disk);
+                            let changed = offer.places(turned);
+                            if !changed.is_empty() {
+                                on.push(format!(
+                                    "{} {}",
+                                    offer.name,
+                                    if turned { "on" } else { "off" }
+                                ));
+                            }
+                            places.extend(changed);
+                            settings.push(offer.setting());
                         }
-                        places.extend(changed);
-                        settings.push(offer.setting());
+                        if !on.is_empty() {
+                            said.push(format!("{name}: {}", on.join(", ")));
+                        }
+                        let count = all.len() - before;
+                        let note = text!(
+                            &self.lang,
+                            en = "{count} patches",
+                            zh = "{count} 个补丁",
+                            ja = "{count} 個のパッチ",
+                        );
+                        ("ready", note, said)
                     }
-                    let mut said = said;
-                    if !on.is_empty() {
-                        said.push(format!("{name}: {}", on.join(", ")));
+                    // No file is nothing to say, unless one was asked for and did not come.
+                    Err(_) if !self.folder.join(&file).exists() => match fetched {
+                        Some((state, note)) => (state, note, Vec::new()),
+                        None => ("none", String::new(), Vec::new()),
+                    },
+                    Err(why) => {
+                        ("failed", why.clone(), vec![format!("{file} cannot be used: {why}")])
                     }
-                    let count = offers.len();
-                    let note = text!(
-                        &self.lang,
-                        en = "{count} patches",
-                        zh = "{count} 个补丁",
-                        ja = "{count} 個のパッチ",
-                    );
-                    ("ready", note, said)
+                };
+                let mut told = self.said.lock().unwrap();
+                if told.get(&file) != Some(&said) {
+                    for line in &said {
+                        dprintf!("Patch: {line}\n");
+                    }
+                    told.insert(file.clone(), said);
                 }
-                // No file is nothing to say, unless one was asked for and did not come.
-                Err(_) if !self.folder.join(&file).exists() => match fetched {
-                    Some((state, note)) => (state, note, Vec::new()),
-                    None => ("none", String::new(), Vec::new()),
-                },
-                Err(why) => ("failed", why.clone(), vec![format!("{file} cannot be used: {why}")]),
-            };
-            let mut before = self.said.lock().unwrap();
-            if before.get(&file) != Some(&said) {
-                for line in &said {
-                    dprintf!("Patch: {line}\n");
-                }
-                before.insert(file.clone(), said);
+                items.push(format!("{name}\t{file}\t{state}\t{note}"));
             }
-            items.push(format!("{name}\t{file}\t{state}\t{note}"));
         }
         let _ = self.ctx.describe_settings(&settings);
         let _ = self.sins.set_patches(&places);
@@ -504,7 +699,7 @@ impl Patcher {
             return;
         }
         let mut new = false;
-        for (_, _, file) in self.programs() {
+        for file in self.programs().into_iter().flat_map(|(.., files)| files) {
             if self.asked.lock().unwrap().insert(file.clone()) {
                 self.fetched.lock().unwrap().insert(file.clone(), ("fetching", String::new()));
                 new |= self.fetch.send((base.clone(), file)).is_ok();
@@ -523,7 +718,7 @@ impl Patcher {
                 dprintf!("Patch: {file} is fetched\n");
                 fetched.remove(&file);
             }
-            // The server has no patches for this build, which is nothing gone wrong.
+            // The server has none by this name, which is nothing gone wrong.
             Err(why) if why == "HTTP status 404" => {
                 dprintf!("Patch: the server has no {file}\n");
                 fetched.remove(&file);
@@ -697,7 +892,10 @@ mod tests {
     #[test]
     fn a_patch_file_is_called_after_the_program_and_the_time_of_its_build() {
         let image = Image::of(program(0x6ad0af0b)).unwrap();
-        assert_eq!(file_of("chusanApp.exe", image.timestamp), "chusanapp.exe-6ad0af0b.json");
+        assert_eq!(
+            files_of("chusanApp.exe", image.timestamp),
+            ["chusanapp.exe-6ad0af0b.json", "chusanapp.exe.json"]
+        );
         assert!(Image::of(b"MZ no program".to_vec()).is_none());
         // Places are where the program is in memory, wherever that is in the file.
         assert_eq!(image.at(0x1010, 2), Some(&[0x75, 0x3f][..]));
@@ -740,20 +938,21 @@ mod tests {
         let (patches, left) = definitions(FILE).unwrap();
         assert_eq!(patches.len(), 4);
         assert_eq!(patches[0].about, "For speakers. May be silent.");
-        assert_eq!(patches[0].spots[0].on, [0x90, 0x90]);
+        assert!(matches!(&patches[0].places[..], [Sought::At(spot)] if spot.on == [0x90, 0x90]));
         assert_eq!(left, ["'A number': patches of the type 'number' are not taken yet"]);
         assert!(definitions("<html>").is_err() && definitions("{}").is_err());
 
         let image = Image::of(program(1)).unwrap();
-        let (offers, said) = offers(Path::new(r"bin\Game.exe"), &image, FILE).unwrap();
+        let mut offers = Vec::new();
+        let said = super::offers(Path::new(r"bin\Game.exe"), &image, FILE, &mut offers).unwrap();
         let keys: Vec<(&str, bool)> = offers.iter().map(|o| (o.key.as_str(), o.on_disk)).collect();
-        // The second has one place off and one on; the last is on in the file.
+        // The first shared sound has one place off and one on; the other is on in the file, and
+        // is the one that counts.
         assert_eq!(keys, [("game_two_channels", false), ("game_shared_sound", true)]);
         assert_eq!(
             said,
             [
                 "'A number': patches of the type 'number' are not taken yet",
-                "'Shared sound' is not for this Game.exe: game.exe+1010 is on, and other places are not",
                 "'Of another build' is not for this Game.exe: game.exe+1011 has 3f",
             ]
         );
@@ -770,11 +969,91 @@ mod tests {
                 before: vec![vec![0x75, 0x3f]],
             }]
         );
+        // What another file has by a name that is there already does not count.
+        let said = super::offers(Path::new("Game.exe"), &image, FILE, &mut offers).unwrap();
+        assert_eq!((offers.len(), said.len()), (2, 2));
         // One that the file comes with can be turned off.
         assert_eq!(offers[1].places(true), []);
         assert_eq!(offers[1].places(false)[0].bytes, [0x00]);
         let setting = offers[1].setting();
         assert_eq!(setting.key, "set.game_shared_sound");
+    }
+
+    #[test]
+    fn a_patch_that_says_what_is_at_its_places_finds_them_in_any_build() {
+        let mut file = program(1);
+        // The same bytes twice, a third time with the patch, and some of another kind.
+        file[0x240..0x246].copy_from_slice(&[0x85, 0xc0, 0x74, 0x11, 0x22, 0x33]);
+        file[0x260..0x266].copy_from_slice(&[0x85, 0xc0, 0x74, 0x44, 0x22, 0x33]);
+        file[0x280..0x286].copy_from_slice(&[0x85, 0xc0, 0xeb, 0x55, 0x22, 0x33]);
+        file[0x440..0x448].copy_from_slice(&[0xfa, 1, 2, 3, 0xf5, 4, 5, 6]);
+        let image = Image::of(file).unwrap();
+        let of = |rest: &str| {
+            let json =
+                format!(r#"[{{"name": "P", "type": "signature", "dllName": "game.exe", {rest}}}]"#);
+            let mut all = Vec::new();
+            let said = offers(Path::new("Game.exe"), &image, &json, &mut all).unwrap();
+            (all, said)
+        };
+        let places = |rest: &str| {
+            let (offers, said) = of(rest);
+            assert_eq!(said, [""; 0]);
+            let on = offers[0].on_disk;
+            let spots = offers[0].spots.iter();
+            (on, spots.map(|s| (s.at, s.off.clone(), s.on.clone())).collect::<Vec<_>>())
+        };
+        let like = r#""signature": "85 C0 74 ?? 22 33", "replacement": "EB", "offset": 2"#;
+
+        // Only what changes is a place of the patch.
+        assert_eq!(
+            places(r#""signature": "85 C0 74 11", "replacement": "85 C0 EB 11""#),
+            (false, vec![(0x1042, vec![0x74], vec![0xeb])])
+        );
+        // What stays may be anything, and so may what is there before.
+        assert_eq!(
+            places(r#""signature": "?? 01 02 03 ?? 04", "replacement": "00 ?? XX ?? 00""#),
+            (false, vec![(0x3040, vec![0xfa], vec![0]), (0x3044, vec![0xf5], vec![0])])
+        );
+        // More than one is none, unless it says which, and then one with the patch counts too.
+        let (none, said) = of(like);
+        assert!(none.is_empty());
+        assert_eq!(said, ["'P' is not for this Game.exe: what it looks for is there 2 times"]);
+        assert_eq!(
+            places(&format!(r#"{like}, "usage": 1"#)),
+            (false, vec![(0x1062, vec![0x74], vec![0xeb])])
+        );
+        assert_eq!(
+            places(&format!(r#"{like}, "usage": 2"#)),
+            (true, vec![(0x1082, vec![0x74], vec![0xeb])])
+        );
+        let (_, said) = of(&format!(r#"{like}, "usage": 3"#));
+        assert_eq!(
+            said,
+            ["'P' is not for this Game.exe: what it looks for is there 3 times, and not 4"]
+        );
+        // One that the file has, without a word of what was there before, cannot be turned off.
+        let (none, said) = of(r#""signature": "85 C0 ?? 55", "replacement": "EB", "offset": 2"#);
+        assert!(none.is_empty());
+        assert_eq!(said, ["'P' is not for this Game.exe: game.exe+1082 has the patch already"]);
+        let (_, said) = of(r#""signature": "AB CD", "replacement": "00""#);
+        assert_eq!(said, ["'P' is not for this Game.exe: what it looks for is not there"]);
+
+        // Several places, which are changed together.
+        let both = format!(
+            r#""patches": [{{"dllName": "game.exe", {like}, "usage": 0}},
+                          {{"dllName": "game.exe", {like}, "usage": 1}}]"#
+        );
+        assert_eq!(places(&both).1.len(), 2);
+
+        // What says nothing is told apart from what does not fit.
+        for (rest, why) in [
+            (r#""signature": "85", "replacement": "85""#, "replacement changes nothing"),
+            (r#""signature": "85", "replacement": "00 00""#, "replacement goes beyond signature"),
+            (r#""signature": "?? ??", "replacement": "00""#, "signature is of any bytes"),
+            (r#""signature": "8", "replacement": "00""#, "signature is not in hex"),
+        ] {
+            assert_eq!(of(rest).1, [format!("'P': {why}")]);
+        }
     }
 
     /// Answers `requests` requests for files by their path, with 404 for any other.
