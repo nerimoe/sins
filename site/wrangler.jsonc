@@ -1,0 +1,11 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "sins-site",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "routes": [{ "pattern": "sins.neri.moe", "custom_domain": true }],
+  "assets": {
+    "directory": ".vitepress/dist",
+    "not_found_handling": "404-page"
+  }
+}
