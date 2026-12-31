@@ -1,10 +1,84 @@
-//! What `auto` takes over from `segatools.ini` when it generates `sins.toml`.
+//! Built-in `migrate.segatools`: makes a folder that is set up for segatools one of sins, when
+//! `auto` makes its `sins.toml` (hook `import`).
+//! - What the user has set in `segatools.ini` goes into the new file. The first one counts in the
+//!   folders where `launch` looks for programs, and then the working folder.
+//! - The IO DLLs that it names go into the plugins folder.
+//! - What was there for segatools only goes into `segatools_backup`: the scripts that start the game
+//!   with its `inject`, `inject` itself, its hook DLLs, and `segatools.ini`. With an IO DLL there is
+//!   a copy of that in the working folder, next to `sins.toml`: that is where such a DLL looks for
+//!   its own settings.
+//!
+//! Nothing is deleted or overwritten, and what it did is said at the top of `sins.toml`.
+//!
+//! The keys that a cabinet is played with are not settings of segatools itself, but of the IO DLL
+//! that comes with it, for which the keyboard of sins stands in. Another IO DLL may read them or
+//! not, and may take them for something else: with one, they are left to it.
 
 use std::path::{Path, PathBuf};
 
-use sins_plugin::text;
-
+use sins_plugin::sins::Sins;
+use sins_plugin::{config, text, Ctx, Flow, Plugin, Registrar, Result, Update};
+use sins_sega::games::ChuniSlider;
 use winhook::toml::TomlValue;
+
+pub fn register(reg: &mut Registrar<'_>) {
+    sins_plugin::plugin::register::<Segatools>(reg);
+}
+
+config! {
+    #[name(en = "Import from segatools", zh = "从 segatools 迁移", ja = "segatools からの移行")]
+    #[doc(
+        en = "When sins.toml is created, imports segatools.ini, puts the IO DLLs it names into the plugins folder, and moves files used only by segatools to segatools_backup. Does nothing after that.",
+        zh = "生成 sins.toml 时导入 segatools.ini，把其中指定的 IO DLL 放入插件文件夹，并把仅 segatools 使用的文件移至 segatools_backup。此后不再起作用。",
+        ja = "sins.toml の生成時に segatools.ini を取り込み、指定された IO DLL をプラグインフォルダーに入れ、segatools だけが使うファイルを segatools_backup に移します。その後は何もしません。",
+    )]
+    pub struct Settings {}
+}
+
+struct Segatools;
+
+impl Plugin for Segatools {
+    const NAME: &'static str = "migrate.segatools";
+    const CATEGORY: sins_plugin::Category = sins_sega::category::SINS;
+    type Config = Settings;
+    type Uses = Sins;
+
+    fn start(ctx: Ctx, _: Settings, sins: Sins) -> Result<Self> {
+        let places = ctx.when_service("launch", |_, launch| launch.state("places"))?;
+        let plugins = sins.plugins()?;
+        ctx.when_service("auto", move |ctx, auto| {
+            let (places, plugins) = (places.clone(), plugins.clone());
+            auto.hook("import")?.attach(move |config| {
+                let home = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+                let places = places.get().map(|places| {
+                    places.value(|v| String::from_utf8_lossy(v.unwrap_or(&[])).into_owned())
+                });
+                let mut dirs: Vec<PathBuf> =
+                    places.iter().flat_map(|places| places.lines()).map(PathBuf::from).collect();
+                dirs.push(home.clone());
+                let dirs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
+                let Some(mut import) = find(&dirs).and_then(|path| import(&path)) else {
+                    return Flow::Continue;
+                };
+                if !plugins.is_empty() {
+                    for line in import.tidy(&home.join(&plugins), &home) {
+                        ctx.log(line);
+                    }
+                }
+                let lang = sins.language().unwrap_or_default();
+                let before = config.data().to_vec();
+                config.set(&[&before, import.lines(&lang).as_bytes()].concat());
+                Flow::Continue
+            })
+        })?;
+        Ok(Self)
+    }
+
+    /// It only does something when the config is made.
+    fn update(&mut self, _: Ctx, _: Settings) -> Result<Update> {
+        Ok(Update::Applied)
+    }
+}
 
 /// Settings of `segatools.ini` in the terms of sins, and what had no place.
 #[derive(Debug, Default, PartialEq)]
@@ -16,7 +90,8 @@ pub struct Import {
     pub left: Vec<String>,
     /// DLLs that go into the sins\plugins folder, such as that of `[aimeio] path`.
     pub dlls: Vec<String>,
-    /// `[section] key` of the sections of those DLLs, which they read from `segatools.ini` themselves.
+    /// `[section] key` of what is not imported but may be something to those DLLs, which read
+    /// `segatools.ini` themselves.
     pub theirs: Vec<String>,
     /// Those of `dlls` that are in the plugins folder now, see [`Import::tidy`].
     pub placed: Vec<String>,
@@ -117,11 +192,25 @@ const MAP: &[(&str, &str, &str, As)] = &[
     ("aime", "scan", "keyboard.nfc.scan", As::Key),
     ("vfd", "enable", "devices.vfd", As::Flag),
     ("io4", "enable", "devices.io4", As::Flag),
-    // What every cabinet has, whatever the game.
-    ("io4", "test", "keyboard.cabinet.test", As::Key),
-    ("io4", "service", "keyboard.cabinet.service", As::Key),
-    ("io4", "coin", "keyboard.cabinet.coin", As::Key),
 ];
+
+/// Where a key that a cabinet is played with goes: a setting that the IO DLL reads which comes with
+/// segatools. That of CHUNITHM has them in `[io3]` for the IO4 as well, by its old name. `None` for
+/// any other setting.
+fn played_with(section: &str, key: &str) -> Option<String> {
+    let nth = |start: &str, last: usize| {
+        key.strip_prefix(start)?.parse().ok().filter(|n| (1..=last).contains(n))
+    };
+    match (section, key) {
+        ("io3" | "io4", "test" | "service" | "coin") => Some(format!("keyboard.cabinet.{key}")),
+        ("ir", _) => nth("ir", 6).map(|n| format!("keyboard.chuni.ir{n}")),
+        ("slider", _) => nth("cell", ChuniSlider::COLUMNS * 2).map(|cell| {
+            let (column, lower) = (ChuniSlider::COLUMNS - (cell - 1) / 2, cell % 2 == 0);
+            format!("keyboard.chuni.slider.{column}.{}", if lower { "down" } else { "up" })
+        }),
+        _ => None,
+    }
+}
 
 /// Reads `path`. Where devices are, sins knows from the game.
 pub fn import(path: &Path) -> Option<Import> {
@@ -130,6 +219,13 @@ pub fn import(path: &Path) -> Option<Import> {
     let all = parse(&String::from_utf8_lossy(&text));
     // `path32` and `path64` are for games that come for both.
     let is_path = |key: &str| matches!(key, "path" | "path32" | "path64");
+    let names_dll = |section: &str, key: &str| section.ends_with("io") && is_path(key);
+    // One that plays the game, and not only reads cards.
+    let plays = all.iter().any(|(s, k, _)| names_dll(s, k) && s != "aimeio");
+    // Off, or else `[ir]` counts for nothing: one key stands for all of the sensors then, for which
+    // sins has nothing.
+    let one_ir = all.iter().any(|(s, k, v)| s == "io3" && k == "ir" && number(v) != Some(0));
+    let one_ir = one_ir || !all.iter().any(|(s, k, _)| s == "io3" && k == "ir");
     let of_dll = |section: &str| {
         section.ends_with("io") && all.iter().any(|(s, k, _)| s == section && is_path(k))
     };
@@ -139,6 +235,15 @@ pub fn import(path: &Path) -> Option<Import> {
             continue;
         }
         let flag = |value: &str| number(value).map(|n| n != 0);
+        if let Some(to) = played_with(&section, &key) {
+            match number(&value) {
+                Some(code) if !plays && !(section == "ir" && one_ir) => {
+                    import.settings.push((to, TomlValue::Str(format!("0x{code:02X}"))))
+                }
+                _ => import.left.push(format!("[{section}] {key}")),
+            }
+            continue;
+        }
         let mapped = MAP.iter().find(|(s, k, ..)| *s == section && *k == key);
         let converted = match mapped {
             Some(&(_, _, to, how)) => {
@@ -168,7 +273,7 @@ pub fn import(path: &Path) -> Option<Import> {
                 ("slider", "enable") => {
                     flag(&value).map(|on| vec![("devices.slider".into(), TomlValue::Bool(on))])
                 }
-                (_, key) if section.ends_with("io") && is_path(key) => {
+                (section, key) if names_dll(section, key) => {
                     if !import.dlls.contains(&value) {
                         import.dlls.push(value.clone());
                     }
@@ -181,6 +286,11 @@ pub fn import(path: &Path) -> Option<Import> {
             Some(settings) => import.settings.extend(settings),
             None => import.left.push(format!("[{section}] {key}")),
         }
+    }
+    // Which settings a DLL has is for it to know.
+    if !import.dlls.is_empty() {
+        let left = std::mem::take(&mut import.left);
+        import.theirs.extend(left);
     }
     Some(import)
 }
@@ -273,12 +383,32 @@ fn move_file(from: &Path, to: &Path) -> std::io::Result<()> {
     })
 }
 
+/// What the `segatools.ini` that DLLs read starts with. Its other text may be in any encoding.
+const THEIRS: &str = "; sins does not read this file: its settings are in sins.toml. It is here for the\r\n; IO DLLs in sins\\plugins, which read their own settings from it.\r\n\r\n";
+
+/// `ini` with [`THEIRS`] at its start, if there is a place for it.
+fn for_dlls(ini: &[u8]) -> Vec<u8> {
+    let utf16 = ini.starts_with(&[0xFF, 0xFE]) || ini.starts_with(&[0xFE, 0xFF]);
+    if utf16 || ini.starts_with(THEIRS.as_bytes()) {
+        return ini.to_vec();
+    }
+    [THEIRS.as_bytes(), ini.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(ini)].concat()
+}
+
 impl Import {
+    /// What goes into the config: what users read about it in `lang`, and the settings.
+    fn lines(&self, lang: &str) -> String {
+        let note = self.note(lang);
+        let note = note.lines().map(|line| format!("# {line}\n"));
+        let settings = self.settings.iter().map(|(key, v)| format!("{key} = {}\n", v.to_toml()));
+        note.chain(settings).collect()
+    }
+
     /// Makes the folder of the game one of sins: the DLLs of `dlls` go into `plugins`, and what was
-    /// there for segatools only goes into [`BACKUP`] next to `segatools.ini`. That file stays where
-    /// it is as long as a DLL may read it; with no DLL, it goes there too. Nothing is deleted or
+    /// there for segatools only goes into [`BACKUP`] next to `segatools.ini`, and that as well. If
+    /// a DLL may read it, there is a copy in `home`, the working folder. Nothing is deleted or
     /// overwritten, and whatever cannot be moved stays. Says what it did.
-    pub fn tidy(&mut self, plugins: &Path) -> Vec<String> {
+    pub fn tidy(&mut self, plugins: &Path, home: &Path) -> Vec<String> {
         let mut said = Vec::new();
         let Some(dir) = self.file.parent().map(Path::to_path_buf) else { return said };
         let mut inside = Vec::new();
@@ -311,7 +441,10 @@ impl Import {
         let mut old = of_segatools(&dir);
         // A DLL that is still here is one that could not be moved: it is not to vanish.
         old.retain(|name| !inside.contains(&name.to_ascii_lowercase()));
-        if self.dlls.is_empty() {
+        let ini = std::fs::read(&self.file).unwrap_or_default();
+        // One that is a copy for DLLs already stays.
+        let theirs = !self.dlls.is_empty();
+        if !(theirs && ini.starts_with(THEIRS.as_bytes())) {
             old.extend(self.file.file_name().map(|name| name.to_string_lossy().into_owned()));
         }
         let backup = dir.join(BACKUP);
@@ -335,6 +468,15 @@ impl Import {
                 .any(|name| self.file.file_name().is_some_and(|file| file == name.as_str()))
             {
                 self.file = backup.join(self.file.file_name().unwrap_or_default());
+                let copy = home.join("segatools.ini");
+                if theirs && copy.exists() {
+                    said.push(format!("{} stays as it is", copy.display()));
+                } else if theirs {
+                    said.push(match std::fs::write(&copy, for_dlls(&ini)) {
+                        Ok(()) => format!("{} is there for the DLLs", copy.display()),
+                        Err(e) => format!("cannot write {}: {e}", copy.display()),
+                    });
+                }
             }
             self.backup = Some((backup, moved));
         }
@@ -376,7 +518,7 @@ impl Import {
             lines.push(moved.join(", "));
         }
         if !self.theirs.is_empty() {
-            lines.push(text!(lang, en = "These DLLs read the following settings from segatools.ini themselves, so keep segatools.ini:", zh = "上述 DLL 会自行读取 segatools.ini 中的以下设置，请保留 segatools.ini：", ja = "これらの DLL は次の設定を segatools.ini から自分で読むので、segatools.ini は残してください："));
+            lines.push(text!(lang, en = "These settings were not imported. The DLLs above may read them from the segatools.ini next to sins.toml, so keep that file and change them there:", zh = "以下设置未导入。上述 DLL 可能会从 sins.toml 旁边的 segatools.ini 中自行读取，请保留该文件，并在其中修改：", ja = "次の設定は取り込んでいません。上の DLL が sins.toml の隣にある segatools.ini から自分で読むことがあるので、そのファイルは残し、変更もそこで行ってください："));
             lines.push(self.theirs.join(", "));
         }
         if !self.left.is_empty() {
@@ -427,8 +569,8 @@ mod tests {
         assert_eq!(get("devices.led_2p"), Some(TomlValue::Bool(true)));
         assert_eq!(get("keyboard.cabinet.test"), Some(TomlValue::Str("0x70".into())));
         assert_eq!(import.dlls, ["hinata.dll"]);
-        assert_eq!(import.theirs, ["[aimeio] serverurl"]);
-        assert_eq!(import.left, ["[aime] highbaud", "[touch] p1enable"]);
+        assert_eq!(import.theirs, ["[aimeio] serverurl", "[aime] highbaud", "[touch] p1enable"]);
+        assert!(import.left.is_empty());
         assert_eq!(find(&[&dir]), Some(ini));
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -479,7 +621,7 @@ mod tests {
         let mut import = import(&dir.join("segatools.ini")).unwrap();
         assert_eq!(import.dlls, ["aime_x86.dll", "chuniio.dll", "gone.dll"]);
         assert_eq!(import.theirs, ["[chuniio] key"]);
-        import.tidy(&plugins);
+        import.tidy(&plugins, &dir);
         assert_eq!(files(&plugins), ["aime_x86.dll", "chuniio.dll"]);
         assert_eq!(import.placed, ["aime_x86.dll", "chuniio.dll"]);
         assert_eq!(
@@ -490,8 +632,14 @@ mod tests {
                 "inject_x86.exe",
                 "mai2hook.dll",
                 "oddname.dll",
+                "segatools.ini",
                 "start.bat"
             ]
+        );
+        let ini = std::fs::read_to_string(dir.join("segatools.ini")).unwrap();
+        assert!(
+            ini.starts_with("; sins does not read this file") && ini.contains("key=1"),
+            "{ini}"
         );
         // The DLLs read it, and the rest is not of segatools.
         assert_eq!(
@@ -508,7 +656,7 @@ mod tests {
         // Once more changes nothing.
         let before = (files(&dir), files(&plugins), files(&dir.join(BACKUP)));
         let mut again = super::import(&dir.join("segatools.ini")).unwrap();
-        again.tidy(&plugins);
+        again.tidy(&plugins, &dir);
         assert_eq!(before, (files(&dir), files(&plugins), files(&dir.join(BACKUP))));
         assert_eq!(again.placed, ["aime_x86.dll", "chuniio.dll"]);
         let _ = std::fs::remove_dir_all(&dir);
@@ -520,7 +668,7 @@ mod tests {
         std::fs::create_dir_all(dir.join(BACKUP)).unwrap();
         std::fs::write(dir.join(BACKUP).join("start.bat"), b"mine").unwrap();
         let mut import = import(&dir.join("segatools.ini")).unwrap();
-        let said = import.tidy(&dir.join(r"sins\plugins"));
+        let said = import.tidy(&dir.join(r"sins\plugins"), &dir);
         assert!(said.iter().any(|line| line.starts_with("cannot put start.bat")), "{said:?}");
         assert_eq!(std::fs::read(dir.join(BACKUP).join("start.bat")).unwrap(), b"mine");
         assert!(dir.join("start.bat").is_file());
@@ -528,6 +676,56 @@ mod tests {
         assert_eq!(import.file, dir.join(BACKUP).join("segatools.ini"));
         // DLLs that no setting names are not plugins.
         assert!(dir.join("chuniio.dll").is_file() && !dir.join(r"sins\plugins").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn imported(name: &str, ini: &str) -> Import {
+        let dir = std::env::temp_dir().join(format!("sins-keys-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("segatools.ini"), ini).unwrap();
+        let import = import(&dir.join("segatools.ini")).unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+        import
+    }
+
+    #[test]
+    fn the_keys_of_a_cabinet_are_imported_unless_another_dll_plays_it() {
+        let keys = "[io3]\ncoin=0x74\nir=0\n[ir]\nir6=0x53\n[slider]\ncell1=0x41\ncell32=66\n";
+        let import = imported("own", keys);
+        let set: Vec<String> =
+            import.settings.iter().map(|(k, v)| format!("{k} {}", v.as_str().unwrap())).collect();
+        assert_eq!(
+            set,
+            [
+                "keyboard.cabinet.coin 0x74",
+                "keyboard.chuni.ir6 0x53",
+                "keyboard.chuni.slider.16.up 0x41",
+                "keyboard.chuni.slider.1.down 0x42"
+            ]
+        );
+        // One key for all of the air sensors: segatools does not look at `[ir]` then.
+        let one = imported("one", "[io3]\nir=0x20\n[ir]\nir1=0x53\n");
+        assert!(one.settings.is_empty());
+        assert_eq!(one.left, ["[io3] ir", "[ir] ir1"]);
+        // A DLL for cards leaves the keys to sins, one for the cabinet has them itself.
+        let cards = imported("cards", "[aimeio]\npath=a.dll\n[io4]\ntest=0x70\n");
+        assert_eq!(cards.settings.len(), 1);
+        let plays = imported("plays", &format!("{keys}[nico]\nport=3\n[chuniio]\npath=nico.dll\n"));
+        assert!(plays.settings.is_empty() && plays.left.is_empty());
+        assert_eq!(plays.theirs.len(), 6);
+    }
+
+    #[test]
+    fn dlls_find_the_ini_in_the_working_folder() {
+        let dir = folder("home", "[chuniio]\npath=chuniio.dll\n[io3]\nir=0xAA\n");
+        let home = dir.join("home");
+        std::fs::create_dir_all(&home).unwrap();
+        let mut import = import(&dir.join("segatools.ini")).unwrap();
+        import.tidy(&home.join(r"sins\plugins"), &home);
+        assert_eq!(files(&home), ["segatools.ini", "sins"]);
+        assert!(dir.join(BACKUP).join("segatools.ini").is_file());
+        assert!(!dir.join("segatools.ini").exists());
+        assert_eq!(super::import(&home.join("segatools.ini")).unwrap().theirs, ["[io3] ir"]);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

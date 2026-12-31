@@ -28,8 +28,8 @@ use crate::instances::{self, Spec};
 use crate::{
     allnet, amdaemon, amvideo, auto, clock, config, crackproof, data, devices, display, dns,
     duolinguo, dvd, emulate, frame, games, http, keyboard, keychip, launch, legacy, manage,
-    manifest, mux, netenv, patch, pcbid, real, relay, system, system_info, update, vfs, webui,
-    windows,
+    manifest, migrate, mux, netenv, patch, pcbid, real, relay, system, system_info, update, vfs,
+    webui, windows,
 };
 
 /// What a DLL exports that is a plugin of sins.
@@ -597,7 +597,7 @@ fn scan(files: &[PathBuf]) -> (Vec<Spec>, Vec<Unknown>, Seen) {
 /// The plugins that are part of sins, in no particular order: what starts when is only a matter of the
 /// services they use.
 fn builtin() -> impl Iterator<Item = fn(&mut Registrar<'_>)> {
-    let all: [&[fn(&mut Registrar<'_>)]; 11] = [
+    let all: [&[fn(&mut Registrar<'_>)]; 12] = [
         &[
             register::<core::Sins>,
             register::<auto::Auto>,
@@ -630,6 +630,7 @@ fn builtin() -> impl Iterator<Item = fn(&mut Registrar<'_>)> {
         &relay::ALL,
         &http::ALL,
         webui::ALL,
+        &migrate::ALL,
         &[legacy::register, duolinguo::register, data::register],
     ];
     all.into_iter().flatten().copied()

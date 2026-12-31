@@ -33,6 +33,7 @@ mod legacy;
 mod loader;
 mod manage;
 mod manifest;
+mod migrate;
 mod mux;
 mod netenv;
 mod panels;
@@ -43,7 +44,6 @@ mod recognize;
 mod relay;
 #[cfg(test)]
 mod samples;
-mod segatools;
 mod system;
 mod system_info;
 mod update;

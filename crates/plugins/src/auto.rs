@@ -2,12 +2,13 @@
 //! complete. It knows no game, and says nothing of one: which game is there, its plugin tells
 //! (`game` of `sins`), each time sins starts, and that is in no file. When it starts:
 //! - Creates the plugins folder if it does not exist yet.
-//! - If `sins.toml` does not exist, it makes one once a game is known to be there: with what
-//!   `segatools.ini` has set, if there is one where `launch` looks for programs. The folder then
-//!   becomes one of sins (`segatools::Import::tidy`): the IO DLLs that `segatools.ini` names go
-//!   into the plugins folder, and what was there for segatools only (the scripts that start the
-//!   game with its `inject`, `inject` itself, its hook DLLs) goes into `segatools_backup`.
-//!   Nothing is deleted. In a folder without a game, it makes no file.
+//! - If `sins.toml` does not exist, it makes one once all plugins have started and a game is known
+//!   to be there. In a folder without a game, it makes no file.
+//!
+//! Its hook `import` runs when it makes the file, and never again: a plugin that knows of what the
+//! user has set before, such as for another tool, adds it (`migrate.segatools`). It is given and
+//! gives text as in `sins.toml`: a line `<section>.<key> = <value>` for each setting, and lines
+//! that start with `#` for what the user reads about it at the top of the file.
 //!
 //! sins reads the file again once plugins have started. Then, whenever sins starts, `auto` writes the
 //! file again as plugins declare their settings (`sins.settings.declared`): in their order, with what
@@ -27,8 +28,7 @@ use std::sync::{Arc, Mutex};
 
 use sins_plugin::sins::Sins;
 
-use crate::segatools;
-use sins_plugin::{config, Ctx, Plugin, Result, State, Update, When};
+use sins_plugin::{config, Ctx, Hook, Plugin, Result, Update};
 use winhook::dprintf;
 use winhook::toml::{TomlDoc, TomlValue, OFF_MARK};
 
@@ -59,7 +59,7 @@ impl Plugin for Auto {
     type Uses = Sins;
 
     fn start(ctx: Ctx, settings: Settings, sins: Sins) -> Result<Self> {
-        ctx.provide("auto")?;
+        let import = ctx.provide("auto")?.hook("import")?;
         let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
         let may_write = settings.write_file && !sins.describing()?;
         let plugins = sins.plugins()?;
@@ -67,13 +67,10 @@ impl Plugin for Auto {
             ensure_plugins_dir(&cwd.join(&plugins));
         }
         let writer = Arc::new(Writer {
-            ctx,
             sins,
             config: PathBuf::from(sins.config()?),
-            cwd,
-            plugins,
             may_write,
-            places: ctx.when_service("launch", |_, launch| launch.state("places"))?,
+            import,
             kept: Mutex::default(),
         });
         let told = writer.clone();
@@ -107,67 +104,53 @@ struct Kept {
     /// What plugins have declared last, as sins said it.
     declared: Option<Vec<u8>>,
     seen: Option<Seen>,
-    /// What was taken from segatools when the config was made.
-    import: Option<segatools::Import>,
+    /// What the plugins that added to the config when it was made say about it.
+    note: Option<String>,
 }
 
 struct Writer {
-    ctx: Ctx,
     sins: Sins,
     config: PathBuf,
-    cwd: PathBuf,
-    /// The plugins folder, empty for none.
-    plugins: String,
     /// Whether it may make a config where there is none.
     may_write: bool,
-    /// `places` of `launch`, while that is there.
-    places: When<State>,
+    /// Asks plugins what goes into a new config.
+    import: Hook,
     kept: Mutex<Kept>,
 }
 
 impl Writer {
     /// Makes the config for a folder that has none, once a game is known to be there: with what
-    /// was set up for segatools, which knows better than defaults. False if there is nothing to
-    /// make.
+    /// plugins know that the user has set before. False if there is nothing to make.
     fn generate(&self, kept: &mut Kept) -> bool {
         if !self.may_write || self.config.exists() {
             return false;
         }
-        let family = self.sins.game().unwrap_or_default();
-        if family.is_empty() {
+        if self.sins.game().unwrap_or_default().is_empty() {
             return false;
         }
-        let places = self
-            .places
-            .get()
-            .map(|places| places.value(|v| String::from_utf8_lossy(v.unwrap_or(&[])).into_owned()));
-        let mut dirs: Vec<PathBuf> =
-            places.iter().flat_map(|places| places.lines()).map(PathBuf::from).collect();
-        dirs.push(self.cwd.clone());
-        let dirs: Vec<&Path> = dirs.iter().map(PathBuf::as_path).collect();
-        let mut import = segatools::find(&dirs).and_then(|path| segatools::import(&path));
-        let entries: Vec<Default> = import
-            .iter()
-            .flat_map(|import| import.settings.iter())
-            .map(|(key, value)| (key.clone(), value.clone(), String::new()))
-            .collect();
-        let header = header(crate::config::language(""));
-        let nothing = (BTreeMap::new(), BTreeSet::new());
-        let text = merge_missing_keys_into_toml(&header, &entries, &nothing.0, &nothing.1)
-            .unwrap_or(header);
         if let Some(parent) = self.config.parent().filter(|p| !p.as_os_str().is_empty()) {
             let _ = std::fs::create_dir_all(parent);
         }
-        if !write(&self.config, &text, "generated") {
+        // It is there before plugins are asked, who may put away what they have it from.
+        let header = header(crate::config::language(""));
+        if !write(&self.config, &header, "generated") {
             return false;
         }
-        // The folder was one of segatools until now.
-        if let Some(import) = import.as_mut().filter(|_| !self.plugins.is_empty()) {
-            for line in import.tidy(&self.cwd.join(&self.plugins)) {
-                self.ctx.log(line);
-            }
+        let added = String::from_utf8_lossy(&self.import.run(&[]).1).into_owned();
+        let doc = TomlDoc::parse(&added);
+        let entries: Vec<Default> = doc
+            .keys()
+            .iter()
+            .filter_map(|key| Some((key.clone(), doc.peek(key)?.clone(), String::new())))
+            .collect();
+        let nothing = (BTreeMap::new(), BTreeSet::new());
+        if let Some(text) = merge_missing_keys_into_toml(&header, &entries, &nothing.0, &nothing.1)
+        {
+            write(&self.config, &text, "imported settings into");
         }
-        kept.import = import;
+        let note: Vec<&str> =
+            added.lines().map(str::trim).filter(|line| line.starts_with('#')).collect();
+        kept.note = (!note.is_empty()).then(|| uncomment(&note.join("\n")));
         true
     }
 
@@ -178,10 +161,11 @@ impl Writer {
         if let Some(data) = data {
             kept.declared = Some(data.to_vec());
         }
+        // Before that not all plugins have started, and one may have something for a new config.
+        let Some(data) = kept.declared.clone() else { return };
         if self.generate(&mut kept) {
             kept.seen = None;
         }
-        let Some(data) = kept.declared.clone() else { return };
         let sins = self.sins;
         let mut declared = Declared::decode(&data);
         // sins says what nothing uses, and what is to go, before it says what is declared.
@@ -232,7 +216,7 @@ impl Writer {
         if !should_refresh {
             return;
         }
-        let note = kept.import.as_ref().map(|import| import.note(&lang));
+        let note = kept.note.clone();
         let version =
             version_line(&sins.version().unwrap_or_default(), &sins.commit().unwrap_or_default());
         let _ = refresh(&self.config, &declared, &lang, note.as_deref(), &version);
