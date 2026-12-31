@@ -21,6 +21,7 @@ sins 在目录中找到 `segatools.ini` 后，只在生成 `sins.toml` 的这一
 | `[aime] enable=0`，游戏直接连接读卡器 | `[devices]` 中的 `nfc = false` |
 | `[aimeio] path=` 等 IO DLL | 放进 `sins\plugins` 文件夹 |
 | `inject -k` 加载的 DLL | `[launch]` 的 `game_dlls` / `daemon_dlls` |
+| `[unity] targetAssembly=` 加载 BepInEx | BepInEx 自己的 `winhttp.dll`，见[常见问题](./faq#从-segatools-迁移后-bepinex-没有加载) |
 | 每个游戏一套 hook DLL | 同一个 `sins.exe` |
 
 ## IO DLL

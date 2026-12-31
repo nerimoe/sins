@@ -28,7 +28,13 @@ const guide = [
       { text: '补丁与带壳程序', link: '/guide/patches' },
     ],
   },
-  { text: '排查问题', items: [{ text: '日志', link: '/guide/logs' }] },
+  {
+    text: '排查问题',
+    items: [
+      { text: '常见问题', link: '/guide/faq' },
+      { text: '日志', link: '/guide/logs' },
+    ],
+  },
 ]
 
 export default defineConfig({
