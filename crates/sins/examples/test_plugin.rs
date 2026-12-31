@@ -26,6 +26,7 @@ config! {
         log_io4: bool = false,
         watch: String = "",
         game_devices: String = "",
+        change_program: String = "",
     }
 }
 
@@ -168,6 +169,24 @@ impl Plugin for TestPlugin {
                 let state = launch.state("game_devices")?;
                 state.set(devices.as_bytes());
                 Ok(state)
+            })?;
+        }
+
+        // Text of two bytes in hex each: what the program has, and what it gets instead.
+        if let Some((from, to)) = config.change_program.split_once('>') {
+            let hex = |text: &str| -> Vec<u8> {
+                let pairs = text.as_bytes().chunks(2).map(|two| std::str::from_utf8(two).unwrap());
+                pairs.map(|two| u8::from_str_radix(two, 16).unwrap()).collect()
+            };
+            let (from, to) = (hex(from), hex(to));
+            ctx.when(move |_, launch: sins_plugin::launch::Launch| {
+                let (from, to) = (from.clone(), to.clone());
+                launch.on_program(move |program| {
+                    let at = program.file.windows(from.len()).position(|part| part == from)?;
+                    let mut file = program.file.to_vec();
+                    file[at..at + to.len()].copy_from_slice(&to);
+                    Some(file)
+                })
             })?;
         }
 

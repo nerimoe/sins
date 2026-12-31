@@ -1,26 +1,64 @@
-//! Programs of a game that are packed with CrackProof, as what they unpack to.
+//! Built-in `unpack` plugin: says what the programs of a game are that come packed with CrackProof
+//! (`Launch::on_unpack`).
 //!
 //! A game comes with its programs packed: a small loader in place of the program, which unpacks
 //! the rest when the program starts, after it has looked for debuggers and for drivers of the
-//! cabinet. What is in the file is enough to unpack it, which Senbei does (`third_party/senbei`),
-//! and sins unpacks such a program itself when it starts it: `launch` puts what it unpacks to
-//! into the new process before the process runs, so that none of the loader ever does, and the
-//! file of the game stays as it is. A program that is not packed is itself.
-//!
-//! Whoever looks at the code of a program of the game, such as `patch`, looks at it through
-//! [`program`], and finds the same as the game does.
+//! cabinet. What is in the file is enough to unpack it, which Senbei does (`third_party/senbei`).
+//! `launch` runs the program that this plugin makes of the file, so that none of the loader ever
+//! runs, and the file stays as it is.
 
-/// The program of `file` as it runs: what it unpacks to if it is packed, a whole program as a
-/// file of it would be, and `file` itself if it is not. With whether it was packed.
+use sins_plugin::launch::Launch;
+use sins_plugin::{config, Ctx, Plugin, Result};
+use winhook::dprintf;
+
+config! {
+    #[name(en = "Packed programs", zh = "带壳的程序", ja = "パックされたプログラム")]
+    #[doc(
+        en = "Runs the original, packed programs of a game (CrackProof) without unpacking them first. They are unpacked in memory when the game starts; the files are not changed. Programs that are not packed are not affected.",
+        zh = "直接运行带壳（CrackProof）的原版程序，无需事先脱壳。游戏启动时在内存中解开，不改动文件。不带壳的程序不受影响。",
+        ja = "パック（CrackProof）されたままのプログラムを、事前に展開せずに実行します。ゲームの起動時にメモリ上で展開し、ファイルは変更しません。パックされていないプログラムには影響しません。",
+    )]
+    pub struct Settings {
+    }
+}
+
+/// What `file` unpacks to, a whole program as a file of it would be, or `None` if it is not packed.
 ///
 /// An EXE that was packed has its table of base relocations, which says what to change when
 /// the program is elsewhere than it asks to be.
-pub fn program(file: Vec<u8>) -> Result<(Vec<u8>, bool), String> {
-    if senbei_engine::windows::detect(&file).is_none() {
-        return Ok((file, false));
+fn unpacked(file: &[u8]) -> Option<std::result::Result<Vec<u8>, String>> {
+    senbei_engine::windows::detect(file)?;
+    let unpacked = senbei_engine::windows::unpack_auto_relocatable(file);
+    Some(unpacked.map(|(_, program)| program).map_err(|e| e.to_string()))
+}
+
+pub struct Unpack;
+
+impl Plugin for Unpack {
+    const NAME: &'static str = "unpack";
+    const CATEGORY: sins_plugin::Category = sins_sega::category::GAME;
+    type Config = Settings;
+    type Uses = Launch;
+
+    fn start(_: Ctx, _: Settings, launch: Launch) -> Result<Self> {
+        launch.on_unpack(|program| {
+            let started = std::time::Instant::now();
+            match unpacked(program.file)? {
+                Ok(file) => {
+                    let (name, took) = (program.name(), started.elapsed().as_millis());
+                    dprintf!(
+                        "Unpack: {name} is packed, and runs as what it unpacks to ({took} ms)\n"
+                    );
+                    Some(file)
+                }
+                Err(e) => {
+                    dprintf!("Unpack: {} is packed, and cannot be unpacked: {e}\n", program.name());
+                    None
+                }
+            }
+        })?;
+        Ok(Self)
     }
-    let unpacked = senbei_engine::windows::unpack_auto_relocatable(&file);
-    unpacked.map(|(_, image)| (image, true)).map_err(|e| e.to_string())
 }
 
 #[cfg(test)]
@@ -28,12 +66,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_program_that_is_not_packed_is_itself() {
+    fn a_program_that_is_not_packed_is_left_alone() {
         let own = std::fs::read(std::env::current_exe().unwrap()).unwrap();
-        let (program, packed) = program(own.clone()).unwrap();
-        assert!(!packed && program == own);
+        assert!(unpacked(&own).is_none());
         // Nor is what is no program at all.
-        assert_eq!(super::program(b"MZ".to_vec()), Ok((b"MZ".to_vec(), false)));
-        assert_eq!(super::program(Vec::new()), Ok((Vec::new(), false)));
+        assert!(unpacked(b"MZ").is_none() && unpacked(&[]).is_none());
     }
 }

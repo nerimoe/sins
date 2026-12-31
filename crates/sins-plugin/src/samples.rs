@@ -74,7 +74,7 @@ mod tests {
     use crate::graph::{self, MemberKind};
     use crate::manifest::Manifest;
     use crate::settings::{Raw, Setting};
-    use crate::sins::{Answer, Patch, RegValue, Tables};
+    use crate::sins::{Answer, RegValue, Tables};
     use crate::{BitMap, MergeMode, RefTransform};
 
     #[test]
@@ -185,13 +185,6 @@ mod tests {
         tables.push("paths", r"Y:\ C:\game\amfs");
         tables.push("paths", r"E:\ D:\data");
         tables.push("registry", r"HKLM\SOFTWARE\x\name dword 1");
-        let patch = Patch {
-            module: "chusan App.exe".into(),
-            at: 0x1_2345,
-            patch: "freeplay".into(),
-            bytes: vec![0x90, 0x90],
-            before: vec![vec![0x74, 0x05], vec![0xeb, 0x05]],
-        };
         let key = r"HKLM\SOFTWARE\some key";
         let lines = [
             Answer::Number(7).line("amdaemon.dll", "getVersion"),
@@ -202,7 +195,6 @@ mod tests {
             RegValue::Binary(vec![1, 0xab]).line(key, "bytes"),
             RegValue::Void.line(key, "void"),
             RegValue::Tree.line(key, "*"),
-            patch.line(),
         ];
         let led = Declared::new("led_1p", Some(Transport::Serial { port: 21, baud_rate: 115_200 }));
         let declared = [

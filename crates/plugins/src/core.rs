@@ -36,9 +36,6 @@
 //!   what they may do to it, see `Sins::set_pc`. The same goes for it
 //! - `State`: `functions` (`MergeMode::Keyed`), what functions of DLLs answer games, see
 //!   `Sins::set_functions`. The same goes for them
-//! - `State`: `patches` (`MergeMode::Keyed`), places in the code of the game where bytes are to be
-//!   others, see `Sins::set_patches`. The hook changes them in memory when a game starts, and its
-//!   files stay as they are
 //! - `State`: `sins.settings.declared`, what running plugins say about their settings: a TOML array
 //!   of `[key, default, comment]` for settings and `[table, comment]` for sections (`MergeMode::Latest`)
 //! - `State`: `sins.settings.unused`, the keys of the config that nothing uses, and
@@ -128,18 +125,8 @@ pub(crate) fn set_hooks(hooks: &[String]) {
 }
 
 /// What plugins tell games of the cabinet: a state of `sins` each, which a game gets as it starts.
-const TABLES: [&str; 10] = [
-    "registry",
-    "paths",
-    "names",
-    "addresses",
-    "network",
-    "pc",
-    "functions",
-    "watched",
-    "d3d9",
-    "patches",
-];
+const TABLES: [&str; 9] =
+    ["registry", "paths", "names", "addresses", "network", "pc", "functions", "watched", "d3d9"];
 
 struct SinsHandles {
     hook_ready: State,

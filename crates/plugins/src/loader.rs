@@ -28,7 +28,7 @@ use crate::instances::{self, Spec};
 use crate::{
     allnet, amdaemon, amvideo, auto, clock, config, data, devices, display, dns, duolinguo, dvd,
     emulate, frame, games, http, keyboard, keychip, launch, legacy, manage, manifest, mux, netenv,
-    patch, pcbid, real, relay, system, system_info, update, vfs, webui, windows,
+    patch, pcbid, real, relay, system, system_info, unpack, update, vfs, webui, windows,
 };
 
 /// What a DLL exports that is a plugin of sins.
@@ -601,6 +601,7 @@ fn builtin() -> impl Iterator<Item = fn(&mut Registrar<'_>)> {
             register::<core::Sins>,
             register::<auto::Auto>,
             register::<update::Updater>,
+            register::<unpack::Unpack>,
             register::<patch::Patch>,
             register::<devices::DeviceTable>,
             register::<launch::Launch>,

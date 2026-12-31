@@ -15,7 +15,6 @@ HKLM\SOFTWARE\some%20key\100%25%20name sz a text
 HKLM\SOFTWARE\some%20key\bytes binary 01ab
 HKLM\SOFTWARE\some%20key\void void
 HKLM\SOFTWARE\some%20key\* tree
-chusan%20App.exe+12345 freeplay 9090 7405,eb05
 == devices
 nfc serial 4 38400
 led_1p led15070.0 serial 21 115200

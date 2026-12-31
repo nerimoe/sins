@@ -628,6 +628,17 @@ fn fake_game_left_alone() {
     assert_eq!(none, INVALID_HANDLE_VALUE);
 }
 
+/// What plugins change in the program of this fake game. No code has these bytes but this.
+static PROGRAM: [u8; 8] = [0x53, 0xe1, 0x9c, 0x07, 0xb6, 0x2d, 0xf8, 0x4a];
+
+/// Runs only if both of its bytes were changed, by whoever has changed it.
+#[test]
+#[ignore]
+fn fake_game_changed() {
+    let program = unsafe { std::ptr::read_volatile(&PROGRAM) };
+    assert_eq!((program[0], program[7]), (0x11, 0x22));
+}
+
 /// Writes to a file in a folder that a plugin watches, and to one next to it.
 #[test]
 #[ignore]
@@ -1629,6 +1640,34 @@ fn sins_stays_out_of_the_game_itself_when_told_so() {
     ));
     let log = dir.run_with(&[]);
     assert!(!log.contains("sins hook startup"), "{log}");
+}
+
+/// A plugin changes the program that runs, and so does a patch file: both are there in the end, and
+/// the file of the program is as it was. The program of the test is not packed, and Windows puts
+/// it anywhere.
+#[test]
+fn plugins_and_patch_files_change_the_program_that_runs() {
+    let dir = TestDir::new("changed");
+    dir.install_test_plugin();
+    let game = std::env::current_exe().unwrap();
+    let name = game.file_name().unwrap().to_string_lossy().into_owned();
+    let before = std::fs::read(&game).unwrap();
+    let patches = dir.0.join("patches");
+    std::fs::create_dir_all(&patches).unwrap();
+    // The plugin comes first, being no part of sins, so that this finds what the plugin has made.
+    let patch = format!(
+        r#"[{{"name": "Last", "type": "signature", "dllName": "{name}",
+             "signature": "?? E1 9C 07 B6 2D F8 4A", "replacement": "22", "offset": 7}}]"#
+    );
+    std::fs::write(patches.join(format!("{}.json", name.to_lowercase())), patch).unwrap();
+    let stem = game.file_stem().unwrap().to_string_lossy().to_lowercase().replace('-', "_");
+    dir.write_config(&format!(
+        "{BASE_CONFIG}\n[test_plugin]\nchange_program = '53e19c07>11'\n\
+         [patch.set]\n{stem}_last = true\n"
+    ));
+    let log = dir.run("fake_game_changed");
+    assert!(log.contains("Last on"), "{log}");
+    assert!(std::fs::read(&game).unwrap() == before);
 }
 
 #[test]

@@ -63,6 +63,7 @@ pub mod game;
 pub mod graph;
 pub mod icf;
 pub mod interface;
+pub mod launch;
 pub mod manifest;
 mod mux;
 pub mod plugin;

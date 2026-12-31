@@ -1,5 +1,5 @@
 //! Built-in `patch` plugin: changes to the code of the game that the user turns on, made in
-//! memory when the game starts (`Sins::set_patches`). The files of the game stay as they are, and
+//! memory when the game starts (`Launch::on_program`). The files of the game stay as they are, and
 //! sins has no patch of its own: what there is to turn on comes from patch files.
 //!
 //! A patch file is for one program of the game, and is called after it, all in lower case:
@@ -14,11 +14,11 @@
 //!
 //! The files are in the folder `sins\patches` next to that of the plugins. One puts them there by
 //! hand, or names an address in `[patch] url`: sins then asks it for `<url>/<file>` for each
-//! program that it starts, as `launch` says them (its state `programs`), once each time sins
-//! runs, and again when the page of the plugin says so. What comes takes the place of the file
-//! that was there; where nothing comes, that file stays. A game does not wait for it: it gets
-//! the patches of the files that are there when it starts. The programs are those that sins
-//! starts itself: with `launch` turned off, there are none to patch.
+//! program that it starts, once each time sins runs, and again when the page of the plugin says so.
+//! What comes takes the place of the file that was there; where nothing comes, that file stays. A
+//! game does not wait for it: it gets the patches of the files that are there when it starts. The
+//! programs are those that sins starts itself: with `launch` turned off, there are none to patch,
+//! and the DLLs of a game are none.
 //!
 //! In a file is a list of patches as spice2x has them (its `patches.json`), of which those of
 //! two types are taken. Each has a name, a description, and places, with the name of the module
@@ -36,9 +36,9 @@
 //! Each patch is a setting of `[patch.set]`, on or off, and without the user saying anything it
 //! is as the file of the game has it: a patch that the file comes with stays, and can be turned
 //! off as well. A patch whose places have neither the one nor the other in the file is of another
-//! build: it is not offered, and the log says where it does not fit. The hook looks at each place
-//! again before it writes. A program that is packed is looked at as what it unpacks to, which
-//! is what sins runs (`unpack.rs`): its patch file is the same, since the time of its build is.
+//! build: it is not offered, and the log says where it does not fit. A program that is packed
+//! comes here as what it unpacks to (`unpack.rs`): its patch file is the same, since the time of
+//! its build is.
 //!
 //! - Setting `url`, and `set.<program>_<patch>` for each patch.
 //! - State `items`: what the page shows, one program per line,
@@ -48,15 +48,13 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
-use std::time::Duration;
 
 use serde_json::Value as Json;
+use sins_plugin::launch::{Launch, Program};
 use sins_plugin::settings::{Setting, Table};
-use sins_plugin::sins::{Patch as Place, Sins};
+use sins_plugin::sins::Sins;
 use sins_plugin::web::{Http, Page, Response, WebUi};
-use sins_plugin::{
-    config, text, Ctx, MergeMode, Plugin, Result, State, Subscription, Update, When,
-};
+use sins_plugin::{config, text, Ctx, MergeMode, Plugin, Result, State, Update, When};
 use winhook::dprintf;
 
 use crate::update::{http_get, Cancel};
@@ -90,16 +88,16 @@ config! {
     }
 }
 
-/// A program or DLL of the game as it is on disk.
-struct Image {
+/// A program of the game as its file has it.
+struct Image<'a> {
     timestamp: u32,
     /// Where each part is in memory, how much of it is in the file, and where.
     sections: Vec<(u32, u32, u32)>,
-    bytes: Vec<u8>,
+    bytes: &'a [u8],
 }
 
-impl Image {
-    fn of(bytes: Vec<u8>) -> Option<Self> {
+impl<'a> Image<'a> {
+    fn of(bytes: &'a [u8]) -> Option<Self> {
         let u16_at = |at: usize| Some(u16::from_le_bytes(bytes.get(at..at + 2)?.try_into().ok()?));
         let u32_at = |at: usize| Some(u32::from_le_bytes(bytes.get(at..at + 4)?.try_into().ok()?));
         let pe = u32_at(0x3c)? as usize;
@@ -117,21 +115,18 @@ impl Image {
         Some(Self { timestamp, sections, bytes })
     }
 
-    /// The program at `path` as it runs: one that is packed, as what it unpacks to, which is
-    /// what the game has in memory and what patches are for.
-    fn read(path: &Path) -> std::result::Result<Self, String> {
-        let file = std::fs::read(path).map_err(|e| e.to_string())?;
-        let (program, _) = crate::unpack::program(file)?;
-        Self::of(program).ok_or_else(|| "it is no program".to_string())
-    }
-
-    /// What the file has for `len` bytes at `at` of the program as it is loaded.
-    fn at(&self, at: u32, len: usize) -> Option<&[u8]> {
+    /// Where the file has `len` bytes that are at `at` of the program as it is loaded.
+    fn place(&self, at: u32, len: usize) -> Option<std::ops::Range<usize>> {
         let (start, _, raw) = self.sections.iter().find(|(start, size, _)| {
             *start <= at && u64::from(at) + len as u64 <= u64::from(*start) + u64::from(*size)
         })?;
         let from = (*raw + (at - *start)) as usize;
-        self.bytes.get(from..from + len)
+        Some(from..from + len)
+    }
+
+    /// What the file has there.
+    fn at(&self, at: u32, len: usize) -> Option<&'a [u8]> {
+        self.bytes.get(self.place(at, len)?)
     }
 
     /// Where the file has `pattern`, as places of the program as it is loaded.
@@ -408,19 +403,6 @@ fn slug(name: &str) -> String {
     }
 }
 
-/// The program that a command line starts.
-fn program_of(command: &str) -> Option<PathBuf> {
-    let command = command.trim();
-    let path = match command.strip_prefix('"') {
-        Some(rest) => rest.split('"').next()?,
-        None => {
-            let end = command.to_ascii_lowercase().find(".exe").map(|at| at + 4);
-            &command[..end.unwrap_or(command.find(char::is_whitespace).unwrap_or(command.len()))]
-        }
-    };
-    (!path.is_empty()).then(|| PathBuf::from(path))
-}
-
 /// The patch files of a program, that of its build first: its file name in lower case, with the
 /// time of its build and without.
 fn files_of(name: &str, timestamp: u32) -> [String; 2] {
@@ -440,22 +422,29 @@ struct Offer {
 }
 
 impl Offer {
-    /// The places to change for the patch to be on or off, none if the file has it so.
-    fn places(&self, on: bool) -> Vec<Place> {
-        let place = |spot: &Spot| {
-            let (bytes, before) = if on { (&spot.on, &spot.off) } else { (&spot.off, &spot.on) };
-            Place {
-                module: spot.module.clone(),
-                at: spot.at,
-                patch: self.key.clone(),
-                bytes: bytes.clone(),
-                before: vec![before.clone()],
-            }
-        };
-        match on == self.on_disk {
-            true => Vec::new(),
-            false => self.spots.iter().map(place).collect(),
+    /// Has the patch on or off in `file`, which is the program as `image` has it but for other
+    /// patches, unless it is so already. `Err` says where another patch is in the way.
+    fn turn(&self, on: bool, image: &Image, file: &mut [u8]) -> std::result::Result<(), String> {
+        if on == self.on_disk {
+            return Ok(());
         }
+        let place = |spot: &Spot| image.place(spot.at, spot.on.len());
+        let sides = |spot: &Spot| match on {
+            true => (spot.off.clone(), spot.on.clone()),
+            false => (spot.on.clone(), spot.off.clone()),
+        };
+        for spot in &self.spots {
+            if place(spot).and_then(|place| file.get(place)) != Some(&sides(spot).0[..]) {
+                let (module, at) = (&spot.module, spot.at);
+                return Err(format!("another patch has changed {module}+{at:x}"));
+            }
+        }
+        for spot in &self.spots {
+            if let Some(place) = place(spot).and_then(|place| file.get_mut(place)) {
+                place.copy_from_slice(&sides(spot).1);
+            }
+        }
+        Ok(())
     }
 
     fn setting(&self) -> Setting {
@@ -468,35 +457,28 @@ impl Offer {
     }
 }
 
-/// Adds what a patch file gives for the program at `path` to `all`, what other files gave for it:
-/// the patches that fit. Returns what to say of the others.
+/// Adds what a patch file gives for the program called `name` to `all`, what other files gave for
+/// it: the patches that fit. Returns what to say of the others.
 fn offers(
-    path: &Path,
+    name: &str,
     image: &Image,
     json: &str,
     all: &mut Vec<Offer>,
 ) -> std::result::Result<Vec<String>, String> {
-    let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-    let stem = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+    let stem = Path::new(name).file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let (patches, mut said) = definitions(json)?;
-    // A patch may have places in DLLs next to the program.
-    let others: Mutex<BTreeMap<String, Option<Arc<Image>>>> = Mutex::default();
-    let other = |module: &str| {
-        let mut others = others.lock().unwrap();
-        let read = || Image::read(&path.with_file_name(module)).ok().map(Arc::new);
-        others.entry(module.to_ascii_lowercase()).or_insert_with(read).clone()
-    };
-    let read = |spot: &Spot| {
-        if spot.module.eq_ignore_ascii_case(&name) {
-            return image.at(spot.at, spot.off.len()).map(<[u8]>::to_vec);
+    let read = |spot: &Spot| image.at(spot.at, spot.off.len()).map(<[u8]>::to_vec);
+    let find = |place: Sought| {
+        let module = match &place {
+            Sought::At(spot) => &spot.module,
+            Sought::Like(like) => &like.module,
+        };
+        if !module.eq_ignore_ascii_case(name) {
+            return Err(format!("it changes {module}"));
         }
-        other(&spot.module)?.at(spot.at, spot.off.len()).map(<[u8]>::to_vec)
-    };
-    let find = |place: Sought| match place {
-        Sought::At(spot) => Ok(vec![spot]),
-        Sought::Like(like) if like.module.eq_ignore_ascii_case(&name) => like.spots(image),
-        Sought::Like(like) => {
-            like.spots(&*other(&like.module).ok_or(format!("there is no {}", like.module))?)
+        match place {
+            Sought::At(spot) => Ok(vec![spot]),
+            Sought::Like(like) => like.spots(image),
         }
     };
     let mut unfit = Vec::new();
@@ -514,7 +496,14 @@ fn offers(
                     false => base,
                     true => (2..).map(|n| format!("{base}_{n}")).find(|key| !taken(key)).unwrap(),
                 };
-                all.push(Offer { key, program: name.clone(), name: patch, about, spots, on_disk });
+                all.push(Offer {
+                    key,
+                    program: name.to_string(),
+                    name: patch,
+                    about,
+                    spots,
+                    on_disk,
+                });
             }
             Err(why) => unfit.push((patch, why)),
         }
@@ -547,19 +536,74 @@ fn fetch_file(
     write.map_err(|e| e.to_string())
 }
 
-/// A state of another plugin, with whoever hears of its changes.
-#[derive(Clone)]
-struct Heard(State, #[allow(dead_code)] Arc<Subscription>);
+/// What a patch file has for a program.
+struct Checked {
+    file: String,
+    offers: Vec<Offer>,
+    /// What to say of it.
+    said: Vec<String>,
+    /// `None` without the file, and why it cannot be used if it cannot.
+    usable: Option<std::result::Result<(), String>>,
+}
 
-/// A program as it was read, with when its file was written and how long it is.
-type Read = (Option<std::time::SystemTime>, u64, Arc<Image>);
+/// A program that sins starts, with what its patch files have for it.
+struct Known {
+    name: String,
+    files: Vec<Checked>,
+}
+
+impl Known {
+    /// Looks at what the files in `folder` have for `program`. `None` if it is no program.
+    fn of(program: &Program, folder: &Path) -> Option<Self> {
+        let image = Image::of(program.file)?;
+        let name = program.name().to_string();
+        let mut all = Vec::new();
+        let check = |file: String| {
+            let before = all.len();
+            let (said, usable) = match std::fs::read_to_string(folder.join(&file)) {
+                Ok(json) => match offers(&name, &image, &json, &mut all) {
+                    Ok(said) => (said, Some(Ok(()))),
+                    Err(why) => (vec![format!("{file} cannot be used: {why}")], Some(Err(why))),
+                },
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => (Vec::new(), None),
+                Err(e) => (vec![format!("{file} cannot be read: {e}")], Some(Err(e.to_string()))),
+            };
+            (file, all.len() - before, said, usable)
+        };
+        let files = files_of(&name, image.timestamp).map(check);
+        let mut all = all.into_iter();
+        let files = files.into_iter().map(|(file, count, said, usable)| Checked {
+            offers: all.by_ref().take(count).collect(),
+            file,
+            said,
+            usable,
+        });
+        let files = files.collect();
+        Some(Self { name, files })
+    }
+
+    fn offers(&self) -> impl Iterator<Item = &Offer> {
+        self.files.iter().flat_map(|file| &file.offers)
+    }
+
+    /// `file`, which this is about, with the patches on and off that are `wanted` so, or `None`
+    /// if it has them so.
+    fn made(&self, file: &[u8], wanted: &BTreeMap<String, bool>) -> Option<Vec<u8>> {
+        let image = Image::of(file)?;
+        let mut made = file.to_vec();
+        for offer in self.offers() {
+            let on = wanted.get(&offer.key).copied().unwrap_or(offer.on_disk);
+            if let Err(why) = offer.turn(on, &image, &mut made) {
+                dprintf!("Patch: {}: '{}' is left as it is: {why}\n", self.name, offer.name);
+            }
+        }
+        (made != file).then_some(made)
+    }
+}
 
 enum Wake {
-    /// Something that the patches depend on is another.
+    /// Something that is said of the patches is another.
     Look,
-    /// A process of the game is about to learn of the patches, and waits to hear that they are
-    /// as the files are now.
-    Asked(mpsc::Sender<()>),
     /// The patch files are to be asked for again.
     Fetch,
     /// A patch file has come, or has not.
@@ -569,19 +613,17 @@ enum Wake {
 
 struct Patcher {
     ctx: Ctx,
-    sins: Sins,
     lang: String,
     folder: PathBuf,
     items: State,
-    /// `programs` of `launch`, while that is there.
-    programs: When<Heard>,
+    launch: When<Launch>,
+    /// The programs as `launch` has shown them last.
+    known: Arc<Mutex<Vec<Known>>>,
     wanted: Arc<Mutex<(String, BTreeMap<String, bool>)>>,
     /// What the last fetch said of each patch file.
     fetched: Mutex<BTreeMap<String, (&'static str, String)>>,
     /// What was said of each program, so that it is said once.
     said: Mutex<BTreeMap<String, Vec<String>>>,
-    /// The programs as they were read, each until its file is another.
-    read: Mutex<BTreeMap<PathBuf, Read>>,
     /// The patch files that were asked for since sins runs.
     asked: Mutex<std::collections::BTreeSet<String>>,
     /// To the thread that fetches: an address and a patch file.
@@ -589,95 +631,43 @@ struct Patcher {
 }
 
 impl Patcher {
-    /// The programs that sins starts, as plugins say, with their patch files.
-    fn image(&self, path: &Path) -> Option<Arc<Image>> {
-        let file = std::fs::metadata(path).ok()?;
-        let now = (file.modified().ok(), file.len());
-        let mut read = self.read.lock().unwrap();
-        if let Some((modified, len, image)) = read.get(path) {
-            if (*modified, *len) == now {
-                return Some(image.clone());
-            }
-        }
-        let image = Arc::new(Image::read(path).ok()?);
-        read.insert(path.to_path_buf(), (now.0, now.1, image.clone()));
-        Some(image)
-    }
-
-    fn programs(&self) -> Vec<(PathBuf, Arc<Image>, [String; 2])> {
-        let mut all: Vec<(PathBuf, Arc<Image>, [String; 2])> = Vec::new();
-        let said = self.programs.get().map(|heard| {
-            heard.0.value(|v| String::from_utf8_lossy(v.unwrap_or_default()).into_owned())
-        });
-        // A line each: what the program is to sins, and its command line.
-        let commands =
-            said.iter().flat_map(|said| said.lines()).filter_map(|line| line.split_once('\t'));
-        for (_, command) in commands {
-            let Some(path) = program_of(command) else { continue };
-            let Some(image) = self.image(&path) else { continue };
-            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let files = files_of(&name, image.timestamp);
-            if !all.iter().any(|(.., other)| *other == files) {
-                all.push((path, image, files));
-            }
-        }
-        all
-    }
-
-    /// Reads the patch files of the programs, and tells the user, the page and the game.
+    /// Tells the user and the page of the patches that there are.
     fn look(&self) {
-        let (mut settings, mut places, mut items) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut settings, mut items) = (Vec::new(), Vec::new());
         let wanted = self.wanted.lock().unwrap().1.clone();
-        for (path, image, files) in self.programs() {
-            let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-            let mut all = Vec::new();
-            for file in files {
-                let before = all.len();
-                let fetched = self.fetched.lock().unwrap().get(&file).cloned();
-                let json = std::fs::read_to_string(self.folder.join(&file));
-                let (state, note, said) = match json
-                    .map_err(|e| e.to_string())
-                    .and_then(|json| offers(&path, &image, &json, &mut all))
-                {
-                    Ok(mut said) => {
-                        let mut on: Vec<String> = Vec::new();
-                        for offer in &all[before..] {
-                            let key = offer.key.as_str();
-                            let turned = wanted.get(key).copied().unwrap_or(offer.on_disk);
-                            let changed = offer.places(turned);
-                            if !changed.is_empty() {
-                                on.push(format!(
-                                    "{} {}",
-                                    offer.name,
-                                    if turned { "on" } else { "off" }
-                                ));
-                            }
-                            places.extend(changed);
-                            settings.push(offer.setting());
-                        }
-                        if !on.is_empty() {
-                            said.push(format!("{name}: {}", on.join(", ")));
-                        }
-                        let count = all.len() - before;
-                        let note = text!(
+        for Known { name, files } in self.known.lock().unwrap().iter() {
+            for Checked { file, offers, said, usable } in files {
+                let mut said = said.clone();
+                let turned = offers.iter().filter_map(|offer| {
+                    let on = *wanted.get(&offer.key)?;
+                    let how = if on { "on" } else { "off" };
+                    (on != offer.on_disk).then(|| format!("{} {how}", offer.name))
+                });
+                let turned: Vec<String> = turned.collect();
+                if !turned.is_empty() {
+                    said.push(format!("{name}: {}", turned.join(", ")));
+                }
+                settings.extend(offers.iter().map(Offer::setting));
+                let count = offers.len();
+                let (state, note) = match usable {
+                    Some(Ok(())) => (
+                        "ready",
+                        text!(
                             &self.lang,
                             en = "{count} patches",
                             zh = "{count} 个补丁",
                             ja = "{count} 個のパッチ",
-                        );
-                        ("ready", note, said)
-                    }
+                        ),
+                    ),
+                    Some(Err(why)) => ("failed", why.clone()),
                     // No file is nothing to say, unless one was asked for and did not come.
-                    Err(_) if !self.folder.join(&file).exists() => match fetched {
-                        Some((state, note)) => (state, note, Vec::new()),
-                        None => ("none", String::new(), Vec::new()),
-                    },
-                    Err(why) => {
-                        ("failed", why.clone(), vec![format!("{file} cannot be used: {why}")])
+                    None => {
+                        let fetched = self.fetched.lock().unwrap().get(file).cloned();
+                        fetched.unwrap_or(("none", String::new()))
                     }
                 };
                 let mut told = self.said.lock().unwrap();
-                if told.get(&file) != Some(&said) {
+                if told.get(file) != Some(&said) {
                     for line in &said {
                         dprintf!("Patch: {line}\n");
                     }
@@ -687,7 +677,6 @@ impl Patcher {
             }
         }
         let _ = self.ctx.describe_settings(&settings);
-        let _ = self.sins.set_patches(&places);
         self.items.set(items.join("\n").as_bytes());
     }
 
@@ -699,7 +688,9 @@ impl Patcher {
             return;
         }
         let mut new = false;
-        for file in self.programs().into_iter().flat_map(|(.., files)| files) {
+        let files = |known: &Known| known.files.iter().map(|c| c.file.clone()).collect::<Vec<_>>();
+        let files: Vec<String> = self.known.lock().unwrap().iter().flat_map(files).collect();
+        for file in files {
             if self.asked.lock().unwrap().insert(file.clone()) {
                 self.fetched.lock().unwrap().insert(file.clone(), ("fetching", String::new()));
                 new |= self.fetch.send((base.clone(), file)).is_ok();
@@ -717,6 +708,8 @@ impl Patcher {
             Ok(()) => {
                 dprintf!("Patch: {file} is fetched\n");
                 fetched.remove(&file);
+                // What it has for the program is found out when `launch` shows it again.
+                let _ = self.launch.get().map(|launch| launch.look_again());
             }
             // The server has none by this name, which is nothing gone wrong.
             Err(why) if why == "HTTP status 404" => {
@@ -760,38 +753,42 @@ impl Plugin for Patch {
         let folder = plugins.parent().unwrap_or(Path::new("")).join(FOLDER);
         svc.state("folder", MergeMode::Latest)?.set(folder.to_string_lossy().as_bytes());
 
-        // What sins starts is what `launch` says.
-        let look = wake.clone();
-        let programs = ctx.when_service("launch", move |_, launch| {
-            let said = launch.state("programs")?;
-            let wake = look.clone();
-            let heard = said.subscribe(move |_| _ = wake.send(Wake::Look))?;
-            Ok(Heard(said, Arc::new(heard)))
+        // `launch` shows the programs that it is going to start, and gets them with the patches.
+        let known: Arc<Mutex<Vec<Known>>> = Arc::default();
+        let (look, shown, wants, from) =
+            (wake.clone(), known.clone(), wanted.clone(), folder.clone());
+        let launch = ctx.when_service("launch", move |_, launch| {
+            let (look, shown, wants, from) =
+                (look.clone(), shown.clone(), wants.clone(), from.clone());
+            let launch = Launch(launch);
+            launch.on_program(move |program| {
+                let now = Known::of(program, &from)?;
+                let wanted = wants.lock().unwrap().1.clone();
+                let made = now.made(program.file, &wanted);
+                let mut known = shown.lock().unwrap();
+                match known.iter_mut().find(|before| before.name == now.name) {
+                    Some(before) => *before = now,
+                    None => known.push(now),
+                }
+                let _ = look.send(Wake::Look);
+                made
+            })?;
+            Ok(launch)
         })?;
         let (fetch, jobs) = mpsc::channel::<(String, String)>();
         let patcher = Patcher {
             ctx,
-            sins,
             lang: sins.language().unwrap_or_default(),
             folder,
             items: svc.state("items", MergeMode::Latest)?,
-            programs,
+            launch,
+            known,
             wanted: wanted.clone(),
             fetched: Mutex::default(),
             said: Mutex::default(),
-            read: Mutex::default(),
             asked: Mutex::default(),
             fetch,
         };
-        // A game gets the patches as the files are when it starts, whatever was read before.
-        let asked = wake.clone();
-        sins.on_handshake(move || {
-            let (done, told) = mpsc::channel();
-            if asked.send(Wake::Asked(done)).is_ok() {
-                let _ = told.recv_timeout(Duration::from_secs(10));
-            }
-        })?;
-
         // Where there are pages, one of them says which patch files there are, and fetches them.
         let asked = wake.clone();
         ctx.when(move |_, (http, webui): (Http, WebUi)| {
@@ -824,10 +821,6 @@ impl Plugin for Patch {
                     Ok(Wake::Look) => {
                         patcher.look();
                         patcher.ask();
-                    }
-                    Ok(Wake::Asked(done)) => {
-                        patcher.look();
-                        let _ = done.send(());
                     }
                     Ok(Wake::Fetch) => {
                         patcher.asked.lock().unwrap().clear();
@@ -891,29 +884,18 @@ mod tests {
 
     #[test]
     fn a_patch_file_is_called_after_the_program_and_the_time_of_its_build() {
-        let image = Image::of(program(0x6ad0af0b)).unwrap();
+        let file = program(0x6ad0af0b);
+        let image = Image::of(&file).unwrap();
         assert_eq!(
             files_of("chusanApp.exe", image.timestamp),
             ["chusanapp.exe-6ad0af0b.json", "chusanapp.exe.json"]
         );
-        assert!(Image::of(b"MZ no program".to_vec()).is_none());
+        assert!(Image::of(b"MZ no program").is_none());
         // Places are where the program is in memory, wherever that is in the file.
         assert_eq!(image.at(0x1010, 2), Some(&[0x75, 0x3f][..]));
         assert_eq!(image.at(0x3020, 1), Some(&[0x01][..]));
         assert_eq!(image.at(0x210, 2), None);
         assert_eq!(image.at(0x11ff, 2), None);
-    }
-
-    #[test]
-    fn the_program_of_a_command_line() {
-        let of = |command| program_of(command).map(|path| path.to_string_lossy().into_owned());
-        assert_eq!(of(r"bin\chusanApp.exe"), Some(r"bin\chusanApp.exe".into()));
-        assert_eq!(
-            of(r"my game\Sinmai.exe -screen-fullscreen 0"),
-            Some(r"my game\Sinmai.exe".into())
-        );
-        assert_eq!(of(r#""a b\x.exe" -f"#), Some(r"a b\x.exe".into()));
-        assert_eq!(of("  "), None);
     }
 
     const FILE: &str = r#"[
@@ -942,9 +924,10 @@ mod tests {
         assert_eq!(left, ["'A number': patches of the type 'number' are not taken yet"]);
         assert!(definitions("<html>").is_err() && definitions("{}").is_err());
 
-        let image = Image::of(program(1)).unwrap();
+        let file = program(1);
+        let image = Image::of(&file).unwrap();
         let mut offers = Vec::new();
-        let said = super::offers(Path::new(r"bin\Game.exe"), &image, FILE, &mut offers).unwrap();
+        let said = super::offers("Game.exe", &image, FILE, &mut offers).unwrap();
         let keys: Vec<(&str, bool)> = offers.iter().map(|o| (o.key.as_str(), o.on_disk)).collect();
         // The first shared sound has one place off and one on; the other is on in the file, and
         // is the one that counts.
@@ -958,25 +941,60 @@ mod tests {
         );
 
         // As the file has it, there is nothing to change; the other way, each place is.
-        assert_eq!(offers[0].places(false), []);
-        assert_eq!(
-            offers[0].places(true),
-            [Place {
-                module: "game.exe".into(),
-                at: 0x1010,
-                patch: "game_two_channels".into(),
-                bytes: vec![0x90, 0x90],
-                before: vec![vec![0x75, 0x3f]],
-            }]
-        );
+        let turned = |offer: &Offer, on: bool| {
+            let mut made = file.clone();
+            offer.turn(on, &image, &mut made).map(|()| made)
+        };
+        assert_eq!(turned(&offers[0], false).as_ref(), Ok(&file));
+        let on = turned(&offers[0], true).unwrap();
+        assert_eq!(on[0x210..0x212], [0x90, 0x90]);
+        assert_eq!(on.iter().zip(&file).filter(|(a, b)| a != b).count(), 2);
+        // Nor is a place changed that another patch has changed already.
+        let mut made = on;
+        let twice = offers[0].turn(true, &image, &mut made);
+        assert_eq!(twice, Err("another patch has changed game.exe+1010".to_string()));
         // What another file has by a name that is there already does not count.
-        let said = super::offers(Path::new("Game.exe"), &image, FILE, &mut offers).unwrap();
+        let said = super::offers("Game.exe", &image, FILE, &mut offers).unwrap();
         assert_eq!((offers.len(), said.len()), (2, 2));
         // One that the file comes with can be turned off.
-        assert_eq!(offers[1].places(true), []);
-        assert_eq!(offers[1].places(false)[0].bytes, [0x00]);
+        assert_eq!(turned(&offers[1], true).as_ref(), Ok(&file));
+        assert_eq!(turned(&offers[1], false).unwrap()[0x420], 0x00);
         let setting = offers[1].setting();
         assert_eq!(setting.key, "set.game_shared_sound");
+    }
+
+    /// What `launch` gets for a program, with the files in the folder and what the user wants.
+    #[test]
+    fn a_program_is_made_with_the_patches_that_are_wanted() {
+        let folder = std::env::temp_dir().join(format!("sins_made_{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let file = program(1);
+        let shown = Program { path: r"D:\a\Game.exe", file: &file };
+        let known = || Known::of(&shown, &folder).unwrap();
+        let wanted = |patch: &str| BTreeMap::from([(patch.to_string(), true)]);
+
+        // Without a patch file there is nothing, and what is wanted changes nothing.
+        assert!(known().files.iter().all(|file| file.usable.is_none()));
+        assert_eq!(known().made(&file, &wanted("game_two_channels")), None);
+        // The file for every build has what that for this build does not have.
+        std::fs::write(folder.join("game.exe.json"), FILE).unwrap();
+        std::fs::write(folder.join("game.exe-00000001.json"), "[]").unwrap();
+        let count = |known: Known| known.files.iter().map(|f| f.offers.len()).collect::<Vec<_>>();
+        assert_eq!(count(known()), [0, 2]);
+        assert_eq!(known().made(&file, &BTreeMap::new()), None);
+        assert_eq!(known().made(&file, &wanted("game_shared_sound")), None);
+        let made = known().made(&file, &wanted("game_two_channels")).unwrap();
+        assert_eq!(made[0x210..0x212], [0x90, 0x90]);
+        // One that is no list says so, and the other counts still.
+        std::fs::write(folder.join("game.exe-00000001.json"), "{}").unwrap();
+        assert!(matches!(known().files[0].usable, Some(Err(_))));
+        assert_eq!(count(known()), [0, 2]);
+        // What a patch file says of another module is not for programs.
+        let other = FILE.replace("game.exe", "other.dll");
+        std::fs::write(folder.join("game.exe.json"), other).unwrap();
+        let why = &known().files[1].said[1];
+        assert_eq!(why, "'Two channels' is not for this Game.exe: it changes other.dll");
+        std::fs::remove_dir_all(&folder).unwrap();
     }
 
     #[test]
@@ -987,12 +1005,12 @@ mod tests {
         file[0x260..0x266].copy_from_slice(&[0x85, 0xc0, 0x74, 0x44, 0x22, 0x33]);
         file[0x280..0x286].copy_from_slice(&[0x85, 0xc0, 0xeb, 0x55, 0x22, 0x33]);
         file[0x440..0x448].copy_from_slice(&[0xfa, 1, 2, 3, 0xf5, 4, 5, 6]);
-        let image = Image::of(file).unwrap();
+        let image = Image::of(&file).unwrap();
         let of = |rest: &str| {
             let json =
                 format!(r#"[{{"name": "P", "type": "signature", "dllName": "game.exe", {rest}}}]"#);
             let mut all = Vec::new();
-            let said = offers(Path::new("Game.exe"), &image, &json, &mut all).unwrap();
+            let said = offers("Game.exe", &image, &json, &mut all).unwrap();
             (all, said)
         };
         let places = |rest: &str| {

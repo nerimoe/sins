@@ -14,11 +14,8 @@
 //! - `launch.process.started`: `"<role>\t<process ID>\t<command line>"`
 //! - `launch.process.exited`: `"<role>\t<exit code>"`
 //!
-//! where the role is `daemon`, `game` or `single`. Its state `programs` says what it starts, once
-//! it knows, a line each, `"<role>\t<command line>"`: whoever has to do with the programs that
-//! run goes by this, whether `[launch]` names them or plugins found them. It is said as well when
-//! sins is only being set up (`sins.exe --setup`), and nothing is started then. States of `launch`,
-//! which plugins set and `launch` reads when it starts the processes:
+//! where the role is `daemon`, `game` or `single`. States of `launch`, which plugins set and
+//! `launch` reads when it starts the processes:
 //! - `game`: the game, with its arguments, for when `[launch]` names none, as the plugin of the
 //!   game says it: the name of its exe, which `launch` finds.
 //! - `game_devices`: the devices that the game opens itself, one ID per line, for a game that
@@ -30,11 +27,16 @@
 //!
 //! Its hook `daemon` runs when it is about to start the processes: a plugin that knows what to
 //! start before the game sets it, as a command line. With `sins.exe --describe` it starts nothing.
+//!
+//! What runs is what plugins make of the file of a program, by its hooks `unpack` and `program`,
+//! see [`sins_plugin::launch`]. They run once `launch` knows what to start, also when sins is only
+//! being set up (`sins.exe --setup`), and when a plugin asks for it with the event `look`; and
+//! `program` again when the program starts, with what plugins have for it by then.
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
 use std::ptr;
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::Duration;
 
@@ -53,15 +55,15 @@ use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, CreateProcessW, GetCurrentProcess, GetExitCodeProcess,
-    QueryFullProcessImageNameW, ResetEvent, ResumeThread, SetEvent, TerminateProcess,
-    WaitForMultipleObjects, WaitForSingleObject, CREATE_NEW_CONSOLE, CREATE_SUSPENDED,
-    CREATE_UNICODE_ENVIRONMENT, INFINITE, PROCESS_INFORMATION, STARTUPINFOW,
+    CreateEventW, CreateProcessW, GetCurrentProcess, GetExitCodeProcess, ResetEvent, ResumeThread,
+    SetEvent, TerminateProcess, WaitForMultipleObjects, WaitForSingleObject, CREATE_NEW_CONSOLE,
+    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, INFINITE, PROCESS_INFORMATION, STARTUPINFOW,
 };
 
 use sins_plugin::game::has_file;
+use sins_plugin::launch::Program;
 use sins_plugin::sins::Sins;
-use sins_plugin::{config, Ctx, MergeMode, Plugin, Result, State, Update};
+use sins_plugin::{config, Ctx, Hook, MergeMode, Plugin, Result, State, Update};
 use winhook::dprintf;
 use winhook::inject::{fill_image, inject_dll, run_to_entry, Arch};
 use winhook::log::OWN_CONSOLE;
@@ -214,6 +216,50 @@ fn located(command: &str, places: &[PathBuf]) -> Option<String> {
     })
 }
 
+/// The file of a program of the game, unpacked if it was packed.
+struct Opened {
+    path: String,
+    file: Vec<u8>,
+    unpacked: bool,
+}
+
+/// The hooks with which plugins say what runs.
+#[derive(Clone, Copy)]
+struct Made {
+    unpack: Hook,
+    program: Hook,
+}
+
+impl Made {
+    /// The program that `command` starts, or `None` if plugins have nothing to do with it.
+    fn open(&self, command: &str) -> Option<Opened> {
+        if self.unpack.is_empty() && self.program.is_empty() {
+            return None;
+        }
+        let path = std::path::absolute(program(command)).ok()?;
+        let file = std::fs::read(&path).ok()?;
+        let path = path.to_string_lossy().into_owned();
+        Some(match Self::run(self.unpack, &Program { path: &path, file: &file }) {
+            Some(file) => Opened { path, file, unpacked: true },
+            None => Opened { path, file, unpacked: false },
+        })
+    }
+
+    /// What is to run in place of the file of the program, or `None` if that is it.
+    fn of(&self, opened: Opened) -> Option<Vec<u8>> {
+        let program = Program { path: &opened.path, file: &opened.file };
+        Self::run(self.program, &program).or(opened.unpacked.then_some(opened.file))
+    }
+
+    fn run(hook: Hook, program: &Program) -> Option<Vec<u8>> {
+        if hook.is_empty() {
+            return None;
+        }
+        let (outcome, said) = hook.run(&program.encode());
+        Program::decode(&said).filter(|_| outcome.modified).map(|program| program.file.to_vec())
+    }
+}
+
 /// What to start.
 #[derive(Clone, PartialEq)]
 enum Plan {
@@ -238,11 +284,11 @@ struct Said {
 }
 
 impl Plan {
-    /// What it starts, for the state `programs`.
-    fn programs(&self) -> String {
+    /// What it starts, in that order.
+    fn commands(&self) -> Vec<String> {
         match self {
-            Plan::Single { command, .. } => format!("single\t{command}\n"),
-            Plan::Pair { daemon, game, .. } => format!("daemon\t{daemon}\ngame\t{game}\n"),
+            Plan::Single { command, .. } => vec![command.clone()],
+            Plan::Pair { daemon, game, .. } => vec![daemon.clone(), game.clone()],
         }
     }
 
@@ -308,8 +354,8 @@ impl Plan {
 pub struct Launch {
     /// Ends every process when the plugin stops, or when sins does in whichever way.
     _job: Option<Job>,
-    /// What it starts and where it looks for programs, said for as long as the plugin runs.
-    _said: [State; 2],
+    /// Where it looks for programs, said for as long as the plugin runs.
+    _said: State,
 }
 
 impl Plugin for Launch {
@@ -325,9 +371,6 @@ impl Plugin for Launch {
             svc.state("launch.process.started", MergeMode::Event)?,
             svc.state("launch.process.exited", MergeMode::Event)?,
         );
-        let programs = svc.state("programs", MergeMode::Latest)?;
-        // Nothing, until it knows: it says so from the start, not only once its thread gets to it.
-        programs.set(&[]);
         let command = sins.command()?;
         let places = places(&[&command, &settings.game]);
         let lines: Vec<String> = places.iter().map(|dir| dir.to_string_lossy().into()).collect();
@@ -338,6 +381,8 @@ impl Plugin for Launch {
         let game = svc.state("game", MergeMode::Highest)?;
         let game_args = svc.state("game_args", MergeMode::Highest)?;
         let game_devices = svc.state("game_devices", MergeMode::Highest)?;
+        let made = Made { unpack: svc.hook("unpack")?, program: svc.hook("program")? };
+        let look = svc.state("look", MergeMode::Event)?;
         let job = Job::new()?;
         let added = [
             svc.state("daemon_dlls", MergeMode::Highest)?,
@@ -349,9 +394,11 @@ impl Plugin for Launch {
             dlls: sins.dlls()?,
             roles: [settings.daemon_dlls.clone(), settings.game_dlls.clone()],
             debug: sins.debug()?,
+            made,
+            opened: Mutex::default(),
         };
         if sins.describing()? {
-            return Ok(Self { _job: Some(job), _said: [programs, said_places] });
+            return Ok(Self { _job: Some(job), _said: said_places });
         }
         let setting_up = sins.setting_up()?;
         // What the thread below waits for, next to the processes themselves: nothing is asked
@@ -361,7 +408,15 @@ impl Plugin for Launch {
         sins.on_hook_ready(move || told.set())?;
         let told = stopping.clone();
         ctx.on_stop(move || told.set());
-        let says = programs.clone();
+        // Nothing, until it knows what it starts.
+        let commands: Arc<Mutex<Vec<String>>> = Arc::default();
+        let known = commands.clone();
+        look.subscribe(move |_| {
+            let commands = known.lock().unwrap().clone();
+            for opened in commands.iter().filter_map(|command| made.open(command)) {
+                made.of(opened);
+            }
+        })?;
         ctx.spawn("processes", move |stop| {
             // The game should find everything in place.
             ctx.wait_for_changes(Duration::from_secs(30));
@@ -384,7 +439,9 @@ impl Plugin for Launch {
                 }),
             };
             let (plan, missing) = Plan::new(command, &settings, said, &places);
-            says.set(plan.as_ref().map(Plan::programs).unwrap_or_default().as_bytes());
+            let starts = plan.as_ref().map(Plan::commands).unwrap_or_default();
+            *commands.lock().unwrap() = starts.clone();
+            processes.look(starts);
             if setting_up {
                 return;
             }
@@ -406,7 +463,7 @@ impl Plugin for Launch {
                 let _ = sins.exit(code);
             }
         })?;
-        Ok(Self { _job: Some(job), _said: [programs, said_places] })
+        Ok(Self { _job: Some(job), _said: said_places })
     }
 
     fn update(&mut self, _: Ctx, _: Settings) -> Result<Update> {
@@ -434,9 +491,31 @@ struct Processes {
     /// For the processes of each [`Role`].
     roles: [Vec<String>; 2],
     debug: bool,
+    made: Made,
+    /// The programs that were looked at and have not started yet, by their command lines.
+    opened: Mutex<Vec<(String, Opened)>>,
 }
 
 impl Processes {
+    /// Shows plugins the programs of `commands` before they start, and keeps them until then.
+    fn look(&self, commands: Vec<String>) {
+        for command in commands {
+            let Some(opened) = self.made.open(&command) else { continue };
+            let program = Program { path: &opened.path, file: &opened.file };
+            Made::run(self.made.program, &program);
+            self.opened.lock().unwrap().push((command, opened));
+        }
+    }
+
+    /// What is to run in place of the file of the program that `command` starts, if anything.
+    fn made(&self, command: &str) -> Option<Vec<u8>> {
+        let mut looked = self.opened.lock().unwrap();
+        let at = looked.iter().position(|(of, _)| of == command);
+        let opened = at.map(|at| looked.swap_remove(at).1);
+        drop(looked);
+        self.made.of(opened.or_else(|| self.made.open(command))?)
+    }
+
     /// The DLLs for a process of `arch`: the hook of that kind, then those from the command line
     /// and those for its role, of that kind.
     fn dlls(
@@ -471,7 +550,9 @@ impl Processes {
         if let Hooked::Devices(ids) = hook {
             vars.push((winhook::HOOK_DEVICES.into(), ids.join(",")));
         }
-        match Child::spawn(command, dlls, self.job as HANDLE, self.debug, new_console, &vars) {
+        let made = self.made(command);
+        match Child::spawn(command, made, dlls, self.job as HANDLE, self.debug, new_console, &vars)
+        {
             Ok(child) => Some(child),
             Err(e) => {
                 dprintf!("Launch: {e}\n");
@@ -657,28 +738,6 @@ unsafe fn run_debug_loop(hproc: HANDLE) {
     }
 }
 
-/// What the program of a process unpacks to, if its file is packed: a whole program, as a file
-/// of it would be, see [`crate::unpack`]. None for a program that is not packed.
-fn unpacked(hproc: HANDLE) -> Option<std::result::Result<Vec<u8>, String>> {
-    let mut name = [0u16; 1024];
-    let mut len = name.len() as u32;
-    if unsafe { QueryFullProcessImageNameW(hproc, 0, name.as_mut_ptr(), &mut len) } == 0 {
-        return None;
-    }
-    let path = String::from_utf16_lossy(&name[..len as usize]);
-    let name = path.rsplit('\\').next().unwrap_or_default();
-    let started = std::time::Instant::now();
-    match crate::unpack::program(std::fs::read(&path).ok()?) {
-        Ok((_, false)) => None,
-        Ok((image, true)) => {
-            let took = started.elapsed().as_millis();
-            dprintf!("Launch: {name} is packed, and runs as what it unpacks to ({took} ms)\n");
-            Some(Ok(image))
-        }
-        Err(e) => Some(Err(format!("{name} is packed, and cannot be unpacked: {e}"))),
-    }
-}
-
 struct Child {
     /// The ID of the process, for whoever wants to find it or its windows.
     pid: u32,
@@ -688,8 +747,10 @@ struct Child {
 }
 
 impl Child {
+    /// `made` runs in place of the file of the program, if it is there.
     fn spawn(
         cmdline: &str,
+        made: Option<Vec<u8>>,
         dlls: impl FnOnce(Arch) -> std::result::Result<Vec<String>, String>,
         job: HANDLE,
         debug_mode: bool,
@@ -745,10 +806,9 @@ impl Child {
                 return cleanup(format!("AssignProcessToJobObject failed: {}", GetLastError()));
             }
 
-            // A program that is packed runs as what it unpacks to, from its first instruction.
-            if let Some(image) = unpacked(pi.hProcess) {
-                let filled = image.and_then(|image| fill_image(pi.hProcess, pi.hThread, &image));
-                if let Err(e) = filled {
+            // What plugins have made of the program is there from its first instruction.
+            if let Some(file) = made {
+                if let Err(e) = fill_image(pi.hProcess, pi.hThread, &file) {
                     return cleanup(format!("cannot start {cmdline}: {e}"));
                 }
             }
@@ -894,35 +954,17 @@ mod tests {
         let nothing = settings("");
         let (plan, missing) = Plan::new(String::new(), &nothing, said("NoGame.exe"), &nowhere);
         assert_eq!(missing.as_deref(), Some("NoGame.exe"));
-        assert_eq!(plan.unwrap().programs(), "single\tamdaemon.exe -f\n");
+        assert_eq!(plan.unwrap().commands(), ["amdaemon.exe -f"]);
         // Without anybody naming a game, that is all there is to start as well.
         let (plan, missing) = Plan::new(String::new(), &nothing, said(""), &nowhere);
         assert_eq!(
-            (plan.unwrap().programs().as_str(), missing),
-            ("single\tamdaemon.exe -f\n", None)
+            (plan.unwrap().commands(), missing),
+            (vec!["amdaemon.exe -f".to_string()], None)
         );
         // What `[launch]` names is started as written.
         let written = settings("NoGame.exe -y");
         let (plan, missing) = Plan::new(String::new(), &written, said("Other.exe"), &nowhere);
         assert_eq!(missing, None);
-        assert_eq!(plan.unwrap().programs(), "daemon\tamdaemon.exe -f\ngame\tNoGame.exe -y\n");
-    }
-
-    #[test]
-    fn a_plan_says_what_it_starts_a_line_for_each_program() {
-        let (hook, role) = (Hooked::All, Role::Game);
-        let single = Plan::Single { command: "game.exe -x".into(), hook, role };
-        assert_eq!(single.programs(), "single\tgame.exe -x\n");
-        let pair = Plan::Pair {
-            daemon: "\"C:\\a b\\amdaemon.exe\" -c one.json".into(),
-            game: "game.exe".into(),
-            game_hook: Hooked::Devices(Vec::new()),
-            delay: Duration::ZERO,
-            new_console: false,
-        };
-        assert_eq!(
-            pair.programs(),
-            "daemon\t\"C:\\a b\\amdaemon.exe\" -c one.json\ngame\tgame.exe\n"
-        );
+        assert_eq!(plan.unwrap().commands(), ["amdaemon.exe -f", "NoGame.exe -y"]);
     }
 }
