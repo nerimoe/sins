@@ -1,6 +1,7 @@
 //! A DLL in a process of its own, see [`crate::host`].
 
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::io::{AsRawHandle, OwnedHandle};
 use std::path::Path;
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -19,12 +20,14 @@ use windows_sys::Win32::System::JobObjects::{
 };
 use windows_sys::Win32::System::Pipes::{SetNamedPipeHandleState, PIPE_READMODE_MESSAGE};
 use windows_sys::Win32::System::Threading::{
-    CreateProcessW, GetCurrentThread, GetThreadPriority, ResumeThread, TerminateProcess,
-    WaitForSingleObject, CREATE_NO_WINDOW, CREATE_SUSPENDED, PROCESS_INFORMATION, STARTUPINFOW,
+    CreateProcessW, DeleteProcThreadAttributeList, GetCurrentThread, GetThreadPriority,
+    InitializeProcThreadAttributeList, ResumeThread, TerminateProcess, UpdateProcThreadAttribute,
+    WaitForSingleObject, CREATE_NO_WINDOW, CREATE_SUSPENDED, EXTENDED_STARTUPINFO_PRESENT,
+    PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, STARTF_USESTDHANDLES, STARTUPINFOEXW,
     THREAD_PRIORITY_HIGHEST,
 };
 
-use crate::{pipe, wire, Arg, Dll, Handler};
+use crate::{output, pipe, wire, Arg, Dll, Handler, Printed};
 
 /// Whether the calling thread runs raised, which the host then does for the call, see
 /// [`wire::Call::raised`].
@@ -68,29 +71,59 @@ fn job() -> Result<HANDLE, String> {
     }
 }
 
-/// Starts the host, which is suspended until it belongs to `job`.
-fn spawn(base: &str, path: &Path, hook: &Path, job: HANDLE) -> Result<HANDLE, String> {
+/// Starts the host, which is suspended until it belongs to `job`, and prints to `out`.
+fn spawn(
+    base: &str,
+    path: &Path,
+    hook: &Path,
+    job: HANDLE,
+    out: &OwnedHandle,
+) -> Result<HANDLE, String> {
     let system = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
     let rundll32 = format!(r"{system}\SysWOW64\rundll32.exe");
     let command = format!(r#""{rundll32}" "{}",DllHost {base} {}"#, hook.display(), path.display());
     let mut command: Vec<u16> = std::ffi::OsStr::new(&command).encode_wide().chain([0]).collect();
     unsafe {
-        let mut si: STARTUPINFOW = std::mem::zeroed();
-        si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+        // It inherits what it prints to, and no other handle that somebody in sins may have open.
+        let handles = [out.as_raw_handle()];
+        let mut size = 0;
+        InitializeProcThreadAttributeList(ptr::null_mut(), 1, 0, &mut size);
+        let mut attributes = vec![0usize; size.div_ceil(size_of::<usize>())];
+        let attributes = attributes.as_mut_ptr().cast();
+        let listed = InitializeProcThreadAttributeList(attributes, 1, 0, &mut size) != 0
+            && UpdateProcThreadAttribute(
+                attributes,
+                0,
+                PROC_THREAD_ATTRIBUTE_HANDLE_LIST as usize,
+                handles.as_ptr().cast(),
+                size_of_val(&handles),
+                ptr::null_mut(),
+                ptr::null(),
+            ) != 0;
+        if !listed {
+            return Err(last_error("listing what the host inherits"));
+        }
+        let mut si: STARTUPINFOEXW = std::mem::zeroed();
+        si.StartupInfo.cb = size_of::<STARTUPINFOEXW>() as u32;
+        si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+        si.StartupInfo.hStdOutput = handles[0];
+        si.StartupInfo.hStdError = handles[0];
+        si.lpAttributeList = attributes;
         let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
-        let flags = CREATE_NO_WINDOW | CREATE_SUSPENDED;
+        let flags = CREATE_NO_WINDOW | CREATE_SUSPENDED | EXTENDED_STARTUPINFO_PRESENT;
         let ok = CreateProcessW(
             ptr::null(),
             command.as_mut_ptr(),
             ptr::null(),
             ptr::null(),
-            0,
+            1,
             flags,
             ptr::null(),
             ptr::null(),
-            &si,
+            (&raw const si).cast(),
             &mut pi,
         );
+        DeleteProcThreadAttributeList(attributes);
         if ok == 0 {
             return Err(last_error("starting rundll32"));
         }
@@ -125,14 +158,27 @@ fn connect(base: &str, which: &str, access: u32, process: HANDLE) -> Result<HAND
 }
 
 impl Hosted {
-    /// `hook` is the hook of sins of the kind of the DLL.
-    pub fn start(path: &Path, exports: Vec<String>, hook: &Path) -> Result<Self, String> {
+    /// `hook` is the hook of sins of the kind of the DLL, `printed` gets what the DLL prints.
+    pub fn start(
+        path: &Path,
+        exports: Vec<String>,
+        hook: &Path,
+        printed: Printed,
+    ) -> Result<Self, String> {
         static NEXT: AtomicU32 = AtomicU32::new(0);
         let base =
             format!("sins-dllhost-{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::Relaxed));
         // Kept open for as long as sins runs.
         let job = job()?;
-        let process = spawn(&base, path, hook, job)?;
+        let output::Pipe { read, write } = output::pipe().map_err(|e| e.to_string())?;
+        let process = spawn(&base, path, hook, job, &write)?;
+        // Only the host has it from here on: the reading ends with it.
+        drop(write);
+        // From the start: what a DLL prints as it is loaded may say why it is not.
+        std::thread::Builder::new()
+            .name("dllhost output".into())
+            .spawn(move || output::read(read, printed))
+            .map_err(|e| e.to_string())?;
         let calls = connect(&base, "calls", GENERIC_READ | GENERIC_WRITE, process)?;
         // The host says that it has loaded the DLL, which runs what the DLL does when it is
         // loaded: one that does not come back from that is ended, which ends the read.

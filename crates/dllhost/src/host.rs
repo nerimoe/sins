@@ -2,7 +2,8 @@
 //! `rundll32 <hook>,DllHost <pipe name> <DLL path>`, which calls `DllHostW` of the hook with
 //! the rest of the command line with the hook of the kind of the DLL. It
 //! makes two pipes: on `<name>.calls` sins calls and it answers, on `<name>.events` it sends what
-//! callbacks deliver. When sins is gone, so is it.
+//! callbacks deliver. What the DLL prints goes to its standard output, see [`output`]. When sins is
+//! gone, so is it.
 
 use std::path::Path;
 use std::ptr;
@@ -23,7 +24,7 @@ use windows_sys::Win32::System::Threading::{
 };
 
 use crate::wire;
-use crate::{pipe, Arg, Dll, Local};
+use crate::{output, pipe, Arg, Dll, Local};
 
 fn listen(base: &str, which: &str, access: u32) -> Option<HANDLE> {
     let name = pipe::name(base, which);
@@ -99,6 +100,7 @@ fn run(args: &str) -> Option<()> {
     if !accept(calls) {
         return None;
     }
+    output::take_debug_strings();
     let dll = match Local::load(Path::new(path.trim().trim_matches('"'))) {
         Ok(dll) => dll,
         Err(why) => {
@@ -106,6 +108,7 @@ fn run(args: &str) -> Option<()> {
             return None;
         }
     };
+    output::print_at_once();
     pipe::write(calls, &[1]);
     if !accept(events) {
         return None;

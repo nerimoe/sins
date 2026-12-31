@@ -16,6 +16,7 @@
 | `Config: WARNING: there is no '…', did you mean '…'?` | `sins.toml` 中有拼错的键 |
 | `Auto: nothing uses …: turned off in sins.toml` | 没有插件使用的设置已移到文件末尾 |
 | `Plugins: … is not used: …` | 某个插件没有运行，冒号后是原因 |
+| `<文件名>.dll: …` | 32 位 IO DLL 自己输出的内容，例如找不到手台 |
 | `Devices: WARNING: there is no device '…'` | `[devices]` 中写了不是设备的名字 |
 
 ## 更详细的日志

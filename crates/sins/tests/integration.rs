@@ -1616,6 +1616,27 @@ fn the_hook_goes_into_a_32_bit_game_too() {
     assert!(log.contains("Transport: hooked HID"), "{log}");
 }
 
+/// A DLL for a controller says what is wrong with it by printing, and one of 32 bits does so in a
+/// process that nobody sees.
+#[test]
+fn what_a_32_bit_io_dll_prints_is_in_the_log() {
+    let dir = TestDir::new("printing");
+    let dll = dir.0.join("plugins").join("printing.dll");
+    let built = Command::new("rustc")
+        .args(["--edition", "2021", "--crate-type", "cdylib", "--target", "i686-pc-windows-msvc"])
+        .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/dll/printing_io.rs"))
+        .arg("-o")
+        .arg(&dll)
+        .status()
+        .unwrap();
+    assert!(built.success());
+    dir.write_config(BASE_CONFIG);
+    let log = dir.run_with(&["cmd.exe", "/c", "exit 0"]);
+    for line in ["printed by puts", "printed for debuggers", "手台 is not there"] {
+        assert_eq!(log.matches(&format!("printing.dll: {line}")).count(), 1, "{line}: {log}");
+    }
+}
+
 /// The folder of the game has DLLs that are named like those of Windows, which loaders of mods
 /// put there for the game: sins.exe is in that folder too, and must not take them for its own.
 #[test]

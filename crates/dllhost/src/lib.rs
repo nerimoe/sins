@@ -8,6 +8,7 @@ mod call;
 #[cfg(target_pointer_width = "64")]
 mod hosted;
 mod local;
+mod output;
 mod pipe;
 mod wire;
 
@@ -37,6 +38,9 @@ pub enum Arg<'a> {
 /// What gets the bytes of a callback.
 pub type Handler = Arc<dyn Fn(&[u8]) + Send + Sync>;
 
+/// What gets each line that a DLL in a process of its own prints.
+pub type Printed = Arc<dyn Fn(&str) + Send + Sync>;
+
 /// A DLL whose functions can be called by name.
 pub trait Dll: Send + Sync {
     fn has(&self, name: &str) -> bool;
@@ -48,20 +52,21 @@ pub trait Dll: Send + Sync {
     fn on_callback(&self, handler: Handler);
 }
 
-/// Loads `path`, here or in a process of its own (for sins.exe, which is x64). `exports` are its functions, which a host does
-/// not need to be asked about; `x86_hook` is the
-/// x86 hook of sins, which hosts x86 DLLs.
+/// Loads `path`, here or in a process of its own (for sins.exe, which is x64). `exports` are its
+/// functions, which a host does not need to be asked about; `x86_hook` is the x86 hook of sins,
+/// which hosts x86 DLLs; `printed` gets what the DLL prints there.
 #[cfg(target_pointer_width = "64")]
 pub fn open(
     path: &Path,
     exports: Vec<String>,
     x86_hook: Option<&Path>,
+    printed: Printed,
 ) -> Result<Arc<dyn Dll>, String> {
     match Arch::of_dll(path) {
         Some(arch) if arch == Arch::NATIVE => Ok(Arc::new(Local::load(path)?)),
         Some(Arch::X86) => {
             let hook = x86_hook.ok_or("there is no x86 hook to host it")?;
-            Ok(Arc::new(Hosted::start(path, exports, hook)?))
+            Ok(Arc::new(Hosted::start(path, exports, hook, printed)?))
         }
         Some(arch) => Err(format!("it is {arch}, which cannot run here")),
         None => Err("it is not a DLL".into()),

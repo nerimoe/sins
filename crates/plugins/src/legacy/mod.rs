@@ -22,6 +22,7 @@ use dllhost::{Arg, Dll, Handler};
 use sins_plugin::plugin::register as register_plugin;
 use sins_plugin::settings::{Config, Setting, Settings};
 use sins_plugin::{Ctx, Error, Plugin, Registrar, Result, Stop, Update};
+use winhook::dprintf;
 use winhook::pe::Arch;
 
 use crate::exports::{self, Dll as ExportedDll};
@@ -202,7 +203,11 @@ impl Plugin for Legacy {
             let dll_poll_us = Arc::clone(&loader_poll_us);
             reg.on_init(move |ctx| {
                 let hook = crate::core::x86_hook();
-                let dll = dllhost::open(&path, exports.clone(), hook.as_deref()).map_err(Error)?;
+                // `ctx` is gone with the plugin, and what the DLL prints is not.
+                let name = path.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let printed = Arc::new(move |line: &str| dprintf!("{name}: {line}\n"));
+                let dll = dllhost::open(&path, exports.clone(), hook.as_deref(), printed)
+                    .map_err(Error)?;
                 // A DLL may implement several, and only some of them may work here.
                 let results: Vec<_> = kinds
                     .iter()
