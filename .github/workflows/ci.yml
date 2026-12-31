@@ -1,9 +1,12 @@
 name: CI
 
 on:
+  # The website is not part of sins.exe.
   push:
     branches: ["main"]
+    paths-ignore: ["site/**"]
   pull_request:
+    paths-ignore: ["site/**"]
   workflow_dispatch:
 
 permissions:
