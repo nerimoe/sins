@@ -28,10 +28,10 @@
 //! Its hook `daemon` runs when it is about to start the processes: a plugin that knows what to
 //! start before the game sets it, as a command line. With `sins.exe --describe` it starts nothing.
 //!
-//! What runs is what plugins make of the file of a program, by its hooks `unpack` and `program`,
-//! see [`sins_plugin::launch`]. They run once `launch` knows what to start, also when sins is only
-//! being set up (`sins.exe --setup`), and when a plugin asks for it with the event `look`; and
-//! `program` again when the program starts, with what plugins have for it by then.
+//! What runs is what plugins make of the file of a program, by its hook `program`, see
+//! [`sins_plugin::launch`]. It runs when the program starts, or once `launch` knows what it would
+//! start if sins is only being set up (`sins.exe --setup`), and when a plugin asks for it with the
+//! event `look`.
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
@@ -216,46 +216,21 @@ fn located(command: &str, places: &[PathBuf]) -> Option<String> {
     })
 }
 
-/// The file of a program of the game, unpacked if it was packed.
-struct Opened {
-    path: String,
-    file: Vec<u8>,
-    unpacked: bool,
-}
-
-/// The hooks with which plugins say what runs.
+/// The hook with which plugins say what runs.
 #[derive(Clone, Copy)]
-struct Made {
-    unpack: Hook,
-    program: Hook,
-}
+struct Made(Hook);
 
 impl Made {
-    /// The program that `command` starts, or `None` if plugins have nothing to do with it.
-    fn open(&self, command: &str) -> Option<Opened> {
-        if self.unpack.is_empty() && self.program.is_empty() {
+    /// What is to run in place of the file of the program that `command` starts, or `None` if
+    /// that is it.
+    fn of(&self, command: &str) -> Option<Vec<u8>> {
+        if self.0.is_empty() {
             return None;
         }
         let path = std::path::absolute(program(command)).ok()?;
         let file = std::fs::read(&path).ok()?;
-        let path = path.to_string_lossy().into_owned();
-        Some(match Self::run(self.unpack, &Program { path: &path, file: &file }) {
-            Some(file) => Opened { path, file, unpacked: true },
-            None => Opened { path, file, unpacked: false },
-        })
-    }
-
-    /// What is to run in place of the file of the program, or `None` if that is it.
-    fn of(&self, opened: Opened) -> Option<Vec<u8>> {
-        let program = Program { path: &opened.path, file: &opened.file };
-        Self::run(self.program, &program).or(opened.unpacked.then_some(opened.file))
-    }
-
-    fn run(hook: Hook, program: &Program) -> Option<Vec<u8>> {
-        if hook.is_empty() {
-            return None;
-        }
-        let (outcome, said) = hook.run(&program.encode());
+        let program = Program { path: &path.to_string_lossy(), file: &file };
+        let (outcome, said) = self.0.run(&program.encode());
         Program::decode(&said).filter(|_| outcome.modified).map(|program| program.file.to_vec())
     }
 }
@@ -381,7 +356,7 @@ impl Plugin for Launch {
         let game = svc.state("game", MergeMode::Highest)?;
         let game_args = svc.state("game_args", MergeMode::Highest)?;
         let game_devices = svc.state("game_devices", MergeMode::Highest)?;
-        let made = Made { unpack: svc.hook("unpack")?, program: svc.hook("program")? };
+        let made = Made(svc.hook("program")?);
         let look = svc.state("look", MergeMode::Event)?;
         let job = Job::new()?;
         let added = [
@@ -395,7 +370,6 @@ impl Plugin for Launch {
             roles: [settings.daemon_dlls.clone(), settings.game_dlls.clone()],
             debug: sins.debug()?,
             made,
-            opened: Mutex::default(),
         };
         if sins.describing()? {
             return Ok(Self { _job: Some(job), _said: said_places });
@@ -413,8 +387,8 @@ impl Plugin for Launch {
         let known = commands.clone();
         look.subscribe(move |_| {
             let commands = known.lock().unwrap().clone();
-            for opened in commands.iter().filter_map(|command| made.open(command)) {
-                made.of(opened);
+            for command in &commands {
+                made.of(command);
             }
         })?;
         ctx.spawn("processes", move |stop| {
@@ -441,8 +415,10 @@ impl Plugin for Launch {
             let (plan, missing) = Plan::new(command, &settings, said, &places);
             let starts = plan.as_ref().map(Plan::commands).unwrap_or_default();
             *commands.lock().unwrap() = starts.clone();
-            processes.look(starts);
             if setting_up {
+                for command in &starts {
+                    processes.made.of(command);
+                }
                 return;
             }
             if let Some(game) = &missing {
@@ -492,30 +468,9 @@ struct Processes {
     roles: [Vec<String>; 2],
     debug: bool,
     made: Made,
-    /// The programs that were looked at and have not started yet, by their command lines.
-    opened: Mutex<Vec<(String, Opened)>>,
 }
 
 impl Processes {
-    /// Shows plugins the programs of `commands` before they start, and keeps them until then.
-    fn look(&self, commands: Vec<String>) {
-        for command in commands {
-            let Some(opened) = self.made.open(&command) else { continue };
-            let program = Program { path: &opened.path, file: &opened.file };
-            Made::run(self.made.program, &program);
-            self.opened.lock().unwrap().push((command, opened));
-        }
-    }
-
-    /// What is to run in place of the file of the program that `command` starts, if anything.
-    fn made(&self, command: &str) -> Option<Vec<u8>> {
-        let mut looked = self.opened.lock().unwrap();
-        let at = looked.iter().position(|(of, _)| of == command);
-        let opened = at.map(|at| looked.swap_remove(at).1);
-        drop(looked);
-        self.made.of(opened.or_else(|| self.made.open(command))?)
-    }
-
     /// The DLLs for a process of `arch`: the hook of that kind, then those from the command line
     /// and those for its role, of that kind.
     fn dlls(
@@ -550,7 +505,7 @@ impl Processes {
         if let Hooked::Devices(ids) = hook {
             vars.push((winhook::HOOK_DEVICES.into(), ids.join(",")));
         }
-        let made = self.made(command);
+        let made = self.made.of(command);
         match Child::spawn(command, made, dlls, self.job as HANDLE, self.debug, new_console, &vars)
         {
             Ok(child) => Some(child),

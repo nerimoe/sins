@@ -1703,6 +1703,20 @@ mod tests {
         );
         assert_eq!(hook.run(&[]).1, vec![3, 2, 1]);
 
+        // Early handlers come before all others, and are in that order among themselves.
+        for (plugin, says) in [(&builtin_late, 11), (&ext_low, 12)] {
+            hook.attach_early(
+                plugin,
+                Arc::new(move |buf| {
+                    let mut v = buf.as_slice().to_vec();
+                    v.push(says);
+                    buf.set(&v);
+                    HookFlow::Continue
+                }),
+            );
+        }
+        assert_eq!(hook.run(&[]).1, vec![12, 11, 3, 2, 1]);
+
         let dev = bus.find_device("x").unwrap();
         dev.claim(&builtin_late, Arc::new(DummyRaw));
         dev.claim(&ext_low, Arc::new(DummyRaw));

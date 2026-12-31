@@ -1710,6 +1710,31 @@ impl HookRef {
     where
         F: Fn(&mut HookCtx<'_>) -> Flow + Send + Sync + 'static,
     {
+        self.attach_with(self.0.api().hook_attach, f)
+    }
+
+    /// Same, but the handler comes before all that are attached with [`Self::attach`], whichever
+    /// plugins they are of: for what the others are to find done already. Among the early ones
+    /// the order is the same again.
+    pub fn attach_early<F>(&self, f: F) -> Result<()>
+    where
+        F: Fn(&mut HookCtx<'_>) -> Flow + Send + Sync + 'static,
+    {
+        self.attach_with(self.0.api().hook_attach_early, f)
+    }
+
+    fn attach_with<F>(
+        &self,
+        attach: unsafe extern "C" fn(
+            *mut abi::Handle,
+            Option<abi::HookFn>,
+            *mut c_void,
+        ) -> abi::HResult,
+        f: F,
+    ) -> Result<()>
+    where
+        F: Fn(&mut HookCtx<'_>) -> Flow + Send + Sync + 'static,
+    {
         unsafe extern "C" fn call<F: Fn(&mut HookCtx<'_>) -> Flow>(
             user_data: *mut c_void,
             input: *const u8,
@@ -1720,7 +1745,6 @@ impl HookRef {
             let mut hctx = HookCtx { input: slice(input, input_len), write_out, write_data };
             guard(user_data, Flow::Continue, |f: &F| f(&mut hctx)) as i32
         }
-        let attach = self.0.api().hook_attach;
         match unsafe { attach(self.0 .0, Some(call::<F>), leak(self.0, f)) } {
             hr if hr < 0 => err("failed to attach hook handler"),
             _ => Ok(()),

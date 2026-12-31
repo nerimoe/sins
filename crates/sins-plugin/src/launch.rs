@@ -1,18 +1,15 @@
-//! The service `launch`, for plugins that have to do with the programs of a game: what a program
-//! is that comes packed, and what of it is to be another when it runs. The files of the game stay
-//! as they are.
+//! The service `launch`, for plugins that say what runs in place of the file of a program of a
+//! game. The files of the game stay as they are.
 //!
-//! Its two hooks are run with a [`Program`], first when `launch` knows what it is going to start,
-//! so that a plugin can say what it has for it, and again right before the program starts. What
-//! they make of it then is what runs.
-//! - `unpack`: what a program is that is packed. Whoever knows says so, and nobody else is asked:
-//!   plugins of others come before those of sins.
-//! - `program`: the program itself, unpacked. Each plugin gets it as the one before has left it.
+//! Its hook `program` is run with a [`Program`] right before the program starts, and when sins is
+//! being set up, so that a plugin can say what it has for it. Each plugin gets the program as the
+//! one before has left it, and what the last one leaves is what runs. One that others build on,
+//! as it says what the file really is, attaches early ([`Launch::on_program_early`]).
 //!
 //! State `look` (an event): somebody has something else for the programs now, and `launch` runs
-//! both hooks again.
+//! the hook again.
 
-use crate::{service, Flow, Result};
+use crate::{service, Flow, HookCtx, Result};
 
 service! {
     /// Starts the game. See [`Launch::on_program`].
@@ -46,43 +43,47 @@ impl<'a> Program<'a> {
 }
 
 impl Launch {
-    /// `f` says what a program is that is packed, as a whole file, or `None` if it does not know
-    /// the program, or the program is not packed.
-    pub fn on_unpack<F>(&self, f: F) -> Result<()>
-    where
-        F: Fn(&Program) -> Option<Vec<u8>> + Send + Sync + 'static,
-    {
-        self.on("unpack", Flow::Stop, f)
-    }
-
-    /// `f` changes a program, and says what it is then, as a whole file that is as large in
-    /// memory as it was, or `None` if it leaves it as it is.
+    /// `f` changes a program, and says what it is then, as a whole file, or `None` if it leaves it
+    /// as it is.
     pub fn on_program<F>(&self, f: F) -> Result<()>
     where
         F: Fn(&Program) -> Option<Vec<u8>> + Send + Sync + 'static,
     {
-        self.on("program", Flow::Continue, f)
-    }
-
-    fn on<F>(&self, hook: &str, then: Flow, f: F) -> Result<()>
-    where
-        F: Fn(&Program) -> Option<Vec<u8>> + Send + Sync + 'static,
-    {
-        self.hook(hook)?.attach(move |ctx| {
-            let Some(program) = Program::decode(ctx.data()) else { return Flow::Continue };
-            let Some(file) = f(&program) else { return Flow::Continue };
-            ctx.set(&Program { file: &file, ..program }.encode());
-            then
-        })?;
+        self.hook("program")?.attach(change(f))?;
         // It may be that `launch` knows its programs already.
         self.look_again()
     }
 
-    /// Has the hooks run again, now that this plugin has something else for the programs. Nothing
+    /// Same, but before all that is attached with [`Self::on_program`], by whichever plugin: for
+    /// what the file really is, such as a program that comes packed or encrypted. The others
+    /// then get that.
+    pub fn on_program_early<F>(&self, f: F) -> Result<()>
+    where
+        F: Fn(&Program) -> Option<Vec<u8>> + Send + Sync + 'static,
+    {
+        self.hook("program")?.attach_early(change(f))?;
+        self.look_again()
+    }
+
+    /// Has the hook run again, now that this plugin has something else for the programs. Nothing
     /// happens to a program that runs.
     pub fn look_again(&self) -> Result<()> {
         self.state("look")?.set(&[]);
         Ok(())
+    }
+}
+
+fn change<F>(f: F) -> impl Fn(&mut HookCtx<'_>) -> Flow + Send + Sync + 'static
+where
+    F: Fn(&Program) -> Option<Vec<u8>> + Send + Sync + 'static,
+{
+    move |ctx| {
+        if let Some(program) = Program::decode(ctx.data()) {
+            if let Some(file) = f(&program) {
+                ctx.set(&Program { file: &file, ..program }.encode());
+            }
+        }
+        Flow::Continue
     }
 }
 

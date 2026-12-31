@@ -68,6 +68,6 @@ url = "https://example.com/patches"
 
 ## 带壳的程序
 
-带壳的原版程序可以直接运行：sins 在启动程序时于内存中把它解开，不写回磁盘，也不需要机台上的驱动。补丁照常生效。这由内置插件 `unpack` 完成，其他的壳可以由第三方插件支持。
+带壳的原版程序可以直接运行：sins 在启动程序时于内存中把它解开，不写回磁盘，也不需要机台上的驱动。补丁照常生效。这由内置插件 `crackproof` 完成，其他的壳可以由第三方插件支持。
 
 目前支持带壳的 EXE（`amdaemon.exe`、`chusanApp.exe`）。游戏运行后才加载的带壳 DLL（maimai DX 与オンゲキ的 `Assembly-CSharp.dll`）尚不支持。

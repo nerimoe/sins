@@ -1,5 +1,5 @@
-//! Built-in `unpack` plugin: says what the programs of a game are that come packed with CrackProof
-//! (`Launch::on_unpack`).
+//! Built-in `crackproof` plugin: unpacks the programs of a game that come packed with CrackProof,
+//! before other plugins get to change them (`Launch::on_program_early`).
 //!
 //! A game comes with its programs packed: a small loader in place of the program, which unpacks
 //! the rest when the program starts, after it has looked for debuggers and for drivers of the
@@ -12,7 +12,7 @@ use sins_plugin::{config, Ctx, Plugin, Result};
 use winhook::dprintf;
 
 config! {
-    #[name(en = "Packed programs", zh = "带壳的程序", ja = "パックされたプログラム")]
+    #[name(en = "CrackProof", zh = "CrackProof 脱壳", ja = "CrackProof の展開")]
     #[doc(
         en = "Runs the original, packed programs of a game (CrackProof) without unpacking them first. They are unpacked in memory when the game starts; the files are not changed. Programs that are not packed are not affected.",
         zh = "直接运行带壳（CrackProof）的原版程序，无需事先脱壳。游戏启动时在内存中解开，不改动文件。不带壳的程序不受影响。",
@@ -32,27 +32,30 @@ fn unpacked(file: &[u8]) -> Option<std::result::Result<Vec<u8>, String>> {
     Some(unpacked.map(|(_, program)| program).map_err(|e| e.to_string()))
 }
 
-pub struct Unpack;
+pub struct CrackProof;
 
-impl Plugin for Unpack {
-    const NAME: &'static str = "unpack";
+impl Plugin for CrackProof {
+    const NAME: &'static str = "crackproof";
     const CATEGORY: sins_plugin::Category = sins_sega::category::GAME;
     type Config = Settings;
     type Uses = Launch;
 
     fn start(_: Ctx, _: Settings, launch: Launch) -> Result<Self> {
-        launch.on_unpack(|program| {
+        launch.on_program_early(|program| {
             let started = std::time::Instant::now();
             match unpacked(program.file)? {
                 Ok(file) => {
                     let (name, took) = (program.name(), started.elapsed().as_millis());
                     dprintf!(
-                        "Unpack: {name} is packed, and runs as what it unpacks to ({took} ms)\n"
+                        "CrackProof: {name} is packed, and runs as what it unpacks to ({took} ms)\n"
                     );
                     Some(file)
                 }
                 Err(e) => {
-                    dprintf!("Unpack: {} is packed, and cannot be unpacked: {e}\n", program.name());
+                    dprintf!(
+                        "CrackProof: {} is packed, and cannot be unpacked: {e}\n",
+                        program.name()
+                    );
                     None
                 }
             }

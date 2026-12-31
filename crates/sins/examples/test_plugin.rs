@@ -172,21 +172,28 @@ impl Plugin for TestPlugin {
             })?;
         }
 
-        // Text of two bytes in hex each: what the program has, and what it gets instead.
+        // In hex: what the program has, and what it gets instead. In two steps, of which the
+        // second is attached first, and finds only what the early one has left it.
         if let Some((from, to)) = config.change_program.split_once('>') {
             let hex = |text: &str| -> Vec<u8> {
                 let pairs = text.as_bytes().chunks(2).map(|two| std::str::from_utf8(two).unwrap());
                 pairs.map(|two| u8::from_str_radix(two, 16).unwrap()).collect()
             };
             let (from, to) = (hex(from), hex(to));
+            let between: Vec<u8> = from.iter().map(|byte| !byte).collect();
             ctx.when(move |_, launch: sins_plugin::launch::Launch| {
-                let (from, to) = (from.clone(), to.clone());
-                launch.on_program(move |program| {
-                    let at = program.file.windows(from.len()).position(|part| part == from)?;
-                    let mut file = program.file.to_vec();
-                    file[at..at + to.len()].copy_from_slice(&to);
-                    Some(file)
-                })
+                let change = |from: &[u8], to: &[u8]| {
+                    let (from, to) = (from.to_vec(), to.to_vec());
+                    move |program: &sins_plugin::launch::Program| {
+                        let at = program.file.windows(from.len()).position(|part| part == from)?;
+                        let mut file = program.file.to_vec();
+                        file[at..at + to.len()].copy_from_slice(&to);
+                        Some(file)
+                    }
+                };
+                let all = [&to, &from[to.len()..]].concat();
+                launch.on_program(change(&between, &all))?;
+                launch.on_program_early(change(&from, &between))
             })?;
         }
 

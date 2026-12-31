@@ -253,6 +253,7 @@ struct sins_api {
     sins_hook *(*add_hook)(sins_exported *, const char *name, int32_t exclusive);
     sins_hook_ref *(*get_hook)(sins_interface *, const char *name);
     HRESULT (*hook_attach)(sins_hook_ref *, sins_hook_fn, void *user_data);
+    HRESULT (*hook_attach_early)(sins_hook_ref *, sins_hook_fn, void *user_data);
     size_t (*hook_count)(sins_hook_ref *);
     uint64_t (*hook_rev)(sins_hook_ref *);
     int32_t (*hook_run)(
@@ -889,6 +890,14 @@ static inline HRESULT sins_hook_attach(sins_hook_ref *hook, sins_hook_fn callbac
     return sins_plugin_api->hook_attach(hook, callback, user_data);
 }
 
+/* Same, but the callback comes before all that are attached with sins_hook_attach, whichever plugins
+   they are of: for what the others are to find done already. */
+static inline HRESULT sins_hook_attach_early(
+        sins_hook_ref *hook, sins_hook_fn callback, void *user_data)
+{
+    return sins_plugin_api->hook_attach_early(hook, callback, user_data);
+}
+
 static inline int sins_hook_is_empty(sins_hook_ref *hook)
 {
     return sins_plugin_api->hook_count(hook) == 0;
@@ -1295,6 +1304,7 @@ static inline HRESULT sins_device_mirror(
     X(add_hook, 0x2b934468549ebdecULL) \
     X(get_hook, 0xbbc7fe1a7f0ae5bcULL) \
     X(hook_attach, 0x513c23ab67495f7bULL) \
+    X(hook_attach_early, 0xd7582f51bf7b76efULL) \
     X(hook_count, 0x18d28678203a5738ULL) \
     X(hook_rev, 0x0a5a11062d65590fULL) \
     X(hook_run, 0x16206743a5a11dc0ULL) \

@@ -52,3 +52,4 @@ on_topology 0xcb683da03f39a91a
 describe_settings 0x5569771faef361ce
 unused_settings 0xf71d24ca7bfeeb2f
 state_subscribe 0x3b4a361ad8d47570
+hook_attach_early 0xd7582f51bf7b76ef

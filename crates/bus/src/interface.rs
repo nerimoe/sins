@@ -1675,6 +1675,8 @@ pub struct HookOutcome {
 struct HookEntry {
     plugin: Arc<Plugin>,
     handler: HookFn,
+    /// Before all that are not, see [`Hook::attach_early`].
+    early: bool,
     slow_warned_ms: Arc<AtomicU64>,
 }
 
@@ -1752,7 +1754,8 @@ impl Drop for InFlightGuard<'_> {
     }
 }
 
-/// Single ordered hook chain: last-loaded / highest priority runs first.
+/// Single ordered hook chain: last-loaded / highest priority runs first, after the handlers that
+/// are attached as early ones.
 pub struct Hook {
     label: OnceLock<String>,
     watch: OnceLock<Arc<ChangeWatch>>,
@@ -1853,10 +1856,21 @@ impl Hook {
     }
 
     pub fn attach(self: &Arc<Self>, plugin: &Arc<Plugin>, handler: HookFn) {
+        self.add(plugin, handler, false);
+    }
+
+    /// Same, but `handler` comes before all that are not early, whichever plugins they are of.
+    /// Among the early ones the order is that of the plugins again.
+    pub fn attach_early(self: &Arc<Self>, plugin: &Arc<Plugin>, handler: HookFn) {
+        self.add(plugin, handler, true);
+    }
+
+    fn add(self: &Arc<Self>, plugin: &Arc<Plugin>, handler: HookFn, early: bool) {
         let mut guard = self.entries.lock().unwrap();
         let mut entries: Vec<HookEntry> = guard.iter().cloned().collect();
-        entries.push(HookEntry { plugin: plugin.clone(), handler, slow_warned_ms: Arc::default() });
-        entries.sort_by_key(|e| std::cmp::Reverse(e.plugin.priority_key()));
+        let slow_warned_ms = Arc::default();
+        entries.push(HookEntry { plugin: plugin.clone(), handler, early, slow_warned_ms });
+        entries.sort_by_key(|e| std::cmp::Reverse((e.early, e.plugin.priority_key())));
         self.count.store(entries.len(), Ordering::Relaxed);
         self.rev.fetch_add(1, Ordering::Release);
         *guard = entries.into();

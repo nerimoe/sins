@@ -224,6 +224,10 @@ pub struct Api {
     pub get_hook: unsafe extern "C" fn(interface: H, name: Str) -> H,
     pub hook_attach:
         unsafe extern "C" fn(hook: H, cb: Option<HookFn>, user_data: *mut c_void) -> HResult,
+    /// Same, for a handler that comes before all that are not early, whichever plugins they are
+    /// of.
+    pub hook_attach_early:
+        unsafe extern "C" fn(hook: H, cb: Option<HookFn>, user_data: *mut c_void) -> HResult,
     /// Returns the number of handlers currently attached to `hook`.
     pub hook_count: unsafe extern "C" fn(hook: H) -> usize,
     /// Monotonic revision bumped whenever handlers attach or detach on `hook`.
@@ -625,6 +629,6 @@ mod tests {
     fn the_layout_is_as_known() {
         use std::mem::size_of;
         let pointer = size_of::<usize>();
-        assert_eq!((super::ABI_VERSION, size_of::<super::Api>()), (1, 45 * pointer));
+        assert_eq!((super::ABI_VERSION, size_of::<super::Api>()), (1, 46 * pointer));
     }
 }

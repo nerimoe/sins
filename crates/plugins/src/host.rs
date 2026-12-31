@@ -303,6 +303,7 @@ static API: Api = Api {
     add_hook,
     get_hook,
     hook_attach,
+    hook_attach_early,
     hook_count,
     hook_rev,
     hook_run,
@@ -968,6 +969,23 @@ unsafe extern "C" fn hook_attach(
     cb: Option<HookFn>,
     user_data: *mut c_void,
 ) -> HRESULT {
+    unsafe { attach(hook, cb, user_data, false) }
+}
+
+unsafe extern "C" fn hook_attach_early(
+    hook: *mut Handle,
+    cb: Option<HookFn>,
+    user_data: *mut c_void,
+) -> HRESULT {
+    unsafe { attach(hook, cb, user_data, true) }
+}
+
+unsafe fn attach(
+    hook: *mut Handle,
+    cb: Option<HookFn>,
+    user_data: *mut c_void,
+    early: bool,
+) -> HRESULT {
     let Some(cb) = cb else {
         return E_INVALIDARG;
     };
@@ -991,7 +1009,10 @@ unsafe extern "C" fn hook_attach(
             HookFlow::Continue
         }
     });
-    hook.inner.hook.attach(hook.plugin, handler);
+    match early {
+        true => hook.inner.hook.attach_early(hook.plugin, handler),
+        false => hook.inner.hook.attach(hook.plugin, handler),
+    }
     S_OK
 }
 

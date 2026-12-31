@@ -37,7 +37,7 @@
 //! is as the file of the game has it: a patch that the file comes with stays, and can be turned
 //! off as well. A patch whose places have neither the one nor the other in the file is of another
 //! build: it is not offered, and the log says where it does not fit. A program that is packed
-//! comes here as what it unpacks to (`unpack.rs`): its patch file is the same, since the time of
+//! comes here as what it unpacks to (`crackproof.rs`): its patch file is the same, since the time of
 //! its build is.
 //!
 //! - Setting `url`, and `set.<program>_<patch>` for each patch.
