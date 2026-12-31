@@ -10,9 +10,23 @@ sins 只负责让游戏在普通电脑上运行起来：模拟机台的系统与
 |---|---|---|---|
 | **sins** | 模拟系统与外围设备 | maimai DX、オンゲキ、CHUNITHM | |
 | **segatools** | 同上 | 更多 | 二选一，见[为什么用 sins](./why) |
+| **[spice2x](https://spice2x.github.io/)** | 同上 | KONAMI 的游戏 | 没有共同支持的游戏 |
+| **[TeknoParrot](https://teknoparrot.com/)** | 同上 | 两千多款，类型很广 | 没有共同支持的游戏 |
 | **[AquaMai](https://github.com/MuNET-OSS/AquaMai)** | 修改游戏逻辑，另支持触摸屏与部分手台 | maimai DX | 一起使用 |
 | **[mu3-mods](https://gitea.tendokyu.moe/akanyan/mu3-mods)** | 修改游戏逻辑 | オンゲキ | 一起使用 |
 | **[AppleChu](https://github.com/MuNET-OSS/AppleChu)** | 修改游戏逻辑，同时模拟系统与外围设备 | CHUNITHM（NEW 及之后） | 功能有重叠，不建议同时使用 |
+
+## spice2x
+
+运行 KONAMI 街机游戏的工具，例如 beatmania IIDX、SOUND VOLTEX、DanceDanceRevolution，是 SpiceTools 的后续版本。它与 sins 的思路最接近：一个程序适用于多个游戏，输入、读卡器与补丁都在图形界面中设置。
+
+sins 的补丁文件采用它的格式，见[补丁文件](./patches#补丁文件)。两者的主要区别是扩展方式：spice2x 的功能做在程序自身里，另外可以注入 DLL，或由其他程序通过网络接口控制；sins 的每一部分都是可以增加和替换的插件。
+
+## TeknoParrot
+
+支持范围很广的街机启动器，涵盖多家厂商的格斗、竞速、射击等游戏，兼容列表中有两千多个条目，其中一部分需要付费会员。
+
+列表中没有 CHUNITHM 与オンゲキ，maimai 只有 DX 之前的 maimai GreeN，因此与 sins 没有重合。
 
 ## AquaMai
 
@@ -38,9 +52,13 @@ CHUNITHM 的 Mod，与前两者不同，它自己也模拟 IO、读卡器、灯�
 
 同时使用时，两者会模拟同一批设备。我们没有测试过这种组合。
 
+## MelonLoader 与 BepInEx
+
+它们是 Mod 加载器，自身不修改游戏，也不模拟设备，只负责把 Mod 加载进用 Unity 制作的游戏。AquaMai 需要前者，mu3-mods 需要后者，都可以与 sins 一起使用。
+
 ## 用 sins 的补丁能实现这些功能吗
 
-只能实现一部分。sins 的[补丁](./patches)在游戏启动时把固定位置的几个字节换成另外几个字节，因此：
+只能实现一部分。sins 的[补丁](./patches)在游戏启动时把几个字节换成另外几个字节，因此：
 
 | 功能 | 能否用补丁实现 |
 |---|---|
