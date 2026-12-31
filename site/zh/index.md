@@ -21,7 +21,7 @@ hero:
 
 ## 能做什么
 
-sins 是 sins is not segatools 的缩写。它模拟机台的系统与硬件，让游戏按原来的方式运行，并且几乎每一部分都能用插件扩展或替换。与 segatools 的区别见[为什么用 sins](/guide/why)。
+sins 是 sins is not segatools 的缩写。它模拟机台的系统与硬件，让游戏按原来的方式运行。手台、键盘和读卡器可以同时使用，每一部分都能用插件扩展或替换。与 segatools 的区别见[为什么用 sins](/guide/why)。
 
 <div class="home-cards">
 

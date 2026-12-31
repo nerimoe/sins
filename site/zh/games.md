@@ -13,9 +13,17 @@ sins 按游戏目录中的文件识别游戏，每个游戏由一个内置插件
 
 "已实测"指开发者在该游戏上运行过 sins；"未实测"指有对应的插件，但没有人反馈过运行结果。欢迎在 [GitHub](https://github.com/nerimoe/sins/issues) 反馈。
 
+## maimai DX 的触摸
+
+sins 有意不模拟 maimai DX 的触摸面板。触摸在游戏内部处理效果更好，已经有成熟的 Mod 专门做这件事，推荐使用：
+
+- **[AquaMai](https://github.com/MuNET-OSS/AquaMai)**：让普通触摸屏可以游玩，并能调整触摸半径等参数。
+- **[MuMod](https://github.com/MuNET-OSS/AquaMai/tree/HEAD/MuMod)**：启动游戏时自动下载并更新 AquaMai，不需要手动更换文件。
+
+两者选其一，都需要先安装 MelonLoader，然后放进游戏目录的 `Mods` 文件夹，与 sins 互不影响。接有真实的触摸面板时不需要它们，游戏会直接与面板通信。
+
 ## 已知的限制
 
-- sins 不模拟 maimai DX 的触摸面板：需要真实的触摸面板，或由其他工具提供触摸输入。
 - 游戏运行后才加载的带壳 DLL 尚不支持，见[补丁与带壳程序](/guide/patches#带壳的程序)。
 - sins 尚未发布 1.0，其余尚未完成的功能见仓库的 [README](https://github.com/nerimoe/sins#readme)。
 
