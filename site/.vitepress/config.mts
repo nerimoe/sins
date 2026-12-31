@@ -8,6 +8,7 @@ const guide = [
     text: '入门',
     items: [
       { text: '为什么用 sins', link: '/guide/why' },
+      { text: '与 Mod 和其他工具的区别', link: '/guide/compare' },
       { text: '开始使用', link: '/guide/' },
       { text: '从 segatools 迁移', link: '/guide/from-segatools' },
       { text: '支持的游戏', link: '/games' },

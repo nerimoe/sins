@@ -68,4 +68,6 @@ segatools 的 IO DLL 可以直接放进 `sins\plugins` 使用，因此现有的�
 - 你的游戏不在[支持的游戏](/games)中。sins 目前只支持 maimai DX、オンゲキ 与 CHUNITHM。
 - 你需要 sins 还没有的功能，例如电子支付，见[已知的限制](/games#已知的限制)。
 
+AquaMai、AppleChu 等 Mod 与 sins 的关系见[与 Mod 和其他工具的区别](./compare)。
+
 已有 segatools 的游戏目录可以直接试用，不满意时能够换回，见[从 segatools 迁移](./from-segatools)。

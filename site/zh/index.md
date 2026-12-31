@@ -23,6 +23,8 @@ hero:
 
 sins 是 sins is not segatools 的缩写。它模拟机台的系统与硬件，让游戏按原来的方式运行。手台、键盘和读卡器可以同时使用，每一部分都能用插件扩展或替换。与 segatools 的区别见[为什么用 sins](/guide/why)。
 
+sins 不改变游戏的玩法，这类功能由 Mod 提供，两者可以一起使用，见[与 Mod 和其他工具的区别](/guide/compare)。
+
 <div class="home-cards">
 
 <HomeCard title="配置自动生成">
