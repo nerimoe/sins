@@ -1225,6 +1225,10 @@ enable = false
 
 [emulate.nfc.card_file]
 enable = false
+
+# No test asks a server.
+[patch]
+url = []
 "#;
 
 /// What the files of maimai for amdaemon say of its buttons, which is where the plugin of the

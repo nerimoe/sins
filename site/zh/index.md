@@ -67,8 +67,8 @@ http://127.0.0.1:48080
 补丁在游戏启动时写入内存，每个补丁是一个开关。带壳的原版程序在内存中解开后运行，不写回磁盘。
 
 ```toml
-[patch]
-url = ["https://raw.githubusercontent.com/nerimoe/sins-patches/main"]
+[patch.set]
+chusanapp_shared_audio = true
 ```
 
 </HomeCard>

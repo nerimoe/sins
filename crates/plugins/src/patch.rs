@@ -34,7 +34,8 @@
 //! The files of one source are in a folder, and there can be many sources. In this order:
 //! - `sins\patches`, next to the folder of the plugins, which is for those of the user;
 //! - each folder in there, by name, for what one gets from others;
-//! - each address of `[patch] url`, in the order they have there. sins asks it for `<url>/<file>`
+//! - each address of `[patch] url`, in the order they have there, which is that of
+//!   github.com/nerimoe/sins-patches unless the user says otherwise. sins asks it for `<url>/<file>`
 //!   for each program that it starts, once each time sins runs, and again when the page of the
 //!   plugin says so. What comes is kept in `sins\patches\online`, a folder for each address. A
 //!   game does not wait for it: it gets the patches that are there when it starts.
@@ -71,6 +72,8 @@ use crate::update::{http_get, Cancel};
 const FOLDER: &str = "patches";
 /// In it, for what comes from the addresses.
 const ONLINE: &str = "online";
+/// The patch files that sins itself points to.
+const PATCHES: &str = "https://raw.githubusercontent.com/nerimoe/sins-patches/main";
 const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
 
 /// What went as it should, or why it did not.
@@ -86,11 +89,11 @@ config! {
     pub struct Settings {
         #[name(en = "Patch addresses", zh = "补丁地址", ja = "パッチのアドレス")]
         #[doc(
-            en = "Addresses of folders of patch files on servers, each an https:// address. Each time sins starts, it gets the patch file of each program of the game from all of them, and the patches that fit are listed below. Where several have the same patch, the first counts, and files in sins\\patches come before all of them.",
-            zh = "服务器上存放补丁文件的目录地址，可以填写多个，须为 https:// 地址。sins 每次启动时从各地址取得游戏各程序对应的补丁文件，适用的补丁会列在下方。多处有同一个补丁时使用排在前面的，sins\\patches 中的文件优先于所有地址。",
-            ja = "サーバー上のパッチファイルのフォルダーのアドレス。複数指定でき、いずれも https:// のアドレスに限ります。sins は起動のたびに、ゲームの各プログラムのパッチファイルをすべてのアドレスから取得し、適用できるパッチを以下に並べます。同じパッチが複数ある場合は先のものを使い、sins\\patches にあるファイルはどのアドレスよりも優先されます。",
+            en = "Addresses of folders of patch files on servers, each an https:// address. Each time sins starts, it gets the patch file of each program of the game from all of them, and the patches that fit are listed below. Where several have the same patch, the first counts, and files in sins\\patches come before all of them. An empty list: only those files are used.",
+            zh = "服务器上存放补丁文件的目录地址，可以填写多个，须为 https:// 地址。sins 每次启动时从各地址取得游戏各程序对应的补丁文件，适用的补丁会列在下方。多处有同一个补丁时使用排在前面的，sins\\patches 中的文件优先于所有地址。设为空列表时只使用这些文件。",
+            ja = "サーバー上のパッチファイルのフォルダーのアドレス。複数指定でき、いずれも https:// のアドレスに限ります。sins は起動のたびに、ゲームの各プログラムのパッチファイルをすべてのアドレスから取得し、適用できるパッチを以下に並べます。同じパッチが複数ある場合は先のものを使い、sins\\patches にあるファイルはどのアドレスよりも優先されます。空のリストなら、それらのファイルだけを使います。",
         )]
-        url: Vec<String> = [] as [&str; 0],
+        url: Vec<String> = [PATCHES],
         #[name(en = "Patches", zh = "各补丁的开关", ja = "各パッチの設定")]
         #[doc(
             en = "Each patch of the patch files, on or off. A patch that is not set here stays as the file of the game has it. Takes effect when the game starts again.",
