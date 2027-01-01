@@ -201,15 +201,9 @@ pub fn move_pe32_imports_to_kmiat(data: &mut Vec<u8>, pe_header: u32) {
     }
 
     for desc in &mut descriptors {
-        let lower: Vec<u8> = desc
-            .dll_name
-            .iter()
-            .map(|b| b.to_ascii_lowercase())
-            .collect();
+        let lower = desc.dll_name.to_ascii_lowercase();
         if lower.starts_with(b"api-ms-win-crt-") {
             desc.dll_name = b"ucrtbase.dll".to_vec();
-        } else {
-            desc.dll_name = lower;
         }
     }
     descriptors.sort_by_key(|d| d.iat_rva);

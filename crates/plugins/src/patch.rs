@@ -585,22 +585,22 @@ fn folder_of(base: &str) -> String {
 
 /// Gets a patch file from `url` and keeps it at `to`, in place of the one that is there. What is
 /// no patch file is not kept: a server may answer with a page of its own. One that the server no
-/// longer has is gone here, too.
-fn fetch_file(url: &str, to: &Path, cancel: &Cancel) -> Said<()> {
+/// longer has is gone here, too. Says whether that changed what there is.
+fn fetch_file(url: &str, to: &Path, cancel: &Cancel) -> Said<bool> {
     let bytes = match http_get(url, MAX_FILE_BYTES, cancel, None) {
-        Err(why) if why == NONE => {
-            let _ = std::fs::remove_file(to);
-            return Err(why);
-        }
+        Err(why) if why == NONE => return Ok(std::fs::remove_file(to).is_ok()),
         got => got?,
     };
     let text = String::from_utf8(bytes).map_err(|e| e.to_string())?;
     definitions(&text)?;
+    if std::fs::read(to).is_ok_and(|there| there == text.as_bytes()) {
+        return Ok(false);
+    }
     let temp = to.with_extension("tmp");
     let write = std::fs::create_dir_all(to.parent().unwrap_or(to))
         .and_then(|()| std::fs::write(&temp, text))
         .and_then(|()| std::fs::rename(&temp, to));
-    write.map_err(|e| e.to_string())
+    write.map(|()| true).map_err(|e| e.to_string())
 }
 
 /// What `http_get` says of a file that the server does not have.
@@ -679,7 +679,7 @@ enum Wake {
     /// All patch files are to be looked at again, and the addresses asked again.
     Fetch,
     /// A patch file has come from its address, or has not.
-    Fetched(String, Said<()>),
+    Fetched(String, Said<bool>),
     Stop,
 }
 
@@ -770,23 +770,21 @@ impl Patcher {
     }
 
     /// Takes note of what came of asking `url`.
-    fn fetched(&self, url: String, got: Said<()>) {
+    fn fetched(&self, url: String, got: Said<bool>) {
         let said = match &got {
-            Ok(()) => format!("{url} is fetched"),
-            // Not every server has something for every program.
-            Err(why) if why == NONE => format!("there is no {url}"),
+            Ok(true) => format!("{url} has something new"),
+            Ok(false) => format!("{url} has nothing new"),
             Err(why) => format!("{url} is not fetched: {why}"),
         };
         dprintf!("Patch: {said}\n");
-        let gone = got.as_ref().is_err_and(|why| why == NONE);
-        let came = got.is_ok() || gone;
+        let new = got == Ok(true);
         let mut fetched = self.fetched.lock().unwrap();
         match got {
-            Err(why) if !gone => fetched.insert(url, ("failed", why)),
-            _ => fetched.remove(&url),
+            Err(why) => fetched.insert(url, ("failed", why)),
+            Ok(_) => fetched.remove(&url),
         };
         drop(fetched);
-        if came {
+        if new {
             self.show_again();
         }
         self.look();
@@ -1239,17 +1237,18 @@ mod tests {
     #[test]
     fn what_is_kept_of_an_address_is_what_it_has() {
         let folder = folder("fetched");
-        let base = serve(vec![("a.exe.toml", FILE), ("page.exe.toml", "<html>")], 4);
+        let base = serve(vec![("a.exe.toml", FILE), ("page.exe.toml", "<html>")], 6);
         let cancel = Cancel::new();
         let get = |file: &str| {
             fetch_file(&format!("{base}/{file}"), &folder.join("in").join(file), &cancel)
         };
         let kept = |file: &str| std::fs::read_to_string(folder.join("in").join(file)).ok();
 
-        assert_eq!(get("a.exe.toml"), Ok(()));
+        assert_eq!(get("a.exe.toml"), Ok(true));
+        assert_eq!(get("a.exe.toml"), Ok(false));
         assert_eq!(kept("a.exe.toml").as_deref(), Some(FILE));
         std::fs::write(folder.join(r"in\a.exe.toml"), "").unwrap();
-        assert_eq!(get("a.exe.toml"), Ok(()));
+        assert_eq!(get("a.exe.toml"), Ok(true));
         assert_eq!(kept("a.exe.toml").as_deref(), Some(FILE));
         // An answer that is no patch file leaves what is there, and one that there is none does
         // not: whoever takes a patch back takes it from all.
@@ -1257,7 +1256,8 @@ mod tests {
         assert!(get("page.exe.toml").is_err());
         assert_eq!(kept("page.exe.toml").as_deref(), Some("# old"));
         std::fs::write(folder.join(r"in\none.exe.toml"), "# old").unwrap();
-        assert_eq!(get("none.exe.toml"), Err(NONE.to_string()));
+        assert_eq!(get("none.exe.toml"), Ok(true));
+        assert_eq!(get("none.exe.toml"), Ok(false));
         assert_eq!(kept("none.exe.toml"), None);
         // Nor does a server that does not answer.
         assert!(

@@ -210,7 +210,7 @@ impl<'a> Unpacker<'a> {
 
     /// New-layout (marker-less) import reconstruction from the PE Import Directory.
     /// Walks each IMAGE_IMPORT_DESCRIPTOR at `import_rva`, decrypt_data7-decrypts
-    /// and lowercases the DLL name, then walks the (OFT|IFT) thunk array
+    /// the DLL name, then walks the (OFT|IFT) thunk array
     /// decrypting each by-name import's hint/name string, and recovers the IAT
     /// directory (DD[12]) bounds.
     fn process_imports_idt(&mut self, import_rva: u32, mut import_size: u32, pe_off2: u32) {
@@ -256,13 +256,6 @@ impl<'a> Unpacker<'a> {
             }
             if !already_plain {
                 self.decrypt_data7(name_rva, name_rva as u8);
-            }
-            // Normalize to lowercase.
-            let end = find_nul(&self.decompressed, name_rva, name_rva + 64);
-            if end > name_rva && all_ascii(&self.decompressed, name_rva, end) {
-                for b in &mut self.decompressed[name_rva as usize..end as usize] {
-                    b.make_ascii_lowercase();
-                }
             }
 
             let oft = get_u32(&self.decompressed, pos);
@@ -1102,24 +1095,6 @@ impl<'a> Unpacker<'a> {
                     break;
                 }
                 u.decrypt_data7(outer, outer as u8);
-                // Normalize the DLL name to lowercase (e.g. 'UnityPlayer.dll' ->
-                // 'unityplayer.dll'). Only when the name is all printable ASCII.
-                {
-                    let start = outer as usize;
-                    let mut end = start;
-                    while end < u.decompressed.len() && u.decompressed[end] != 0 {
-                        end += 1;
-                    }
-                    if end > start
-                        && u.decompressed[start..end]
-                            .iter()
-                            .all(|&b| (0x20..0x7F).contains(&b))
-                    {
-                        for b in &mut u.decompressed[start..end] {
-                            b.make_ascii_lowercase();
-                        }
-                    }
-                }
                 let a = get_u32(&u.decompressed, walk5);
                 let b = get_u32(&u.decompressed, walk5.wrapping_add(16));
                 let mut chain = if a == 0 { b } else { a };
@@ -1397,7 +1372,7 @@ impl<'a> Unpacker<'a> {
                 }
             }
             // IDT name/thunk decryption, after dd8. The PE Import Directory
-            // points at the IDT; decrypt+lowercase each DLL name and each
+            // points at the IDT; decrypt each DLL name and each
             // by-name import's hint/name, and recover the IAT (DD[12]).
             let import_rva = get_u32(&u.decompressed, pe_off2.wrapping_add(0x90));
             let import_size = get_u32(&u.decompressed, pe_off2.wrapping_add(0x94));

@@ -1443,6 +1443,7 @@ mod tests {
             }
         });
         // As Mono sets it: a millisecond each, and the thread is on no CPU meanwhile.
+        // Windows counts that in ticks of 16 ms, a few of which another thread may have caused.
         set(u32::MAX, u32::MAX, 1);
         let on_cpu = thread_cpu();
         assert_takes("50 reads that wait 1 ms", 45..150, || {
@@ -1451,7 +1452,7 @@ mod tests {
             }
         });
         let on_cpu = thread_cpu() - on_cpu;
-        assert!(on_cpu < Duration::from_millis(20), "waiting took {on_cpu:?} of CPU");
+        assert!(on_cpu < Duration::from_millis(40), "waiting took {on_cpu:?} of CPU");
         // A long wait ends when the game writes on another thread and the answer is there.
         set(0, 0, 2000);
         let writer = proxy.clone();

@@ -20,18 +20,22 @@ inspecting and checking files, profiles and traces, progress, and messages in se
 | `src/crypto/` | `senbei-crypto/src/windows` |
 | `src/pe.rs` | `senbei-pe/src/lib.rs` |
 
-Two things are different. An unpacked EXE keeps its table of base relocations and its
+Three things are different. An unpacked EXE keeps its table of base relocations and its
 `DllCharacteristics`. Senbei takes both away, so that Windows loads the file where it asks to be.
 sins puts the program into a process that Windows has made of the packed file, at an address of
 Windows' choosing, and has to move it there by that table.
 
 And whether a DLL came out whole, or has to be unpacked as an EXE is, goes by what Windows
 (`src/native.rs`) or the runtime of .NET (`src/managed.rs`) needs first, and not by all the checks
-that Senbei has. A DLL of .NET is then marked as one without native code, which it was before it was packed: what changes assemblies as
-files, such as the preloader of BepInEx, refuses to write one that is not.
+that Senbei has. A DLL of .NET is
+then marked as one without native code, which it was before it was packed: what changes assemblies
+as files, such as the preloader of BepInEx, refuses to write one that is not.
+
+Last, the names of the DLLs that a program imports stay as they are, and are not put in lower case.
+Windows gives a DLL the name that it was asked for by, and mods look for `UnityPlayer.dll`.
 
 To take something from a later Senbei, make the same change here, and compare what both make of
-packed programs: it has to be the same, byte for byte.
+packed programs: it has to be the same, byte for byte, but for the differences above.
 
 ## License
 
