@@ -1,28 +1,29 @@
 # Senbei, as sins has it
 
-The unpacker of [Senbei](https://github.com/Momoko-Ayase/Senbei), a static unpacker for programs
-packed with CrackProof: its crates `senbei-engine`, `senbei-crypto`, `senbei-pe`, `senbei-elf`
-and `senbei-i18n`, as they are at commit `e2a7a58769520924eeeaad9dd9380f5647977a9f` (version
-1.4.1). Its command line tool, its desktop app and the rest are not here. Senbei is under the
-GNU Affero General Public License, version 3 only: see `LICENSE`.
+The part of [Senbei](https://github.com/Momoko-Ayase/Senbei) that unpacks an EXE that is packed
+with CrackProof, as one crate with one function, `unpack`. Senbei is under the GNU Affero General
+Public License, version 3 only: see `LICENSE`.
 
 sins unpacks a packed program of a game with it when it starts the game, and runs what it
-unpacks to: see `crates/plugins/src/unpack.rs`.
+unpacks to: see `crates/plugins/src/crackproof.rs`.
 
-## What is changed
+## Where it comes from
 
-The files are those of Senbei, but for one addition, in `senbei-engine/src/windows`:
+Commit `e2a7a58769520924eeeaad9dd9380f5647977a9f` of Senbei, version 1.4.1. How a program is
+unpacked is as it is there, step for step. What sins has no use for is not here: DLLs, Android,
+inspecting and checking files, profiles and traces, progress, and messages in several languages.
 
-- `unpack_auto_relocatable` (`mod.rs`) unpacks as `unpack_auto` does, and leaves an EXE with its
-  table of base relocations and its `DllCharacteristics`. Senbei takes both away from an EXE, so
-  that Windows loads the unpacked file where it asks to be. sins puts the program into a process
-  that Windows has made of the packed file, at an address of Windows' choosing, and has to move
-  it there by that table.
-- The two places that take them away (`exe/pipeline.rs` and `exe/pipeline/pe32.rs`) leave them
-  while `unpack_auto_relocatable` runs.
+| Here | In Senbei |
+|---|---|
+| `src/lib.rs`, `error.rs`, `preflight.rs`, `parallel.rs`, `layout/` | the same in `senbei-engine/src/windows` |
+| `src/exe/` | `senbei-engine/src/windows/exe/pipeline.rs` and `pipeline/pe32.rs` |
+| `src/crypto/` | `senbei-crypto/src/windows` |
+| `src/pe.rs` | `senbei-pe/src/lib.rs` |
 
-`Cargo.toml` and `rustfmt.toml` here are of sins: the crates are a workspace of their own, which
-that of sins leaves out, with what Senbei's workspace says of them.
+One thing is different: an unpacked EXE keeps its table of base relocations and its
+`DllCharacteristics`. Senbei takes both away, so that Windows loads the file where it asks to be.
+sins puts the program into a process that Windows has made of the packed file, at an address of
+Windows' choosing, and has to move it there by that table.
 
-To take a later Senbei: copy the five folders and `LICENSE` over these, and make that change
-again.
+To take something from a later Senbei, make the same change here, and compare what both make of
+packed programs: it has to be the same, byte for byte.

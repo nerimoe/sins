@@ -15,5 +15,5 @@ miniz_oxide.workspace = true
 memchr = "2"
 # Reads patch files, which others write: all of TOML, and where a file is wrong.
 toml = { version = "1.2", default-features = false, features = ["parse", "serde", "std"] }
-# Unpacks a packed program of a game, see `crackproof.rs`. A copy in this repository.
-senbei-engine = { path = "../../third_party/senbei/senbei-engine" }
+# Unpacks a packed program of a game, see `crackproof.rs`. In this repository.
+senbei = { path = "../../third_party/senbei" }

@@ -22,16 +22,6 @@ config! {
     }
 }
 
-/// What `file` unpacks to, a whole program as a file of it would be, or `None` if it is not packed.
-///
-/// An EXE that was packed has its table of base relocations, which says what to change when
-/// the program is elsewhere than it asks to be.
-fn unpacked(file: &[u8]) -> Option<std::result::Result<Vec<u8>, String>> {
-    senbei_engine::windows::detect(file)?;
-    let unpacked = senbei_engine::windows::unpack_auto_relocatable(file);
-    Some(unpacked.map(|(_, program)| program).map_err(|e| e.to_string()))
-}
-
 pub struct CrackProof;
 
 impl Plugin for CrackProof {
@@ -43,7 +33,7 @@ impl Plugin for CrackProof {
     fn start(_: Ctx, _: Settings, launch: Launch) -> Result<Self> {
         launch.on_program_early(|program| {
             let started = std::time::Instant::now();
-            match unpacked(program.file)? {
+            match senbei::unpack(program.file)? {
                 Ok(file) => {
                     let (name, took) = (program.name(), started.elapsed().as_millis());
                     dprintf!(
@@ -66,13 +56,11 @@ impl Plugin for CrackProof {
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-
     #[test]
     fn a_program_that_is_not_packed_is_left_alone() {
         let own = std::fs::read(std::env::current_exe().unwrap()).unwrap();
-        assert!(unpacked(&own).is_none());
+        assert!(senbei::unpack(&own).is_none());
         // Nor is what is no program at all.
-        assert!(unpacked(b"MZ").is_none() && unpacked(&[]).is_none());
+        assert!(senbei::unpack(b"MZ").is_none() && senbei::unpack(&[]).is_none());
     }
 }
