@@ -7,7 +7,8 @@ A [VitePress](https://vitepress.dev) site: the home page and the manual for play
 bun install
 bun run docs:dev      # http://localhost:5173
 bun run docs:build    # .vitepress/dist
-bunx wrangler deploy  # https://sins.neri.moe, what docs:build made
 ```
+
+A push to `main` that changes something here deploys it to https://sins.neri.moe, the Cloudflare Worker `sins-site`: Cloudflare follows the repository (Workers Builds, under **Settings** > **Build** of the Worker), runs `bun run docs:build` and `bun run deploy` in `site`, and says how it went at the commit. By hand, after `docs:build`: `bun run deploy`.
 
 The manual for those who write plugins is `docs/` of the repository; the site links there.
