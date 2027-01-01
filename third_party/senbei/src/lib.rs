@@ -1,9 +1,11 @@
-//! Unpacks an EXE that is packed with CrackProof: the part of Senbei that sins uses, see README.md.
+//! Unpacks an EXE, or a DLL of .NET, that is packed with CrackProof: the part of Senbei that sins uses, see README.md.
 
 mod crypto;
+mod dll;
 mod error;
 mod exe;
 mod layout;
+mod managed;
 mod parallel;
 mod pe;
 mod preflight;
@@ -57,29 +59,62 @@ fn key_table(input: &[u8]) -> Option<[u32; 8]> {
     Some(keys)
 }
 
-/// What `input` unpacks to, a whole program as a file of it would be, or `None` if it is no EXE
-/// that is packed with CrackProof.
+/// Whether a file is packed with CrackProof, by how it starts: 8 KiB of it are enough.
+pub fn is_packed(start: &[u8]) -> bool {
+    key_table(start).is_some_and(|keys| is_supported_magic(keys[1]))
+}
+
+/// What `input` unpacks to, a whole program or DLL as a file of it would be, or `None` if it is no
+/// EXE and no DLL of .NET that is packed with CrackProof.
 ///
-/// The program keeps its table of base relocations and its `DllCharacteristics`, so it can be
+/// A program keeps its table of base relocations and its `DllCharacteristics`, so it can be
 /// placed in memory at another address than its preferred base.
 ///
-/// The pipeline chases offsets read out of the decrypted image; on a truncated or garbled file
+/// The pipelines chase offsets read out of the decrypted image; on a truncated or garbled file
 /// those run out of bounds. Such a panic is an error here. Allocation *failures* abort the process
 /// and are not caught; sizes are checked against [`MAX_IMAGE_SIZE`] before allocating.
 pub fn unpack(input: &[u8]) -> Option<Result<Vec<u8>, UnpackError>> {
-    if !is_supported_magic(key_table(input)?[1]) {
+    if !is_packed(input) {
         return None;
     }
     // IMAGE_FILE_HEADER.Characteristics, of which 0x2000 is IMAGE_FILE_DLL.
     let characteristics = primitives::get_u32(input, 0x3C) as usize + 22;
-    if input.get(characteristics + 1)? & 0x20 != 0 {
+    let is_dll = input.get(characteristics + 1)? & 0x20 != 0;
+    if is_dll && managed::clr_rva(input) == 0 {
         return None;
     }
     if let Err(issue) = preflight::check(input) {
         return Some(Err(UnpackError::InvalidProtectedPe { issue }));
     }
-    let unpacked = std::panic::catch_unwind(|| exe::unpack(input));
-    Some(unpacked.unwrap_or_else(|panic| {
+    Some(match is_dll {
+        true => unpack_dll(input),
+        false => caught(|| exe::unpack(input)),
+    })
+}
+
+/// Newer DLLs are laid out as an EXE is. That the wrong way went through says nothing: what comes
+/// out of it is no DLL then.
+fn unpack_dll(input: &[u8]) -> Result<Vec<u8>, UnpackError> {
+    let whole = |mut dll: Vec<u8>| match managed::finish(&mut dll) {
+        Ok(()) => Ok(dll),
+        Err(why) => Err(UnpackError::NotManaged(why)),
+    };
+    caught(|| dll::unpack(input))
+        .and_then(whole)
+        .or_else(|dll| {
+            caught(|| exe::unpack(input))
+                .and_then(whole)
+                .map_err(|exe| UnpackError::NeitherLayout {
+                    dll: Box::new(dll),
+                    exe: Box::new(exe),
+                })
+        })
+}
+
+fn caught(
+    unpack: impl FnOnce() -> Result<Vec<u8>, UnpackError> + std::panic::UnwindSafe,
+) -> Result<Vec<u8>, UnpackError> {
+    std::panic::catch_unwind(unpack).unwrap_or_else(|panic| {
         let message = (panic.downcast_ref::<String>().cloned())
             .or_else(|| {
                 panic
@@ -88,5 +123,5 @@ pub fn unpack(input: &[u8]) -> Option<Result<Vec<u8>, UnpackError>> {
             })
             .unwrap_or_default();
         Err(UnpackError::InternalPanic { message })
-    }))
+    })
 }

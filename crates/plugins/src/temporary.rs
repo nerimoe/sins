@@ -34,7 +34,12 @@ impl Folder {
             .find(|dir| !dir.exists())
             .expect("there is no end of names");
         std::fs::create_dir_all(&dir)?;
-        let lock = File::options().write(true).create(true).share_mode(0).open(dir.join(LOCK))?;
+        let lock = File::options()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .share_mode(0)
+            .open(dir.join(LOCK))?;
         Ok(Self { dir, lock: Some(lock), count: 0 })
     }
 

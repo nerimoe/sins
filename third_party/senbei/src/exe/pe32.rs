@@ -1038,8 +1038,10 @@ impl<'a> Unpacker<'a> {
 
         // ---- Output transforms ----
         let mut out = std::mem::take(&mut self.decompressed);
-        // The import directory gives way to the loader-written IAT stub.
-        if !layout::pe32_imports_already_match_idata_layout(&mut out, pe_off) {
+        // The import directory gives way to the loader-written IAT stub. A DLL keeps its real one,
+        // restored above from metadata.
+        let is_dll = (get_u16(&out, pe_off.wrapping_add(22)) & 0x2000) != 0;
+        if !is_dll && !layout::pe32_imports_already_match_idata_layout(&mut out, pe_off) {
             layout::move_pe32_imports_to_kmiat(&mut out, pe_off);
         }
         let compact = layout::compact_memory_image_to_pe(&out, pe_off)

@@ -66,6 +66,52 @@ pub fn write_u32(data: &mut [u8], offset: u32, value: u32) {
 // Checked accessors (return Err instead of panicking on OOB)
 // ---------------------------------------------------------------------------
 
+/// Checked copy with distinct source and destination range errors.
+pub fn try_copy_from_slice(
+    dst: &mut [u8],
+    dst_off: usize,
+    dst_len: usize,
+    src: &[u8],
+    src_off: usize,
+) -> Result<(), crate::crypto::Error> {
+    let dst_end =
+        dst_off
+            .checked_add(dst_len)
+            .ok_or(crate::crypto::Error::BufferRangeOutOfBounds {
+                operation: crate::crypto::BufferOperation::CopyDestination,
+                offset: dst_off,
+                size: dst_len,
+                buffer_len: dst.len(),
+            })?;
+    let src_end =
+        src_off
+            .checked_add(dst_len)
+            .ok_or(crate::crypto::Error::BufferRangeOutOfBounds {
+                operation: crate::crypto::BufferOperation::CopySource,
+                offset: src_off,
+                size: dst_len,
+                buffer_len: src.len(),
+            })?;
+    if dst_end > dst.len() {
+        return Err(crate::crypto::Error::BufferRangeOutOfBounds {
+            operation: crate::crypto::BufferOperation::CopyDestination,
+            offset: dst_off,
+            size: dst_len,
+            buffer_len: dst.len(),
+        });
+    }
+    if src_end > src.len() {
+        return Err(crate::crypto::Error::BufferRangeOutOfBounds {
+            operation: crate::crypto::BufferOperation::CopySource,
+            offset: src_off,
+            size: dst_len,
+            buffer_len: src.len(),
+        });
+    }
+    dst[dst_off..dst_end].copy_from_slice(&src[src_off..src_end]);
+    Ok(())
+}
+
 /// Reproduce the LFSR keystream that decrypt_data6 XORs in. Used to
 /// trial-decrypt candidate bytecode positions without mutating the buffer.
 pub fn lfsr_keystream(out: &mut [u8]) {

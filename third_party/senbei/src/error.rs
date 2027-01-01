@@ -9,6 +9,10 @@ pub enum DecompressionStage {
     Pe32FourthStage,
     Pe32FifthStage,
     Pe32SeventhStage,
+    DllCodeBlock1,
+    DllCodeBlock2,
+    DllCodeBlock3,
+    DllCodeBlock4,
 }
 
 impl std::fmt::Display for DecompressionStage {
@@ -21,6 +25,10 @@ impl std::fmt::Display for DecompressionStage {
             Self::Pe32FourthStage => "PE32 fourth stage",
             Self::Pe32FifthStage => "PE32 fifth stage",
             Self::Pe32SeventhStage => "PE32 seventh stage",
+            Self::DllCodeBlock1 => "DLL code block 1",
+            Self::DllCodeBlock2 => "DLL code block 2",
+            Self::DllCodeBlock3 => "DLL code block 3",
+            Self::DllCodeBlock4 => "DLL code block 4",
         })
     }
 }
@@ -31,6 +39,8 @@ pub enum BytecodeStage {
     ExeStage5,
     Pe32CustomDecryptor,
     Pe32FileDecryptor,
+    DllPrimaryDecryptor,
+    DllSectionDecryptor,
 }
 
 impl std::fmt::Display for BytecodeStage {
@@ -40,6 +50,8 @@ impl std::fmt::Display for BytecodeStage {
             Self::ExeStage5 => "EXE stage5",
             Self::Pe32CustomDecryptor => "PE32 custom decryptor",
             Self::Pe32FileDecryptor => "PE32 file decryptor",
+            Self::DllPrimaryDecryptor => "DLL primary decryptor",
+            Self::DllSectionDecryptor => "DLL section decryptor",
         })
     }
 }
@@ -48,6 +60,7 @@ impl std::fmt::Display for BytecodeStage {
 pub enum SectionPipeline {
     ExePe32Plus,
     ExePe32,
+    Dll,
 }
 
 impl std::fmt::Display for SectionPipeline {
@@ -55,6 +68,22 @@ impl std::fmt::Display for SectionPipeline {
         f.write_str(match self {
             Self::ExePe32Plus => "PE32+ EXE",
             Self::ExePe32 => "PE32 EXE",
+            Self::Dll => "DLL",
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DescriptorTable {
+    DllSectionBlocks,
+    DllZeroFill,
+}
+
+impl std::fmt::Display for DescriptorTable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::DllSectionBlocks => "DLL section-block",
+            Self::DllZeroFill => "DLL zero-fill",
         })
     }
 }
@@ -172,6 +201,36 @@ pub enum UnpackError {
 
     #[error("PE32 memory image could not be rebuilt as a file-layout PE")]
     Pe32OutputLayoutInvalid,
+
+    #[error("DLL pipeline requires PE32+ optional-header magic, got 0x{found:04X}")]
+    UnsupportedDllPeMagic { found: u16 },
+
+    #[error(
+        "DLL primary descriptor address 0x{address:08X} is below layout base 0x{minimum:08X} or outside {image_len}-byte image"
+    )]
+    InvalidDllPrimaryDescriptor {
+        address: u32,
+        minimum: u32,
+        image_len: usize,
+    },
+
+    #[error(
+        "{table} descriptor out of bounds (offset {offset}, size 16, image length {image_len})"
+    )]
+    DescriptorOutOfBounds {
+        table: DescriptorTable,
+        offset: usize,
+        image_len: usize,
+    },
+
+    #[error("as a DLL: {dll}; as an EXE: {exe}")]
+    NeitherLayout {
+        dll: Box<UnpackError>,
+        exe: Box<UnpackError>,
+    },
+
+    #[error("what comes out is no managed DLL: {0}")]
+    NotManaged(&'static str),
 
     #[error("internal panic: {message}")]
     InternalPanic { message: String },
