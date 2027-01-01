@@ -17,6 +17,8 @@
 | `Auto: nothing uses …: turned off in sins.toml` | 没有插件使用的设置已移到文件末尾 |
 | `Plugins: … is not used: …` | 某个插件没有运行，冒号后是原因 |
 | `<文件名>.dll: …` | 32 位 IO DLL 自己输出的内容，例如找不到手台 |
+| `CrackProof: … is packed, and runs as what it unpacks to` | 该文件带壳，已经解开。见[带壳的程序](./patches#带壳的程序) |
+| `DNS: Redirect … -> …` | 游戏查询的域名指向了哪个服务器。见[联网](./network) |
 | `Devices: WARNING: there is no device '…'` | `[devices]` 中写了不是设备的名字 |
 
 ## 更详细的日志
