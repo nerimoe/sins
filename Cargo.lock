@@ -10,7 +10,7 @@ checksum = "320119579fcad9c21884f5c4861d16174d0e06250625266f50fe6898340abefa"
 
 [[package]]
 name = "bus"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "windows-sys",
  "winhook",
@@ -18,7 +18,7 @@ dependencies = [
 
 [[package]]
 name = "dllhost"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "windows-sys",
  "winhook",
@@ -38,7 +38,7 @@ checksum = "735eaa21a6a5ffb2e84362faaeb90c05ba8e19797ca30428478cb6ea3a4921bc"
 
 [[package]]
 name = "hook"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bus",
  "dllhost",
@@ -103,7 +103,7 @@ dependencies = [
 
 [[package]]
 name = "platform"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "windows-sys",
  "winhook",
@@ -111,7 +111,7 @@ dependencies = [
 
 [[package]]
 name = "plugins"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bus",
  "dllhost",
@@ -212,7 +212,7 @@ dependencies = [
 
 [[package]]
 name = "sins"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "bus",
  "plugins",
@@ -224,11 +224,11 @@ dependencies = [
 
 [[package]]
 name = "sins-plugin"
-version = "0.6.0"
+version = "0.6.1"
 
 [[package]]
 name = "sins-sega"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "sins-plugin",
 ]
@@ -384,7 +384,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "winhook"
-version = "0.6.0"
+version = "0.6.1"
 dependencies = [
  "windows-sys",
 ]

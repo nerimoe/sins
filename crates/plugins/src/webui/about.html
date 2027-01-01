@@ -11,6 +11,7 @@
   dt, dd { padding-block: 9px; border-block-start: 1px solid var(--line-soft); }
   dt { color: var(--muted); padding-inline-end: 24px; }
   dd { margin: 0; overflow-wrap: anywhere; }
+  p { margin: 8px 0 0; font-size: 13px; color: var(--muted); }
   .wide { overflow-x: auto; }
   table { border-collapse: collapse; inline-size: 100%; font-size: 13px; }
   th { text-align: start; color: var(--muted); font-weight: 500; font-size: 12px; white-space: nowrap; }
@@ -23,6 +24,7 @@
   <section class="panel">
     <h1>sins</h1>
     <a href="https://github.com/nerimoe/sins" target="_blank" rel="noreferrer">github.com/nerimoe/sins</a>
+    <p>AGPL-3.0-only · <a href="https://github.com/nerimoe/sins#license" target="_blank" rel="noreferrer" id="license"></a> · <a href="https://github.com/Momoko-Ayase/Senbei" target="_blank" rel="noreferrer">Senbei</a></p>
     <dl id="facts"></dl>
   </section>
   <section class="panel" id="plugins" hidden>
@@ -34,6 +36,7 @@
 import { bus, el, onLang, words } from "/ui/sins.js";
 
 const t = words({
+  license: ["License", "许可证", "ライセンス"],
   version: ["Version", "版本", "バージョン"],
   game: ["Game", "游戏", "ゲーム"],
   platform: ["Cabinet", "机台类型", "筐体"],
@@ -55,6 +58,7 @@ let config = "";
 
 function draw() {
   const text = (id) => bus.state(id).value?.text ?? "";
+  $("license").textContent = t("license");
   const commit = text("sins.commit").slice(0, 7);
   const facts = [
     ["version", text("sins.version") + (commit ? ` (${commit})` : "")],

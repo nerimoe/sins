@@ -54,3 +54,11 @@ crates/
 examples/              # Example plugins
 include/sins_plugin.h   # C/C++ header for writing plugins (ABI 1)
 ```
+
+## License
+
+sins is under the [GNU Affero General Public License, version 3 only](LICENSE), with the [sins Plugin Exception](LICENSE-EXCEPTION): a plugin that talks to sins through its public plugin interfaces can have any license, closed source included. IO DLLs made for segatools are such plugins, too.
+
+What plugins are built with is under the MIT License: [`crates/sins-plugin`](crates/sins-plugin), [`crates/sins-sega`](crates/sins-sega), [`include`](include) and [`examples`](examples).
+
+[`third_party/senbei`](third_party/senbei) is a part of [Senbei](https://github.com/Momoko-Ayase/Senbei) by Momoko-Ayase and contributors, under AGPL-3.0-only with an [exception of its own](third_party/senbei/LICENSE-EXCEPTION) for plugins of sins.

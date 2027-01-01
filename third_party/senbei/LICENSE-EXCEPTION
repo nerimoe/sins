@@ -1,0 +1,82 @@
+Senbei Plugin Exception for sins
+Version 1.0
+
+This exception is an additional permission under Section 7 of the
+GNU Affero General Public License, version 3 (AGPL-3.0-only).
+
+1. Scope
+
+This exception applies to Senbei, including modified, adapted,
+and reduced versions thereof, when incorporated into the sins
+project maintained at:
+
+https://github.com/nerimoe/sins
+
+It also applies to downstream distributions and modified versions
+of sins that retain the documented public plugin interfaces of
+the upstream sins project.
+
+2. Independent Plugins
+
+An independent plugin is a module that interacts with the
+AGPL-covered portions of sins solely through its documented
+public plugin APIs or ABIs and does not incorporate or derive
+from AGPL-covered Senbei or sins code beyond such interaction.
+
+The use of separately licensed SDKs, headers, and interface
+definitions in accordance with their respective licenses does
+not disqualify a module from being an independent plugin.
+
+3. Additional Permission
+
+The copyright holders granting this exception permit you to
+combine Senbei and sins with independent plugins, regardless of
+the licenses of those plugins, and to use, copy, and convey the
+resulting combined work.
+
+Independent plugins may be licensed under terms of their
+respective copyright holders' choice.
+
+To the extent necessary to exercise this permission, the
+requirements of Sections 5, 6, and 13 of the AGPL-3.0 to license
+the combined work under the AGPL-3.0 and to provide its
+Corresponding Source do not extend to those independent plugins
+solely by reason of their combination with Senbei and sins.
+
+4. Preservation of Copyleft
+
+Senbei and the AGPL-covered portions of sins, including
+modifications derived from either, must remain licensed under
+AGPL-3.0-only.
+
+All applicable Corresponding Source requirements for those
+portions remain in effect.
+
+This exception does not waive any obligations arising from
+separate licenses applicable to an independent plugin or other
+third-party components.
+
+5. Limitations
+
+This exception is specific to the sins project and its
+downstream distributions as described in Section 1.
+
+It does not grant an exception for the incorporation of Senbei
+into unrelated projects, including projects that merely reuse
+parts of sins or its plugin interfaces.
+
+6. Modified Versions
+
+Copyright holders of modifications to Senbei may extend this
+exception to their modifications but are not required to do so.
+
+Each copyright holder grants this exception only for material
+for which they are authorized to grant such permission.
+
+This exception may be removed in accordance with Section 7 of
+the AGPL-3.0.
+
+7. Remaining Terms
+
+Except for the additional permission expressly granted above,
+all terms and conditions of the AGPL-3.0 remain unchanged.

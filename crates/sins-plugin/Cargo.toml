@@ -3,3 +3,4 @@ name = "sins-plugin"
 description = "Write sins plugins in Rust"
 version.workspace = true
 edition.workspace = true
+license = "MIT"

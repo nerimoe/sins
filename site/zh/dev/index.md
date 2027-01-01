@@ -8,6 +8,10 @@
 sins 尚未发布 1.0，接口仍可能变动。插件 DLL 中写有它用到 sins 的哪些函数，sins 在加载前先读出来核对：这些函数都没有变时，插件无需重新编译；缺少其中任何一个时，sins 不加载它并在日志中指出是哪一个，需要用新的 SDK 重新编译。
 :::
 
+## 许可证
+
+插件可以使用任何许可证，包括闭源。SDK（`sins-plugin`、`sins-sega`）、C 头文件与示例使用 MIT 许可证；sins 本体使用 AGPL-3.0，并附有[插件例外](https://github.com/nerimoe/sins/blob/main/LICENSE-EXCEPTION)，通过公开的插件接口工作的插件不受其约束。为 segatools 编写的 IO DLL 同样如此。
+
 ## 插件能做什么
 
 - **提供输入**：写入状态，例如按下一个按键、放上一张卡。

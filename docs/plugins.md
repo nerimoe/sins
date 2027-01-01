@@ -11,6 +11,8 @@ A function is part of the interface if services are made with it (services, stat
 
 For the current runtime architecture, see [`docs/ARCHITECTURE.md`](./ARCHITECTURE.md). For design history, see [`docs/HISTORY.md`](./HISTORY.md).
 
+Your plugin can have any license, closed source included. The crates `sins-plugin` and `sins-sega`, the C header and the examples are under the MIT License, and the [exception](../LICENSE-EXCEPTION) to the license of sins, AGPL-3.0-only, is for all that goes through its public plugin interfaces: the API and ABI of the SDK, the HTTP and WebSocket interface, and the functions that sins calls in the IO DLLs of segatools (`aimeio`, `mai2io`, `mu3io`, `chuniio`).
+
 ## Core Concepts
 
 Governing rule: **the core never runs one plugin's code on another plugin's thread, except `Hook`, whose purpose is an explicit synchronous chain.**
@@ -92,7 +94,7 @@ A plugin registers with what it says of itself, as TOML, and with the function t
 name = "example"           # these three only for a plugin that is not a DLL of its own,
 version = "1.2.0"          # which says them in what it exports
 update_url = "https://example.com/example.json"
-min_sins = "0.6.0"
+min_sins = "0.6.1"
 provides = ["example"]
 uses = ["nfc"]
 resident = true

@@ -1,8 +1,7 @@
 # Senbei, as sins has it
 
 The part of [Senbei](https://github.com/Momoko-Ayase/Senbei) that unpacks an EXE that is packed
-with CrackProof, as one crate with one function, `unpack`. Senbei is under the GNU Affero General
-Public License, version 3 only: see `LICENSE`.
+with CrackProof, as one crate with one function, `unpack`.
 
 sins unpacks a packed program of a game with it when it starts the game, and runs what it
 unpacks to: see `crates/plugins/src/crackproof.rs`.
@@ -27,3 +26,19 @@ Windows' choosing, and has to move it there by that table.
 
 To take something from a later Senbei, make the same change here, and compare what both make of
 packed programs: it has to be the same, byte for byte.
+
+## License
+
+This modified version of Senbei is licensed under
+[AGPL-3.0-only](LICENSE).
+
+The [Senbei Plugin Exception for sins](LICENSE-EXCEPTION)
+grants additional permission for independent plugins
+interacting with sins through its documented public plugin
+interfaces.
+
+The exception does not change the license of Senbei or
+its modifications.
+
+It is `exceptions/sins.txt` of Senbei, as of commit `8fd6c443e8070043df87e9c74f4eeb0a0addd6bb`. What
+sins has changed here is under the same license, with the same exception.

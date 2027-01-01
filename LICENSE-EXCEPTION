@@ -1,0 +1,66 @@
+sins Plugin Exception
+Version 1.0
+
+This exception is an additional permission under Section 7 of the
+GNU Affero General Public License, version 3 (AGPL-3.0-only).
+
+1. Scope
+
+This exception applies to sins, maintained at
+https://github.com/nerimoe/sins, and to modified versions of it,
+except for the parts of it that come with a license of their own.
+
+2. Independent Plugins
+
+An independent plugin is a module that interacts with the
+AGPL-covered portions of sins solely through its documented public
+plugin interfaces and does not incorporate or derive from
+AGPL-covered code beyond such interaction.
+
+The documented public plugin interfaces of sins are:
+
+- the plugin API and ABI that the sins-plugin and sins-sega crates
+  and the header sins_plugin.h declare, with the services, states
+  and hooks that plugins reach through them;
+- the HTTP and WebSocket interface of sins;
+- the functions that sins calls in IO DLLs made for segatools, such
+  as aimeio, mai2io, mu3io and chuniio DLLs.
+
+The use of separately licensed SDKs, headers, and interface
+definitions in accordance with their respective licenses does not
+disqualify a module from being an independent plugin.
+
+3. Additional Permission
+
+The copyright holders granting this exception permit you to combine
+sins with independent plugins, regardless of the licenses of those
+plugins, and to use, copy, and convey the resulting combined work.
+
+Independent plugins may be licensed under terms of their respective
+copyright holders' choice.
+
+The same goes for the programs that sins starts, and for modules
+that are loaded into them, such as mods: that a part of sins is
+loaded into such a program, too, puts neither under the AGPL-3.0.
+
+To the extent necessary to exercise this permission, the
+requirements of Sections 5, 6, and 13 of the AGPL-3.0 to license the
+combined work under the AGPL-3.0 and to provide its Corresponding
+Source do not extend to those plugins, programs and modules solely
+by reason of their combination with sins.
+
+4. Preservation of Copyleft
+
+The AGPL-covered portions of sins, including modifications of them,
+remain licensed under AGPL-3.0-only, and all applicable
+Corresponding Source requirements for them remain in effect.
+
+5. Modified Versions
+
+Copyright holders of modifications to sins may extend this exception
+to their modifications but are not required to do so.
+
+6. Remaining Terms
+
+Except for the additional permission expressly granted above, all
+terms and conditions of the AGPL-3.0 remain unchanged.

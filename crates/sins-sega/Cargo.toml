@@ -3,6 +3,7 @@ name = "sins-sega"
 description = "SEGA arcade device and game service wrappers for sins plugins"
 version.workspace = true
 edition.workspace = true
+license = "MIT"
 
 [dependencies]
 sins-plugin.workspace = true

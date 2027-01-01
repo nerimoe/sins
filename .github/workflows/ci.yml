@@ -122,6 +122,8 @@ jobs:
                      'wled_lights', 'serial_bridge', 'lights'
           foreach ($name in $examples) { Copy-Item "target/release/$name.dll" dist/examples/ }
 
+          Copy-Item examples/LICENSE dist/examples/
+
           New-Item -ItemType Directory -Force release | Out-Null
           Copy-Item target/release/sins.exe release/sins.exe
           $hash = (Get-FileHash release/sins.exe -Algorithm SHA256).Hash.ToLower()
@@ -189,7 +191,7 @@ jobs:
               --repo "$GH_REPO" \
               --target "$COMMIT" \
               --title "sins $release_tag" \
-              --notes "Windows x64 release \`$release_tag\` (commit \`$SHORT_SHA\`)." \
+              --notes "Windows x64 release \`$release_tag\` (commit \`$SHORT_SHA\`). License: [AGPL-3.0-only with an exception for plugins](https://github.com/$GH_REPO/tree/$release_tag#license)." \
               --latest
           else
             if gh release view "$release_tag" --repo "$GH_REPO" >/dev/null 2>&1; then

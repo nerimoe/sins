@@ -1,4 +1,4 @@
-/* sins plugin API, version 1.
+/* sins plugin API, version 1. SPDX-License-Identifier: MIT, see LICENSE next to this file.
 
    A plugin is a 64-bit DLL in the `sins\plugins` folder next to sins.exe. It says its name and its
    version before it includes this header, and exports one function, which registers it with
@@ -777,7 +777,7 @@ static inline void sins_reply(sins_command *cmd, const void *data, size_t len)
    stopped. A DLL does this with sins_register, and a loader (sins_add_loader) with this, for the
    plugins that it makes of other files. The manifest is TOML. All of it may be left out:
 
-       min_sins = "0.6.0"          # the first version of sins that it runs with
+       min_sins = "0.6.1"          # the first version of sins that it runs with
        provides = ["example"]     # services that it opens with sins_open_service
        uses = ["nfc"]             # services that it resolves with sins_resolve_service
        resident = true            # it cannot be stopped before sins ends, as it cannot start
