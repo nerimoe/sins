@@ -11,7 +11,7 @@ sins 按游戏目录中的文件识别游戏，每个游戏由一个内置插件
 | CHUNITHM（NEW 及之后，国际版） | SDGS | `game.chusan` | 未实测 |
 | CHUNITHM（PARADISE LOST 及之前） | SDBT | `game.chuni` | 未实测 |
 
-"已实测"指开发者在该游戏上运行过 sins；"未实测"指有对应的插件，但没有人反馈过运行结果。欢迎在 [GitHub](https://github.com/nerimoe/sins/issues) 反馈。
+"已实测"指开发者在该游戏上运行过 sins；"未实测"指有对应的插件，但没有人反馈过运行结果。欢迎在 [QQ 群或 GitHub](/guide/faq#没有找到答案) 反馈。
 
 ## maimai DX 的触摸
 

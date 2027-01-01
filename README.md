@@ -4,7 +4,7 @@
 
 sins is not segatools. It runs arcade games on a normal Windows PC (x64): emulates the cabinet's system and hardware, in pure Rust.
 
-**[sins.neri.moe](https://sins.neri.moe)**: the manual for players and [why sins](https://sins.neri.moe/guide/why) (Chinese).
+**[sins.neri.moe](https://sins.neri.moe)**: the manual for players and [why sins](https://sins.neri.moe/guide/why) (Chinese). QQ group: [sins交流群](https://qm.qq.com/q/7lg30Bg9Vu) (1137823647).
 
 - **One `sins.exe` for all games.** `sins.toml` says which game it is and what the cabinet has.
 - **Everything is a plugin.** Built-in plugins (`sins`, `auto`, `devices`, `launch`, `frame.*`, `mux.*`, `emulate.*`, `game.*`) providing flat runtime services (`devices`, `io4`, `nfc`, `mai2`, ...) and external DLLs run on the same bus with the same ABI (ABI 1). External plugins can feed input, subscribe to events, answer single commands of the game, claim whole devices, or replace any layer in between. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md), [docs/plugins.md](docs/plugins.md), and [docs/HISTORY.md](docs/HISTORY.md).

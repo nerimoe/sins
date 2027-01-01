@@ -18,3 +18,7 @@
 segatools 可以通过 `segatools.ini` 的 `[unity]` 代为加载 BepInEx，游戏目录里因此可能没有 `winhttp.dll`。sins 不代为加载，由 BepInEx 自己的加载器完成：把 BepInEx 压缩包中的 `winhttp.dll` 与 `doorstop_config.ini` 放进游戏目录，与游戏的 exe 放在一起。
 
 选择版本前请先看[上一条](#装了-bepinex-后-游戏黑屏或卡住)。
+
+## 没有找到答案
+
+可以在 QQ 群 [sins交流群](https://qm.qq.com/q/7lg30Bg9Vu)（群号 1137823647）提问，或到 [GitHub](https://github.com/nerimoe/sins/issues) 反馈。请附上 `sins.log`，发出前先看[日志](./logs)一页的说明。

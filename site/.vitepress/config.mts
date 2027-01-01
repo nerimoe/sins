@@ -1,6 +1,8 @@
 import { defineConfig } from 'vitepress'
 
 const repo = 'https://github.com/nerimoe/sins'
+// The QQ group 1137823647.
+const group = 'https://qm.qq.com/q/7lg30Bg9Vu'
 
 // What a player reads, from the first start on.
 const guide = [
@@ -70,7 +72,10 @@ export default defineConfig({
         },
       ],
     },
-    socialLinks: [{ icon: 'github', link: repo }],
+    socialLinks: [
+      { icon: 'qq', link: group, ariaLabel: 'QQ 交流群' },
+      { icon: 'github', link: repo },
+    ],
     search: {
       provider: 'local',
       options: {
