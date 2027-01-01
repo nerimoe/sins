@@ -1676,18 +1676,16 @@ fn plugins_and_patch_files_change_the_program_that_runs() {
     let patches = dir.0.join("patches");
     std::fs::create_dir_all(&patches).unwrap();
     // The plugin comes first, being no part of sins, so that this finds what the plugin has made.
-    let patch = format!(
-        r#"[{{"name": "Last", "type": "signature", "dllName": "{name}",
-             "signature": "?? E1 9C 07 B6 2D F8 4A", "replacement": "22", "offset": 7}}]"#
-    );
-    std::fs::write(patches.join(format!("{}.json", name.to_lowercase())), patch).unwrap();
+    let patch = "[[patch]]\nid = 'last'\n[[patch.change]]\nfind = '?? E1 9C 07 B6 2D F8 4A'\n\
+         replace = '?? ?? ?? ?? ?? ?? ?? 22'\n";
+    std::fs::write(patches.join(format!("{}.toml", name.to_lowercase())), patch).unwrap();
     let stem = game.file_stem().unwrap().to_string_lossy().to_lowercase().replace('-', "_");
     dir.write_config(&format!(
         "{BASE_CONFIG}\n[test_plugin]\nchange_program = '53e19c07>11'\n\
          [patch.set]\n{stem}_last = true\n"
     ));
     let log = dir.run("fake_game_changed");
-    assert!(log.contains("Last on"), "{log}");
+    assert!(log.contains("last on"), "{log}");
     assert!(std::fs::read(&game).unwrap() == before);
 }
 

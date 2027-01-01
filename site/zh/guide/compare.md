@@ -20,7 +20,7 @@ sins 只负责让游戏在普通电脑上运行起来：模拟机台的系统与
 
 运行 KONAMI 街机游戏的工具，例如 beatmania IIDX、SOUND VOLTEX、DanceDanceRevolution，是 SpiceTools 的后续版本。它与 sins 的思路最接近：一个程序适用于多个游戏，输入、读卡器与补丁都在图形界面中设置。
 
-sins 的补丁文件采用它的格式，见[补丁文件](./patches#补丁文件)。两者的主要区别是扩展方式：spice2x 的功能做在程序自身里，另外可以注入 DLL，或由其他程序通过网络接口控制；sins 的每一部分都是可以增加和替换的插件。
+两者的主要区别是扩展方式：spice2x 的功能做在程序自身里，另外可以注入 DLL，或由其他程序通过网络接口控制；sins 的每一部分都是可以增加和替换的插件。
 
 ## TeknoParrot
 

@@ -68,7 +68,7 @@ http://127.0.0.1:48080
 
 ```toml
 [patch]
-url = "https://example.com/patches"
+url = ["https://example.com/patches"]
 ```
 
 </HomeCard>

@@ -6,8 +6,9 @@ A page has lists of patches for files by name, often several for one name: one f
 or for each way a file was unpacked. Their places are where in a file, or where in memory, as the
 file of whoever wrote them had it. For each program given, the list is taken whose places all
 have, in that program, the bytes that the list says they have without or with the patch, read
-one way or the other. The places are written as where they are in memory, which is the same for
-every copy of a build, into `<name of the program>-<time of its build>.json`.
+one way or the other. The patches are written for that build, with their places as where they are
+in memory, which is the same for every copy of it, into `<name of the program>.toml`. Several
+builds of a program can be given at once, and go into one file. A file that is there is replaced.
 
 Where in a file something is differs between two copies of a build that were unpacked in two
 ways, and so does what a place of a list is in memory. A place that has the bytes of the patch
@@ -107,23 +108,37 @@ def places(program, patches, reading):
             if has != place["off"] and has != place["on"]:
                 return None, notes
             there += has == place["on"]
-            spots.append({
-                "dllName": program.name,
-                "offset": at,
-                "dataDisabled": bytes(place["off"]).hex(),
-                "dataEnabled": bytes(place["on"]).hex(),
-            })
-        out.append({
-            "name": patch["name"],
-            "description": patch.get("tooltip", ""),
-            "caution": patch.get("danger", ""),
-            "type": "memory",
-            "patches": spots,
-        })
+            spots.append((at, bytes(place["off"]).hex(" "), bytes(place["on"]).hex(" ")))
+        about = [patch.get(key, "").strip() for key in ("tooltip", "danger")]
+        out.append((patch["name"], " ".join(filter(None, about)), spots))
         if there:
             notes.append(f"'{patch['name']}' has the bytes of the patch in {there} of its {len(spots)} places: "
                          "the file has the patch, or these are other places")
     return out, notes
+
+
+def text(value):
+    """A string of TOML, whose escapes are those of JSON."""
+    return json.dumps(value, ensure_ascii=False).replace("\x7f", "\\u007f")
+
+
+def to_toml(program, patches):
+    """The patches, each with an id made of its name."""
+    lines, ids = [], set()
+    for name, about, spots in patches:
+        base = re.sub(r"[^a-z0-9]+", "_", name.lower()).strip("_") or "patch"
+        id, n = base, 1
+        while id in ids:
+            n += 1
+            id = f"{base}_{n}"
+        ids.add(id)
+        lines += ["", "[[patch]]", f'id = "{id}"', f"name = {text(name)}"]
+        if about:
+            lines.append(f"about = {text(about)}")
+        lines.append(f'build = "{program.timestamp:08x}"')
+        for at, off, on in spots:
+            lines += ["[[patch.change]]", f"at = {at:#x}", f'find    = "{off}"', f'replace = "{on}"']
+    return lines
 
 
 def main():
@@ -131,6 +146,7 @@ def main():
     page = open(page_path, encoding="utf-8", errors="replace").read()
     all_lists = list(lists(page))
     os.makedirs(folder, exist_ok=True)
+    files = {}
     for path in programs:
         program = Program(path)
         fits = None
@@ -141,18 +157,19 @@ def main():
                 taken, notes = places(program, patches, reading)
                 if taken:
                     fits = fits or (label, reading, taken, notes)
-        file = f"{program.name.lower()}-{program.timestamp:08x}.json"
+        file = f"{program.name.lower()}.toml"
         if not fits:
-            print(f"{program.name}: no list of the page fits this file, so there is no {file}")
+            print(f"{program.name}: no list of the page fits {path}")
             continue
         label, reading, taken, notes = fits
-        about = {"from": os.path.basename(page_path), "list": label}
-        with open(os.path.join(folder, file), "w", encoding="utf-8", newline="\n") as out:
-            json.dump([about] + taken, out, ensure_ascii=False, indent=2)
-            out.write("\n")
+        lines = files.setdefault(file, [f"# From {os.path.basename(page_path)}"])
+        lines += ["", f"# {label}"] + to_toml(program, taken)
         print(f"{program.name}: {file} with {len(taken)} patches of '{label}', whose places are where in {reading}")
         for line in notes:
             print(f"  {line}")
+    for file, lines in files.items():
+        with open(os.path.join(folder, file), "w", encoding="utf-8", newline="\n") as out:
+            out.write("\n".join(lines) + "\n")
 
 
 if __name__ == "__main__":

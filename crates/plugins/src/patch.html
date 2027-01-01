@@ -33,9 +33,9 @@ import { bus, el, onLang, words } from "/ui/sins.js";
 const t = words({
   title: ["Patches", "补丁", "パッチ"],
   fetch: ["Fetch again", "重新获取", "再取得"],
-  hint: ["Patches are written to memory when the game starts, and its files are not changed. Each patch is turned on or off in the settings, under Patches. With a patch address set, the patch files are fetched each time sins starts.",
-    "补丁在游戏启动时写入内存，不改动游戏文件。各补丁的开关在设置的“补丁”中。设置了补丁地址时，sins 每次启动都会获取一次补丁文件。",
-    "パッチはゲームの起動時にメモリへ書き込まれ、ゲームのファイルは変更されません。各パッチのオン・オフは設定の「パッチ」で行います。パッチのアドレスを設定すると、sins の起動のたびにパッチファイルを取得します。"],
+  hint: ["Patches are written to memory when the game starts, and its files are not changed. Each patch is turned on or off in the settings, under Patches. The files at the patch addresses are fetched each time sins starts. Where several files have the same patch, the first one counts.",
+    "补丁在游戏启动时写入内存，不改动游戏文件。各补丁的开关在设置的“补丁”中。sins 每次启动时从各补丁地址获取一次补丁文件。多个文件有同一个补丁时，使用排在前面的。",
+    "パッチはゲームの起動時にメモリへ書き込まれ、ゲームのファイルは変更されません。各パッチのオン・オフは設定の「パッチ」で行います。パッチのアドレスにあるファイルは sins の起動のたびに取得します。同じパッチが複数のファイルにある場合は、先のものを使います。"],
   where: ["Patch files are in ", "补丁文件位于 ", "パッチファイルの場所："],
   program: ["Program", "程序", "プログラム"],
   file: ["Patch file", "补丁文件", "パッチファイル"],
