@@ -24,7 +24,6 @@ sins 有意不模拟 maimai DX 的触摸面板。触摸在游戏内部处理效�
 
 ## 已知的限制
 
-- 游戏运行后才加载的带壳 DLL 尚不支持，见[补丁与带壳程序](/guide/patches#带壳的程序)。
 - sins 尚未发布 1.0，其余尚未完成的功能见仓库的 [README](https://github.com/nerimoe/sins#readme)。
 
 ## 其他游戏

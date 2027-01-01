@@ -94,7 +94,7 @@ A plugin registers with what it says of itself, as TOML, and with the function t
 name = "example"           # these three only for a plugin that is not a DLL of its own,
 version = "1.2.0"          # which says them in what it exports
 update_url = "https://example.com/example.json"
-min_sins = "0.6.1"
+min_sins = "0.6.3"
 provides = ["example"]
 uses = ["nfc"]
 resident = true

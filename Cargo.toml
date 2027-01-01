@@ -24,7 +24,7 @@ exclude = ["third_party/senbei"]
 default-members = ["crates/sins"]
 
 [workspace.package]
-version = "0.6.2"
+version = "0.6.3"
 edition = "2021"
 # With the exception of LICENSE-EXCEPTION. What plugins are built with is MIT: see README.md.
 license = "AGPL-3.0-only"

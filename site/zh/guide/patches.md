@@ -129,6 +129,15 @@ replace = "00"
 
 ## 带壳的程序
 
-带壳的原版程序可以直接运行：sins 在启动程序时于内存中把它解开，不写回磁盘，也不需要机台上的驱动。补丁照常生效。这由内置插件 `crackproof` 完成，其他的壳可以由第三方插件支持。
+带壳的原版文件可以直接使用：sins 在启动游戏时把它们解开，不修改游戏文件夹中的文件，也不需要机台上的驱动。补丁、MelonLoader 与 BepInEx 照常可用。这由内置插件 `crackproof` 完成，其他的壳可以由第三方插件支持。
 
-目前支持带壳的 EXE（`amdaemon.exe`、`chusanApp.exe`）。游戏运行后才加载的带壳 DLL（maimai DX 与オンゲキ的 `Assembly-CSharp.dll`）尚不支持。
+支持的文件：
+
+- sins 启动的 EXE，如 `amdaemon.exe`、`chusanApp.exe`、`Sinmai.exe`。
+- 游戏运行后才加载的 DLL，如 `Assembly-CSharp.dll`、`amdaemon_api.dll`、`Cake.dll`。它们位于 exe 旁边，或 Unity 游戏的 `Managed`、`Plugins` 文件夹中。解开后的 DLL 放在临时文件夹，游戏退出后删除。オンゲキ 的尚未实测。
+
+日志中的 `CrackProof: … is packed` 列出了解开的每个文件。
+
+::: warning 版本要一致
+原版文件与脱壳文件混用时，请确认它们来自同一版本的游戏。例如 `amdaemon.exe`、`amdaemon_api.dll` 与 `AMDaemon.NET.dll` 版本不同时，游戏会停在黑屏。
+:::

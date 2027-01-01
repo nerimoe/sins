@@ -8,7 +8,7 @@
 //! name = "example"        # these three only for what is not a DLL of its own, which says
 //! version = "1.2.0"       # them in what it exports
 //! update_url = "https://example.com/example.json"
-//! min_sins = "0.6.1"
+//! min_sins = "0.6.3"
 //! provides = ["example"]
 //! uses = ["nfc"]
 //! resident = true
