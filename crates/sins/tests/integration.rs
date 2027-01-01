@@ -1173,7 +1173,10 @@ impl TestDir {
     fn install_amdaemon(&self) -> String {
         std::fs::write(self.0.join("amdaemon.exe"), b"").unwrap();
         std::fs::write(self.0.join("config_common.json"), mai2_files()).unwrap();
-        format!("[launch]\ndaemon = '{} --ignored --exact fake_daemon'\n", self_exe_quoted())
+        format!(
+            "[launch]\ngame_new_console = false\ndaemon = '{} --ignored --exact fake_daemon'\n",
+            self_exe_quoted()
+        )
     }
 
     fn install_test_plugin(&self) {
@@ -1192,7 +1195,7 @@ impl TestDir {
     fn launch_of(fake_game: &str) -> String {
         let game = std::env::current_exe().unwrap();
         format!(
-            "[launch]\ngame = '\"{}\" --ignored --exact {fake_game} --nocapture'\n",
+            "[launch]\ngame_new_console = false\ngame = '\"{}\" --ignored --exact {fake_game} --nocapture'\n",
             game.display()
         )
     }
@@ -1692,7 +1695,7 @@ fn the_hook_goes_into_a_32_bit_game_too() {
     let base = BASE_CONFIG.replace("SDEZ", "SDHD").replace("mai2", "chusan");
     dir.write_config(&format!(
         "{base}\n[amdaemon]\nenable = false\n\
-         [launch]\ngame = '{system}\\SysWOW64\\cmd.exe /c exit 0'\ngame_new_console = false\n"
+         [launch]\ngame_new_console = false\ngame = '{system}\\SysWOW64\\cmd.exe /c exit 0'\n"
     ));
     let log = dir.run_with(&[]);
     assert!(!log.contains("LoadLibraryW"), "{log}");
@@ -1918,7 +1921,7 @@ fn the_game_has_only_its_own_devices_and_commands_are_logged() {
     let exe = self_exe_quoted();
     dir.write_config(&format!(
         "{BASE_CONFIG}\n\
-         [launch]\n\
+         [launch]\ngame_new_console = false\n\
          daemon = '{exe} --ignored --exact fake_game_daemon --nocapture'\n\
          game = '{exe} --ignored --exact fake_game_unhooked --nocapture'\n"
     ));
@@ -1974,7 +1977,7 @@ fn two_processes_at_once_via_launch_and_unused_warnings_once() {
     let base = BASE_CONFIG.replace("SDEZ", "SDBT").replace("mai2", "chuni");
     dir.write_config(&format!(
         "{base}\n\
-         [launch]\n\
+         [launch]\ngame_new_console = false\n\
          daemon = '{exe} --ignored --exact fake_game_daemon --nocapture'\n\
          game = '{exe} --ignored --exact fake_game_second_proc --nocapture'\n\
          typo_launch = 1\n\
