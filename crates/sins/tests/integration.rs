@@ -1308,6 +1308,39 @@ fn fake_daemon() {
 // Actual integration tests
 // ============================================================================
 
+/// What sins and the game said is in `sins.log` until the next time, and in `sins\logs` after it,
+/// also while `sins.log` cannot be written.
+#[test]
+fn the_logs_of_the_last_times_stay() {
+    let dir = TestDir::new("logs");
+    dir.write_config(BASE_CONFIG);
+    let kept = || {
+        let files = std::fs::read_dir(dir.0.join(r"sins\logs")).unwrap().flatten();
+        let mut files: Vec<_> = files.map(|e| e.path()).collect();
+        files.sort();
+        let read = |file: &PathBuf| std::fs::read_to_string(file).unwrap();
+        files.iter().map(read).collect::<Vec<_>>()
+    };
+    let whole = |log: &str| {
+        assert!(log.contains("sins] --- Begin sins startup"), "{log}");
+        assert!(log.contains("--- Begin sins hook startup ---"), "nothing of the game:\n{log}");
+    };
+    dir.run("fake_game_plain_nfc");
+    let first = kept();
+    dir.run("fake_game_plain_nfc");
+    let now = std::fs::read_to_string(dir.0.join("sins.log")).unwrap();
+    assert_eq!((first.len(), kept().len()), (1, 2));
+    assert!(kept().contains(&first[0]));
+    kept().iter().chain([&now]).for_each(|log| whole(log));
+
+    std::fs::remove_file(dir.0.join("sins.log")).unwrap();
+    std::fs::create_dir(dir.0.join("sins.log")).unwrap();
+    dir.run("fake_game_plain_nfc");
+    let all = kept();
+    let last = all.iter().find(|log| log.contains("nothing of this is in"));
+    whole(last.expect("says why"));
+}
+
 #[test]
 fn io4_nfc_and_claimed_com_port_work_over_ipc() {
     let dir = TestDir::new("devices");

@@ -31,7 +31,7 @@ While sins runs, http://127.0.0.1:48080 shows the cabinet with its lights, who p
 
 To change what plugins say, such as where a board is, put a `.toml` file into `sins\plugins`; `sins.exe --describe` shows every value and which plugin said it. See `data` in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-sins logs to its console, where the game processes log, too, and to `sins.log` next to `sins.toml`, which starts anew each time; each line there says when and which process. `SINS_LOG_STDERR=0` keeps the console quiet, `SINS_LOG_COMMANDS=1` also logs every command the game sends to a device, and `sins.exe -d` adds what the game itself says through `OutputDebugString`.
+sins logs to its console, where the game processes log, too, and to `sins.log` next to `sins.toml`, which starts anew each time; each line there says when and which process. The logs of the last 100 times, up to 1 GB, are in `sins\logs`, named after when they began. `SINS_LOG_STDERR=0` keeps the console quiet, `SINS_LOG_COMMANDS=1` also logs every command the game sends to a device, and `sins.exe -d` adds what the game itself says through `OutputDebugString`.
 
 ## Build
 

@@ -223,15 +223,15 @@ impl Drop for Timing {
 fn main() {
     let args = parse_args();
     let config = std::env::var_os("SINS_CONFIG").map_or_else(|| "sins.toml".into(), PathBuf::from);
-    // Next to the config, made anew each time; the processes sins starts add to it.
+    // Next to the config, made anew each time; the processes sins starts add to it. In `sins\logs`
+    // the same stays.
     let log = config.with_file_name("sins.log");
     if args.describe {
         // What the game said last time stays, and only what is asked for is printed.
         winhook::log::init_logging();
         winhook::log::disable_stderr();
-    } else if let Err(e) = winhook::log::start_file(&log) {
-        winhook::log::init_logging();
-        eprintln!("sins: cannot write {}: {e}", log.display());
+    } else {
+        winhook::log::start_files(&log, &config.with_file_name(r"sins\logs"));
     }
     if args.debug {
         winhook::log::enable_stderr();
@@ -243,12 +243,9 @@ fn main() {
     }
 
     // Which sins this is comes first: it is what is asked first about any log.
-    match env!("SINS_GIT_SHA").get(..7) {
-        Some(commit) => {
-            dprintf!("--- Begin sins startup: sins {} ({commit}) ---\n", env!("CARGO_PKG_VERSION"))
-        }
-        None => dprintf!("--- Begin sins startup: sins {} ---\n", env!("CARGO_PKG_VERSION")),
-    }
+    let commit = env!("SINS_GIT_SHA").get(..7).map(|c| format!(" ({c})")).unwrap_or_default();
+    let (version, today) = (env!("CARGO_PKG_VERSION"), winhook::log::today());
+    dprintf!("--- Begin sins startup: sins {version}{commit}, {today} ---\n");
     let bus: &'static Bus = Box::leak(Box::default());
     let (exit_tx, exit) = mpsc::channel::<u32>();
     let host = Host::new(

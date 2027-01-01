@@ -19,4 +19,4 @@
 
 ## 没有找到答案
 
-可以在 QQ 群 [sins交流群](https://qm.qq.com/q/7lg30Bg9Vu)（群号 1137823647）提问，或到 [GitHub](https://github.com/nerimoe/sins/issues) 反馈。请附上 `sins.log`，发出前先看[日志](./logs)一页的说明。
+可以在 QQ 群 [sins交流群](https://qm.qq.com/q/7lg30Bg9Vu)（群号 1137823647）提问，或到 [GitHub](https://github.com/nerimoe/sins/issues) 反馈。请附上当时的日志，发出前先看[日志](./logs)一页的说明。
