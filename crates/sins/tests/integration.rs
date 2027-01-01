@@ -17,7 +17,8 @@ use windows_sys::Win32::Storage::FileSystem::{
 };
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
 use windows_sys::Win32::System::Threading::{
-    OpenProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE,
+    GetCurrentProcess, GetProcessMitigationPolicy, OpenProcess, ProcessImageLoadPolicy,
+    WaitForSingleObject, PROCESS_SYNCHRONIZE,
 };
 use windows_sys::Win32::System::IO::DeviceIoControl;
 
@@ -775,9 +776,23 @@ fn fake_game_stuck_nfc() {
     );
 }
 
+/// Whether this process has the DLLs of Windows from Windows, whatever is next to its program.
+fn takes_dlls_from_windows_first() -> bool {
+    let mut policy = 0u32;
+    let (process, size) = (unsafe { GetCurrentProcess() }, std::mem::size_of_val(&policy));
+    let policy_at = (&raw mut policy).cast();
+    let known =
+        unsafe { GetProcessMitigationPolicy(process, ProcessImageLoadPolicy, policy_at, size) };
+    assert_ne!(known, 0);
+    // `PreferSystem32Images`.
+    policy & 4 != 0
+}
+
 #[test]
 #[ignore]
 fn fake_game_daemon() {
+    // Loaders of mods, which are in the folder that it shares with the game, are for the game.
+    assert!(takes_dlls_from_windows_first());
     let marker = std::env::var("SINS_TEST_DAEMON_READY").expect("SINS_TEST_DAEMON_READY");
     let io4 = open_device(r"$io4\vid_0ca3");
     let nfc = open_device(r"\\.\COM1");
@@ -796,6 +811,7 @@ fn fake_game_daemon() {
 #[test]
 #[ignore]
 fn fake_game_second_proc() {
+    assert!(!takes_dlls_from_windows_first());
     let marker = std::env::var("SINS_TEST_DAEMON_READY").expect("SINS_TEST_DAEMON_READY");
     let deadline = Instant::now() + Duration::from_secs(5);
     while !Path::new(&marker).exists() {

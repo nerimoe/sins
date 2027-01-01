@@ -55,9 +55,11 @@ use windows_sys::Win32::System::JobObjects::{
     JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
 };
 use windows_sys::Win32::System::Threading::{
-    CreateEventW, CreateProcessW, GetCurrentProcess, GetExitCodeProcess, ResetEvent, ResumeThread,
-    SetEvent, TerminateProcess, WaitForMultipleObjects, WaitForSingleObject, CREATE_NEW_CONSOLE,
-    CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, INFINITE, PROCESS_INFORMATION, STARTUPINFOW,
+    CreateEventW, CreateProcessW, DeleteProcThreadAttributeList, GetCurrentProcess,
+    GetExitCodeProcess, InitializeProcThreadAttributeList, ResetEvent, ResumeThread, SetEvent,
+    TerminateProcess, UpdateProcThreadAttribute, WaitForMultipleObjects, WaitForSingleObject,
+    CREATE_NEW_CONSOLE, CREATE_SUSPENDED, CREATE_UNICODE_ENVIRONMENT, EXTENDED_STARTUPINFO_PRESENT,
+    INFINITE, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, STARTUPINFOEXW,
 };
 
 use sins_plugin::game::has_file;
@@ -215,6 +217,9 @@ fn located(command: &str, places: &[PathBuf]) -> Option<String> {
         false => format!("{path}{rest}"),
     })
 }
+
+/// `PROCESS_CREATION_MITIGATION_POLICY_IMAGE_LOAD_PREFER_SYSTEM32_ALWAYS_ON`.
+const PREFER_SYSTEM32: u64 = 1 << 60;
 
 /// The hook with which plugins say what runs.
 #[derive(Clone, Copy)]
@@ -506,8 +511,8 @@ impl Processes {
             vars.push((winhook::HOOK_DEVICES.into(), ids.join(",")));
         }
         let made = self.made.of(command);
-        match Child::spawn(command, made, dlls, self.job as HANDLE, self.debug, new_console, &vars)
-        {
+        let job = self.job as HANDLE;
+        match Child::spawn(command, made, dlls, job, self.debug, role, new_console, &vars) {
             Ok(child) => Some(child),
             Err(e) => {
                 dprintf!("Launch: {e}\n");
@@ -703,19 +708,45 @@ struct Child {
 
 impl Child {
     /// `made` runs in place of the file of the program, if it is there.
+    ///
+    /// The daemon takes the DLLs that Windows has from Windows. Loaders of mods for the game are
+    /// DLLs by the name of one of those in the folder of the game, which is that of the daemon,
+    /// too: in there, they have nothing to do, and that of BepInEx 5.4.22 ends it.
+    #[allow(clippy::too_many_arguments)]
     fn spawn(
         cmdline: &str,
         made: Option<Vec<u8>>,
         dlls: impl FnOnce(Arch) -> std::result::Result<Vec<String>, String>,
         job: HANDLE,
         debug_mode: bool,
+        role: Role,
         new_console: bool,
         vars: &[(String, String)],
     ) -> std::result::Result<Self, String> {
         let mut cmdline_w = to_wide(cmdline);
         unsafe {
-            let mut si: STARTUPINFOW = std::mem::zeroed();
-            si.cb = std::mem::size_of::<STARTUPINFOW>() as u32;
+            let mut si: STARTUPINFOEXW = std::mem::zeroed();
+            si.StartupInfo.cb = std::mem::size_of::<STARTUPINFOEXW>() as u32;
+            let mut size = 0;
+            InitializeProcThreadAttributeList(ptr::null_mut(), 1, 0, &mut size);
+            let mut attributes = vec![0usize; size.div_ceil(std::mem::size_of::<usize>())];
+            si.lpAttributeList = attributes.as_mut_ptr().cast();
+            if InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &mut size) == 0 {
+                return Err(format!("what it starts with cannot be listed: {}", GetLastError()));
+            }
+            // A Windows that does not know this starts the process all the same.
+            let windows_first: u64 = PREFER_SYSTEM32;
+            if role == Role::Daemon {
+                UpdateProcThreadAttribute(
+                    si.lpAttributeList,
+                    0,
+                    PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY as usize,
+                    (&raw const windows_first).cast(),
+                    std::mem::size_of_val(&windows_first),
+                    ptr::null_mut(),
+                    ptr::null(),
+                );
+            }
             let mut pi: PROCESS_INFORMATION = std::mem::zeroed();
 
             // Always create suspended so job assignment and DLL injection finish before OEP runs.
@@ -732,6 +763,7 @@ impl Child {
                 block
             });
             let flags = CREATE_SUSPENDED
+                | EXTENDED_STARTUPINFO_PRESENT
                 | if new_console { CREATE_NEW_CONSOLE } else { 0 }
                 | if environment.is_some() { CREATE_UNICODE_ENVIRONMENT } else { 0 };
             let ok = CreateProcessW(
@@ -743,9 +775,10 @@ impl Child {
                 flags,
                 environment.as_ref().map_or(ptr::null(), |block| block.as_ptr().cast()),
                 ptr::null(),
-                &si,
+                (&raw const si).cast(),
                 &mut pi,
             );
+            DeleteProcThreadAttributeList(si.lpAttributeList);
             if ok == 0 {
                 return Err(format!("CreateProcessW failed (err={}): {}", GetLastError(), cmdline));
             }
