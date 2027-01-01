@@ -653,6 +653,18 @@ fn fake_game_writes() {
     std::thread::sleep(Duration::from_millis(300));
 }
 
+/// A file that plugins change is another to the game, however it asks.
+#[test]
+#[ignore]
+fn fake_game_reads_changed() {
+    let file = std::env::current_dir().unwrap().join("Some Data").join("code.dll");
+    let now = [&b"MZ: \x11"[..], &PROGRAM[1..], b" and more"].concat();
+    assert_eq!(std::fs::read(&file).unwrap(), now);
+    let upper = file.to_string_lossy().to_uppercase().replace('\\', "/");
+    assert_eq!(std::fs::read(upper).unwrap(), now);
+    assert_ne!(std::fs::read(file.with_file_name("other.dll")).unwrap(), now);
+}
+
 /// A dump comes without this, and amdaemon does not go on without it.
 #[test]
 #[ignore]
@@ -1707,6 +1719,31 @@ fn plugins_and_patch_files_change_the_program_that_runs() {
     let log = dir.run("fake_game_changed");
     assert!(log.contains("last on"), "{log}");
     assert!(std::fs::read(&game).unwrap() == before);
+}
+
+/// The same for a file that the game reads, whether it has all of sins or only a device.
+#[test]
+fn plugins_change_files_that_the_game_reads() {
+    let dir = TestDir::new("changed_file");
+    dir.install_test_plugin();
+    let data = dir.0.join("Some Data");
+    std::fs::create_dir_all(&data).unwrap();
+    let before = [&b"MZ: "[..], &PROGRAM, b" and more"].concat();
+    for name in ["code.dll", "other.dll"] {
+        std::fs::write(data.join(name), &before).unwrap();
+    }
+    let launch = TestDir::launch_of("fake_game_reads_changed");
+    let change =
+        "[test_plugin]\nchange_program = '53e19c07>11'\nchange_file = 'Some Data\\code.dll'\n";
+    for devices in ["", "game_devices = 'com7'\n"] {
+        dir.write_config(&format!(
+            "{BASE_CONFIG}\n[amdaemon]\nenable = false\n{launch}{change}{devices}"
+        ));
+        let log = dir.run_with(&[]);
+        assert_eq!(log.contains("(only com7)"), !devices.is_empty(), "{log}");
+        assert!(!log.contains("Files: ") && !log.contains("as it is: "), "{log}");
+    }
+    assert_eq!(std::fs::read(data.join("code.dll")).unwrap(), before);
 }
 
 #[test]

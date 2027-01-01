@@ -47,6 +47,7 @@ mod relay;
 mod samples;
 mod system;
 mod system_info;
+mod temporary;
 mod update;
 mod vfs;
 mod webui;

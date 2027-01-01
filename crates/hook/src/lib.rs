@@ -73,8 +73,14 @@ extern "system" fn pre_startup() -> u32 {
         Err(err) => fatal(&format!("cannot connect to sins.exe: {err}")),
     };
 
+    // What plugins have made of files of the game is for the game above all.
+    let files = std::env::var(winhook::HOOK_FILES).unwrap_or_default();
+    for wrong in winhook::path::path_hook_push_lines(files.lines()) {
+        dprintf!("Files: {wrong}\n");
+    }
+
     // A process that opens some devices itself and leaves all else to amdaemon gets those and
-    // nothing more of sins: no table of plugins, and nothing of the platform.
+    // no more of sins than that: no table of plugins, and nothing of the platform.
     if let Ok(ids) = std::env::var(winhook::HOOK_DEVICES) {
         let ids: Vec<&str> = ids.split(',').filter(|id| !id.is_empty()).collect();
         if let Err(hr) = transport::init(&client, Some(&ids)) {

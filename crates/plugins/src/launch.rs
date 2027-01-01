@@ -29,7 +29,9 @@
 //! start before the game sets it, as a command line. With `sins.exe --describe` it starts nothing.
 //!
 //! What runs is what plugins make of the file of a program, by its hook `program`, see
-//! [`sins_plugin::launch`]. It runs when the program starts, or once `launch` knows what it would
+//! [`sins_plugin::launch`]. So is what the game reads of the files that plugins name in the state
+//! `files`, one path per line: what has become of one is in a file of its own while sins runs, where
+//! the game finds it in place of the one it opens. The hook runs when the program starts, or once `launch` knows what it would
 //! start if sins is only being set up (`sins.exe --setup`), and when a plugin asks for it with the
 //! event `look`.
 
@@ -62,6 +64,7 @@ use windows_sys::Win32::System::Threading::{
     INFINITE, PROCESS_INFORMATION, PROC_THREAD_ATTRIBUTE_MITIGATION_POLICY, STARTUPINFOEXW,
 };
 
+use crate::temporary::Folder;
 use sins_plugin::game::has_file;
 use sins_plugin::launch::Program;
 use sins_plugin::sins::Sins;
@@ -229,14 +232,66 @@ impl Made {
     /// What is to run in place of the file of the program that `command` starts, or `None` if
     /// that is it.
     fn of(&self, command: &str) -> Option<Vec<u8>> {
+        self.of_file(Path::new(program(command)))
+    }
+
+    /// Same, for the file at `path`.
+    fn of_file(&self, path: &Path) -> Option<Vec<u8>> {
         if self.0.is_empty() {
             return None;
         }
-        let path = std::path::absolute(program(command)).ok()?;
+        let path = std::path::absolute(path).ok()?;
         let file = std::fs::read(&path).ok()?;
         let program = Program { path: &path.to_string_lossy(), file: &file };
         let (outcome, said) = self.0.run(&program.encode());
         Program::decode(&said).filter(|_| outcome.modified).map(|program| program.file.to_vec())
+    }
+}
+
+/// The files that plugins want to change, each once, as absolute paths.
+fn named_files(state: &State) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = Vec::new();
+    state.sources(|source| {
+        for line in String::from_utf8_lossy(source.data).lines().filter(|l| !l.trim().is_empty()) {
+            let path = std::path::absolute(line.trim()).unwrap_or_else(|_| line.trim().into());
+            if !files.iter().any(|before| before.as_os_str().eq_ignore_ascii_case(&path)) {
+                files.push(path);
+            }
+        }
+    });
+    files
+}
+
+/// What plugins have made of files of the game, and where it is.
+#[derive(Default)]
+struct Files {
+    /// Kept for as long as a game may read them.
+    folder: Option<Folder>,
+    /// What tells the hook of them, see `winhook::HOOK_FILES`.
+    lines: Vec<String>,
+}
+
+impl Files {
+    fn of(made: Made, files: &[PathBuf]) -> Self {
+        let mut all = Self::default();
+        for path in files {
+            let Some(file) = made.of_file(path) else { continue };
+            if let Err(e) = all.add(path, &file) {
+                dprintf!("Launch: the game gets {} as it is: {e}\n", path.display());
+            }
+        }
+        all
+    }
+
+    fn add(&mut self, path: &Path, file: &[u8]) -> std::io::Result<()> {
+        if self.folder.is_none() {
+            self.folder = Some(Folder::new()?);
+        }
+        let folder = self.folder.as_mut().expect("just made");
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let to = folder.add(&name, file)?;
+        self.lines.push(winhook::path::line(&path.to_string_lossy(), &to.to_string_lossy()));
+        Ok(())
     }
 }
 
@@ -363,6 +418,7 @@ impl Plugin for Launch {
         let game_devices = svc.state("game_devices", MergeMode::Highest)?;
         let made = Made(svc.hook("program")?);
         let look = svc.state("look", MergeMode::Event)?;
+        let files = svc.state("files", MergeMode::Highest)?;
         let job = Job::new()?;
         let added = [
             svc.state("daemon_dlls", MergeMode::Highest)?,
@@ -375,6 +431,7 @@ impl Plugin for Launch {
             roles: [settings.daemon_dlls.clone(), settings.game_dlls.clone()],
             debug: sins.debug()?,
             made,
+            files: Files::default(),
         };
         if sins.describing()? {
             return Ok(Self { _job: Some(job), _said: said_places });
@@ -388,12 +445,15 @@ impl Plugin for Launch {
         let told = stopping.clone();
         ctx.on_stop(move || told.set());
         // Nothing, until it knows what it starts.
-        let commands: Arc<Mutex<Vec<String>>> = Arc::default();
-        let known = commands.clone();
+        let known: Arc<Mutex<Option<Vec<String>>>> = Arc::default();
+        let (commands, named) = (known.clone(), files.clone());
         look.subscribe(move |_| {
-            let commands = known.lock().unwrap().clone();
+            let Some(commands) = commands.lock().unwrap().clone() else { return };
             for command in &commands {
                 made.of(command);
+            }
+            for file in named_files(&named) {
+                made.of_file(&file);
             }
         })?;
         ctx.spawn("processes", move |stop| {
@@ -419,10 +479,18 @@ impl Plugin for Launch {
             };
             let (plan, missing) = Plan::new(command, &settings, said, &places);
             let starts = plan.as_ref().map(Plan::commands).unwrap_or_default();
-            *commands.lock().unwrap() = starts.clone();
+            *known.lock().unwrap() = Some(starts.clone());
+            // The game is left alone if the user says so.
+            let files = match settings.game_without_sins {
+                true => Vec::new(),
+                false => named_files(&files),
+            };
             if setting_up {
                 for command in &starts {
-                    processes.made.of(command);
+                    made.of(command);
+                }
+                for file in &files {
+                    made.of_file(file);
                 }
                 return;
             }
@@ -439,6 +507,7 @@ impl Plugin for Launch {
                 }
                 return;
             };
+            processes.files = Files::of(made, &files);
             let code = processes.run(&plan, &stopping, &ready, &states);
             if let Some(code) = code {
                 let _ = sins.exit(code);
@@ -473,6 +542,7 @@ struct Processes {
     roles: [Vec<String>; 2],
     debug: bool,
     made: Made,
+    files: Files,
 }
 
 impl Processes {
@@ -485,7 +555,7 @@ impl Processes {
         role: Role,
     ) -> std::result::Result<Vec<String>, String> {
         let mut dlls = Vec::new();
-        if *hook != Hooked::Devices(Vec::new()) {
+        if *hook != Hooked::Devices(Vec::new()) || !self.files.lines.is_empty() {
             let found = self.hooks.iter().find(|dll| Arch::of_dll(dll) == Some(arch));
             dlls.push(found.cloned().ok_or_else(|| format!("sins has no hook for {arch} games"))?);
         }
@@ -509,6 +579,9 @@ impl Processes {
         }
         if let Hooked::Devices(ids) = hook {
             vars.push((winhook::HOOK_DEVICES.into(), ids.join(",")));
+        }
+        if !self.files.lines.is_empty() {
+            vars.push((winhook::HOOK_FILES.into(), self.files.lines.join("\n")));
         }
         let made = self.made.of(command);
         let job = self.job as HANDLE;

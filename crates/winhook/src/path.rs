@@ -86,6 +86,11 @@ pub fn parse_line(line: &str) -> Result<(String, String), String> {
     }
 }
 
+/// A redirection as [`parse_line`] reads it.
+pub fn line(from: &str, to: &str) -> String {
+    format!("{} {to}", from.replace('%', "%25").replace(' ', "%20"))
+}
+
 /// Redirects by the `lines`, see [`parse_line`] and [`redirect`]: of those that fit a path, the one
 /// with the longest `from` counts. Returns what is wrong with the lines that cannot be read.
 pub fn path_hook_push_lines<'a>(lines: impl Iterator<Item = &'a str>) -> Vec<String> {

@@ -6,6 +6,10 @@
 /// devices: their IDs, separated by commas. Such a process gets these of sins and nothing more.
 pub const HOOK_DEVICES: &str = "SINS_HOOK_DEVICES";
 
+/// The name of the variable by which a process learns which files it finds elsewhere, whatever else
+/// it gets of sins: lines as [`path::path_hook_push_lines`] takes them.
+pub const HOOK_FILES: &str = "SINS_HOOK_FILES";
+
 pub mod ansi;
 pub mod connect;
 pub mod dll;

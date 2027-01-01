@@ -27,6 +27,7 @@ config! {
         watch: String = "",
         game_devices: String = "",
         change_program: String = "",
+        change_file: String = "",
     }
 }
 
@@ -191,6 +192,9 @@ impl Plugin for TestPlugin {
                         Some(file)
                     }
                 };
+                if !config.change_file.is_empty() {
+                    launch.set_files(&[&config.change_file])?;
+                }
                 let all = [&to, &from[to.len()..]].concat();
                 launch.on_program(change(&between, &all))?;
                 launch.on_program_early(change(&from, &between))

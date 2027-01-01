@@ -3,7 +3,9 @@
 //!
 //! Its hook `program` is run with a [`Program`] right before the program starts, and when sins is
 //! being set up, so that a plugin can say what it has for it. Each plugin gets the program as the
-//! one before has left it, and what the last one leaves is what runs. One that others build on,
+//! one before has left it, and what the last one leaves is what runs. So it is with other files that
+//! the game reads, such as DLLs of a game made with Unity, once a plugin has named them in the
+//! state `files`, one path per line ([`Launch::set_files`]). One that others build on,
 //! as it says what the file really is, attaches early ([`Launch::on_program_early`]).
 //!
 //! State `look` (an event): somebody has something else for the programs now, and `launch` runs
@@ -16,7 +18,7 @@ service! {
     pub struct Launch("launch");
 }
 
-/// A program of the game.
+/// A program of the game, or another file that a plugin has named.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Program<'a> {
     /// Its file, as an absolute path.
@@ -62,6 +64,14 @@ impl Launch {
         F: Fn(&Program) -> Option<Vec<u8>> + Send + Sync + 'static,
     {
         self.hook("program")?.attach_early(change(f))?;
+        self.look_again()
+    }
+
+    /// Has the game find what plugins make of these `files`, by [`Self::on_program`] and the like,
+    /// when it opens them. They are those that it opens as files: a DLL of Windows, which the game
+    /// has Windows load, is none of them. They replace what this plugin has named before.
+    pub fn set_files(&self, files: &[&str]) -> Result<()> {
+        self.state("files")?.set(files.join("\n").as_bytes());
         self.look_again()
     }
 
