@@ -547,21 +547,28 @@ impl Offer {
         }
     }
 
+    /// Whether the patch can be as `to` says, and why if it cannot.
+    fn takes(&self, to: &Raw) -> Said<()> {
+        match (to, &self.number) {
+            (Raw::Bool(_), None) => Ok(()),
+            (_, None) => Err("it is true or false".to_string()),
+            (Raw::Int(n), Some(number)) if (number.range.0..=number.range.1).contains(n) => Ok(()),
+            (_, Some(Number { range: (min, max), .. })) => {
+                Err(format!("it is a number from {min} to {max}"))
+            }
+        }
+    }
+
     /// Has the patch as `to` says in `file`, which is the program as `image` has it but for other
     /// patches, unless it is so already. `Err` says where another patch is in the way.
     fn turn(&self, to: &Raw, image: &Image, file: &mut [u8]) -> Said<()> {
         if *to == self.usual() {
             return Ok(());
         }
+        self.takes(to)?;
         let (on, number) = match (to, &self.number) {
-            (Raw::Bool(on), None) => (*on, None),
-            (Raw::Int(n), Some(number)) if (number.range.0..=number.range.1).contains(n) => {
-                (true, Some((n.to_le_bytes(), &number.at)))
-            }
-            (_, None) => return Err("it is true or false".to_string()),
-            (_, Some(Number { range: (min, max), .. })) => {
-                return Err(format!("it is a number from {min} to {max}"));
-            }
+            (Raw::Int(n), Some(number)) => (true, Some((n.to_le_bytes(), &number.at))),
+            (to, _) => (*to == Raw::Bool(true), None),
         };
         // What there is to write, and where, which is as the file of the game has it until then.
         let mut all: Vec<(u32, Vec<u8>)> = Vec::new();
@@ -569,7 +576,7 @@ impl Offer {
             let side = |spot: &Spot| if on { spot.on.clone() } else { spot.off.clone() };
             all.extend(self.spots.iter().map(|spot| (spot.at, side(spot))));
         }
-        for (bytes, at) in &number {
+        if let Some((bytes, at)) = number {
             all.extend(at.iter().map(|(at, len)| (*at, bytes[..*len].to_vec())));
         }
         for (at, bytes) in &all {
@@ -598,7 +605,17 @@ impl Offer {
         };
         for lang in ["en", "zh", "ja"] {
             let from = text!(lang, en = "From {file}", zh = "来自 {file}", ja = "提供元：{file}",);
-            let about = [&self.about[..], &from].join("\n");
+            let range = self.number.as_ref().map(|Number { range: (min, max), .. }| {
+                text!(
+                    lang,
+                    en = "From {min} to {max}.",
+                    zh = "可填 {min} 至 {max}。",
+                    ja = "{min}～{max} で指定します。",
+                )
+            });
+            let about = [&self.about[..], &range.unwrap_or_default(), &from];
+            let about: Vec<&str> = about.into_iter().filter(|line| !line.is_empty()).collect();
+            let about = about.join("\n");
             setting = setting.text(lang, &name, about.trim_start());
         }
         setting
@@ -840,6 +857,7 @@ impl Patcher {
                 let mut said = said.clone();
                 let turned = offers.iter().filter_map(|offer| {
                     let how = wanted.get(&offer.key).filter(|to| **to != offer.usual())?;
+                    offer.takes(how).ok()?;
                     Some(match how {
                         Raw::Bool(true) => format!("{} on", offer.name),
                         Raw::Bool(false) => format!("{} off", offer.name),
