@@ -5,6 +5,7 @@ mod allnet;
 mod amdaemon;
 mod amvideo;
 mod auto;
+mod bepinex;
 mod clock;
 mod config;
 pub mod core;

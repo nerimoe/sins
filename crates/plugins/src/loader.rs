@@ -26,8 +26,8 @@ use crate::exports::{exported, inspect, Dll};
 use crate::host::{Context, Loader, UserData, Version};
 use crate::instances::{self, Spec};
 use crate::{
-    allnet, amdaemon, amvideo, auto, clock, config, crackproof, data, devices, display, dns,
-    duolinguo, dvd, emulate, frame, games, http, keyboard, keychip, launch, legacy, manage,
+    allnet, amdaemon, amvideo, auto, bepinex, clock, config, crackproof, data, devices, display,
+    dns, duolinguo, dvd, emulate, frame, games, http, keyboard, keychip, launch, legacy, manage,
     manifest, migrate, mux, netenv, patch, pcbid, real, relay, system, system_info, update, vfs,
     webui, windows,
 };
@@ -603,6 +603,7 @@ fn builtin() -> impl Iterator<Item = fn(&mut Registrar<'_>)> {
             register::<auto::Auto>,
             register::<update::Updater>,
             register::<crackproof::CrackProof>,
+            register::<bepinex::BepInEx>,
             register::<patch::Patch>,
             register::<devices::DeviceTable>,
             register::<launch::Launch>,

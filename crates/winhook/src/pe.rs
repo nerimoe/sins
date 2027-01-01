@@ -111,6 +111,33 @@ pub unsafe fn get_nt_headers(target: HMODULE) -> Option<(*const u8, *const NtHea
     Some((base, nt))
 }
 
+/// Where `module` has the function `name` in its import table.
+///
+/// # Safety
+/// `module` is loaded, and stays so.
+pub unsafe fn import_slot(module: HMODULE, name: &str) -> Option<*mut usize> {
+    let (base, nt) = get_nt_headers(module)?;
+    let dir = (*nt).OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT as usize];
+    let mut desc = base.add(dir.VirtualAddress as usize) as *const IMAGE_IMPORT_DESCRIPTOR;
+    while (*desc).Name != 0 {
+        let import = &*desc;
+        desc = desc.add(1);
+        let mut ilt = base.add(import.Anonymous.OriginalFirstThunk as usize) as *const usize;
+        let mut iat = base.add(import.FirstThunk as usize) as *mut usize;
+        while *ilt != 0 {
+            if *ilt & (1 << (usize::BITS - 1)) == 0 {
+                let by_name = base.add(*ilt) as *const IMAGE_IMPORT_BY_NAME;
+                let found = CStr::from_ptr(ptr::addr_of!((*by_name).Name).cast());
+                if found.to_bytes() == name.as_bytes() {
+                    return Some(iat);
+                }
+            }
+            (ilt, iat) = (ilt.add(1), iat.add(1));
+        }
+    }
+    None
+}
+
 /// Every module loaded right now, except our own: the hooks rely on calling the real functions.
 unsafe fn other_modules() -> Vec<HMODULE> {
     let process = GetCurrentProcess();
@@ -474,30 +501,6 @@ mod tests {
     use super::*;
     use windows_sys::Win32::System::Memory::PAGE_READONLY;
 
-    /// Where `module` has the function `name` in its import table.
-    unsafe fn slot(module: HMODULE, name: &str) -> Option<*mut usize> {
-        let (base, nt) = get_nt_headers(module)?;
-        let dir = (*nt).OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT as usize];
-        let mut desc = base.add(dir.VirtualAddress as usize) as *const IMAGE_IMPORT_DESCRIPTOR;
-        while (*desc).Name != 0 {
-            let import = &*desc;
-            desc = desc.add(1);
-            let mut ilt = base.add(import.Anonymous.OriginalFirstThunk as usize) as *const usize;
-            let mut iat = base.add(import.FirstThunk as usize) as *mut usize;
-            while *ilt != 0 {
-                if *ilt & (1 << (usize::BITS - 1)) == 0 {
-                    let by_name = base.add(*ilt) as *const IMAGE_IMPORT_BY_NAME;
-                    let found = CStr::from_ptr(ptr::addr_of!((*by_name).Name).cast());
-                    if found.to_bytes() == name.as_bytes() {
-                        return Some(iat);
-                    }
-                }
-                (ilt, iat) = (ilt.add(1), iat.add(1));
-            }
-        }
-        None
-    }
-
     /// A module of the test alone: a copy of one that calls `CloseHandle`, and where it has that
     /// in its import table. Other tests hook all that is loaded, which this is not.
     unsafe fn module_of_our_own() -> (HMODULE, *mut usize) {
@@ -508,7 +511,7 @@ mod tests {
         let dlls = [c"version.dll", c"winhttp.dll", c"dbghelp.dll", c"setupapi.dll"];
         let found = dlls.iter().find_map(|dll| {
             let module = LoadLibraryA(dll.as_ptr().cast());
-            Some((module, slot(module, "CloseHandle")?))
+            Some((module, import_slot(module, "CloseHandle")?))
         });
         let (module, at) = found.expect("one of them closes handles");
         let (base, nt) = get_nt_headers(module).unwrap();

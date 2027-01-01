@@ -1,4 +1,6 @@
 use std::ffi::{c_void, CStr};
+use std::hash::{DefaultHasher, Hash, Hasher};
+use std::path::PathBuf;
 use std::ptr;
 use std::sync::{Mutex, OnceLock};
 
@@ -244,4 +246,36 @@ pub fn dll_hook_push(redir_mod: HMODULE, name: &str) {
             redir_mod: redir_mod as usize,
         });
     }
+}
+
+/// `%LOCALAPPDATA%\sins\<name>-<what it is>.dll` with `dll` in it: processes can only load code from a
+/// file. Those of other builds are cleaned up.
+pub fn extract(name: &str, dll: &[u8]) -> Result<PathBuf, String> {
+    let base = std::env::var_os("LOCALAPPDATA").map_or_else(std::env::temp_dir, PathBuf::from);
+    let dir = base.join("sins");
+    let mut hasher = DefaultHasher::new();
+    dll.hash(&mut hasher);
+    let path = dir.join(format!("{name}-{:016x}.dll", hasher.finish()));
+
+    // Never trust a file that merely has the right name.
+    if std::fs::read(&path).ok().as_deref() != Some(dll) {
+        // Renamed into place, as another sins.exe may be doing the same right now.
+        let temp = dir.join(format!("{name}-{}.tmp", std::process::id()));
+        std::fs::create_dir_all(&dir)
+            .and_then(|()| std::fs::write(&temp, dll))
+            .and_then(|()| std::fs::rename(&temp, &path))
+            .or_else(|e| match std::fs::read(&path) {
+                Ok(bytes) if bytes == dll => Ok(()),
+                _ => Err(format!("cannot write {}: {e}", path.display())),
+            })?;
+    }
+    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        let file = entry.file_name().to_string_lossy().into_owned();
+        let other = file.strip_prefix(name).is_some_and(|rest| rest.starts_with('-'));
+        if other && file.ends_with(".dll") && entry.path() != path {
+            // Fails if a game is still using it.
+            let _ = std::fs::remove_file(entry.path());
+        }
+    }
+    Ok(path)
 }

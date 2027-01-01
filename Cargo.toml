@@ -9,6 +9,7 @@ members = [
     "crates/sins-sega",
     "crates/plugins",
     "crates/hook",
+    "crates/bepinex",
     "crates/dllhost",
     "examples/network-card",
     "examples/xbox-controller",
@@ -23,7 +24,7 @@ exclude = ["third_party/senbei"]
 default-members = ["crates/sins"]
 
 [workspace.package]
-version = "0.6.1"
+version = "0.6.2"
 edition = "2021"
 # With the exception of LICENSE-EXCEPTION. What plugins are built with is MIT: see README.md.
 license = "AGPL-3.0-only"

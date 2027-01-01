@@ -38,7 +38,7 @@ sins 不模拟触摸面板，推荐用它补上这一部分，见[maimai DX 的�
 
 オンゲキ 的一组 Mod，通过 BepInEx 加载，每个功能是一个单独的文件：暂停、缩短加载时间、关闭倒计时、解锁乐曲等。支持哪些游戏版本以它的说明为准。
 
-加入 BepInEx 后游戏黑屏时，见[常见问题](./faq#装了-bepinex-后-游戏黑屏或卡住)。
+安装方法见[怎样使用 BepInEx](./faq#怎样使用-bepinex)。
 
 ## AppleChu
 
@@ -54,7 +54,7 @@ CHUNITHM 的 Mod，与前两者不同，它自己也模拟 IO、读卡器、灯�
 
 ## MelonLoader 与 BepInEx
 
-它们是 Mod 加载器，自身不修改游戏，也不模拟设备，只负责把 Mod 加载进用 Unity 制作的游戏。AquaMai 需要前者，mu3-mods 需要后者，都可以与 sins 一起使用。
+它们是 Mod 加载器，自身不修改游戏，也不模拟设备，只负责把 Mod 加载进用 Unity 制作的游戏。AquaMai 需要前者，mu3-mods 需要后者，都可以与 sins 一起使用，但两者不能同时使用。BepInEx 由 sins 自动加载，见[怎样使用 BepInEx](./faq#怎样使用-bepinex)。
 
 ## 用 sins 的补丁能实现这些功能吗
 
