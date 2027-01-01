@@ -5,6 +5,7 @@
 //! It is known by its name, which its builds have in them, whatever the file is called, and by
 //! having no exports, as it does all it does when it is loaded.
 
+use sins_plugin::launch::Launch;
 use sins_plugin::Registrar;
 
 /// What every build of it has in it, in any case of letters: in what it says, and where it was
@@ -29,12 +30,10 @@ pub fn register(reg: &mut Registrar<'_>) {
             // It is a mod for CHUNITHM NEW: with any other game it stays out, as the plugin of that
             // game is not there.
             reg.name(format!("duolinguo.{}", file.stem())).uses("launch").uses("chusan");
-            let path = file.path().to_string_lossy().into_owned();
+            let path = file.path().to_path_buf();
             reg.on_init(move |ctx| {
-                let state = ctx.service("launch")?.state("game_dlls")?;
-                state.set(path.as_bytes());
-                ctx.on_stop(move || drop(state));
-                ctx.log(format!("{path} goes into the game"));
+                ctx.service_as::<Launch>()?.set_game_dlls(&[&path])?;
+                ctx.log(format!("{} goes into the game", path.display()));
                 Ok(())
             });
             true

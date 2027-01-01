@@ -29,7 +29,7 @@ windows-sys.workspace = true
 winhook.workspace = true
 bus.workspace = true
 plugins.workspace = true
+sins-plugin.workspace = true
 
 [dev-dependencies]
-sins-plugin.workspace = true
 sins-sega.workspace = true

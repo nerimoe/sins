@@ -9,9 +9,9 @@
 
 use std::path::{Path, PathBuf};
 
-use sins_plugin::launch::Launch;
+use sins_plugin::launch::{extract, Launch};
 use sins_plugin::sins::Sins;
-use sins_plugin::{config, Ctx, Error, Plugin, Result};
+use sins_plugin::{config, Ctx, Plugin, Result};
 
 config! {
     #[name(en = "BepInEx", zh = "BepInEx", ja = "BepInEx")]
@@ -84,10 +84,7 @@ impl Plugin for BepInEx {
             // It still works for most.
             Err(e) => ctx.log(format!("{} stays there: {e}", home.join(DOORSTOP).display())),
         }
-        let dll = winhook::dll::extract("sins_bepinex", DLL).map_err(Error)?;
-        let dlls = launch.state("game_dlls")?;
-        dlls.set(dll.to_string_lossy().as_bytes());
-        ctx.on_stop(move || drop(dlls));
+        launch.set_game_dlls(&[extract("sins_bepinex", DLL)?])?;
         Ok(Self)
     }
 }

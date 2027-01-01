@@ -23,6 +23,7 @@
 //!                  name_len: u16 LE, name UTF-8
 //!                  doc_len: u16 LE, doc UTF-8
 //! ..      1      group_text_count: u8, followed by group_text_count entries (same layout)
+//! ..      1      key_len: u8, 1 and how long the key is, which follows in UTF-8; 0 or the end for none
 //! ```
 
 pub use crate::settings::{Level, Text};
@@ -78,6 +79,8 @@ pub struct Control {
     pub order: u16,
     pub texts: Vec<Text>,
     pub group_texts: Vec<Text>,
+    /// See [`Control::key`].
+    pub key: Option<String>,
 }
 
 impl Control {
@@ -89,6 +92,7 @@ impl Control {
             order: 0,
             texts: Vec::new(),
             group_texts: Vec::new(),
+            key: None,
         }
     }
 
@@ -160,6 +164,15 @@ impl Control {
         self
     }
 
+    /// What of the keyboard it has unless the user says another, as `[keyboard]` has it: `F9`,
+    /// `Numpad8`, or `Mouse` for an axis. With `""` it has none, and the user is told that it can
+    /// have one. Nothing is said of a control that does not say this, such as a pin of a board
+    /// that another control stands for, and the user can give it a key all the same.
+    pub fn key(mut self, key: &str) -> Self {
+        self.key = Some(key.into());
+        self
+    }
+
     /// Best matching `(name, doc)` for `lang`, falling back to `"en"` then the first text.
     pub fn pick_text(&self, lang: &str) -> Option<&Text> {
         pick_from(&self.texts, lang)
@@ -189,6 +202,11 @@ impl Control {
 
         encode_texts(&mut out, &self.texts);
         encode_texts(&mut out, &self.group_texts);
+        let key = self.key.as_ref().filter(|key| key.len() < u8::MAX as usize);
+        if let Some(key) = key {
+            out.push(key.len() as u8 + 1);
+            out.extend_from_slice(key.as_bytes());
+        }
         out
     }
 
@@ -218,8 +236,15 @@ impl Control {
         let group = std::str::from_utf8(group_b).ok()?.to_string();
 
         let (texts, rest) = decode_texts(rest)?;
-        let (group_texts, _) = decode_texts(rest)?;
-        Some(Self { kind, level, group, order, texts, group_texts })
+        let (group_texts, rest) = decode_texts(rest)?;
+        let key = match rest.split_first() {
+            None | Some((0, _)) => None,
+            Some((&len, rest)) => {
+                let key = rest.get(..len as usize - 1)?;
+                Some(std::str::from_utf8(key).ok()?.to_string())
+            }
+        };
+        Some(Self { kind, level, group, order, texts, group_texts, key })
     }
 }
 
@@ -294,6 +319,7 @@ mod tests {
             .group("ir")
             .group_text("en", "AIR Sensors")
             .group_text("zh", "红外感应")
+            .key("4")
             .text("en", "AIR 1", "");
         let mut bytes = with_group_texts.encode();
         assert_eq!(&bytes[..5], b"SINS\x01");
@@ -301,6 +327,11 @@ mod tests {
         // What a later one says more is after it.
         bytes.extend([7, 7, 7]);
         assert_eq!(Control::decode(&bytes), Some(with_group_texts));
+
+        // None is not the same as one that the user may choose.
+        let none = Control::button().key("");
+        assert_eq!(Control::decode(&none.encode()), Some(none));
+        assert_eq!(Control::decode(&Control::button().encode()).unwrap().key, None);
 
         // What the game sets is described the same way, and told from what plugins set.
         let lamp = Control::lamp().group("lights").text("en", "Camera ring light", "");

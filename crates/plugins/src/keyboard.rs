@@ -7,8 +7,9 @@
 //!   `mai2.p1_button1 = "W"`, `io4.switch.0.2 = "Space"`, `chuni.slider.1.up = "S"`,
 //!   `nfc.scan = "Enter"` (TOML `[keyboard.mai2]\np1_button1 = "W"` flattens identically).
 //!
-//! Default presets cover all built-in game services (`mai2`, `mu3`, `chusan`, `chuni`) and
-//! `nfc.scan`. Hardware services (`io4`, `slider`) never get default bindings.
+//! Which key a control has unless the user says another is for the control to say
+//! ([`Control::key`](sins_plugin::control::Control::key)), whichever plugin it is of: no game is known here.
+//! The user is told of each control that says so, with its key, in the config.
 //!
 //! Input is raw input (`WM_INPUT`, of the keyboard, and of the mouse while a `Mouse` axis is
 //! bound), which Windows sends to a window of a thread of its own whatever is in the foreground:
@@ -38,8 +39,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 
 use sins_plugin::abi::VALUE_STR;
-use sins_plugin::control::ControlKind;
-use sins_plugin::graph::{resolve, MemberInfo, MemberKind};
+use sins_plugin::control::{Control, ControlKind};
+use sins_plugin::graph::{known_as, resolve, MemberInfo, MemberKind};
 use sins_plugin::plugin::register;
 use sins_plugin::settings::{Config, Setting, Settings};
 use sins_plugin::web::{Http, Page, Place, WebUi};
@@ -53,87 +54,6 @@ pub const ALL: [fn(&mut Registrar<'_>); 1] = [register::<Keyboard>];
 const PRESSURE: u8 = 128;
 /// Delay after the last topology/config change before warning about unmatched user bindings.
 const UNMATCHED_SETTLE_DELAY: Duration = Duration::from_millis(250);
-/// Built-in default bindings keyed by full `<service>.<member>` control ID.
-const PRESETS: &[(&str, &str)] = &[
-    // What every cabinet has.
-    ("cabinet.test", "F1"),
-    ("cabinet.service", "F2"),
-    ("cabinet.coin", "F3"),
-    ("nfc.scan", "Enter"),
-    // maimai DX (`mai2`)
-    ("mai2.p1_button1", "W"),
-    ("mai2.p1_button2", "E"),
-    ("mai2.p1_button3", "D"),
-    ("mai2.p1_button4", "C"),
-    ("mai2.p1_button5", "X"),
-    ("mai2.p1_button6", "Z"),
-    ("mai2.p1_button7", "A"),
-    ("mai2.p1_button8", "Q"),
-    ("mai2.p1_select", "3"),
-    ("mai2.p2_button1", "Numpad8"),
-    ("mai2.p2_button2", "Numpad9"),
-    ("mai2.p2_button3", "Numpad6"),
-    ("mai2.p2_button4", "Numpad3"),
-    ("mai2.p2_button5", "Numpad2"),
-    ("mai2.p2_button6", "Numpad1"),
-    ("mai2.p2_button7", "Numpad4"),
-    ("mai2.p2_button8", "Numpad7"),
-    ("mai2.p2_select", "NumpadMultiply"),
-    // O.N.G.E.K.I. (`mu3`)
-    ("mu3.left1", "A"),
-    ("mu3.left2", "S"),
-    ("mu3.left3", "D"),
-    ("mu3.right1", "J"),
-    ("mu3.right2", "K"),
-    ("mu3.right3", "L"),
-    ("mu3.left_side", "Q"),
-    ("mu3.right_side", "E"),
-    ("mu3.left_menu", "U"),
-    ("mu3.right_menu", "O"),
-    ("mu3.lever", "Mouse"),
-    // CHUNITHM NEW+ (`chusan`)
-    ("chuni.ir1", "4"),
-    ("chuni.ir2", "5"),
-    ("chuni.ir3", "6"),
-    ("chuni.ir4", "7"),
-    ("chuni.ir5", "8"),
-    ("chuni.ir6", "9"),
-    // As segatools has them: a key for two columns of the slider, both cells of each.
-    ("chuni.slider.1.up", "S"),
-    ("chuni.slider.1.down", "S"),
-    ("chuni.slider.2.up", "S"),
-    ("chuni.slider.2.down", "S"),
-    ("chuni.slider.3.up", "D"),
-    ("chuni.slider.3.down", "D"),
-    ("chuni.slider.4.up", "D"),
-    ("chuni.slider.4.down", "D"),
-    ("chuni.slider.5.up", "F"),
-    ("chuni.slider.5.down", "F"),
-    ("chuni.slider.6.up", "F"),
-    ("chuni.slider.6.down", "F"),
-    ("chuni.slider.7.up", "G"),
-    ("chuni.slider.7.down", "G"),
-    ("chuni.slider.8.up", "G"),
-    ("chuni.slider.8.down", "G"),
-    ("chuni.slider.9.up", "H"),
-    ("chuni.slider.9.down", "H"),
-    ("chuni.slider.10.up", "H"),
-    ("chuni.slider.10.down", "H"),
-    ("chuni.slider.11.up", "J"),
-    ("chuni.slider.11.down", "J"),
-    ("chuni.slider.12.up", "J"),
-    ("chuni.slider.12.down", "J"),
-    ("chuni.slider.13.up", "K"),
-    ("chuni.slider.13.down", "K"),
-    ("chuni.slider.14.up", "K"),
-    ("chuni.slider.14.down", "K"),
-    ("chuni.slider.15.up", "L"),
-    ("chuni.slider.15.down", "L"),
-    ("chuni.slider.16.up", "L"),
-    ("chuni.slider.16.down", "L"),
-    // Legacy CHUNITHM (`chuni`)
-];
-
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum BindingValue {
     Key(Key),
@@ -155,15 +75,10 @@ impl BindingValue {
 }
 
 #[derive(Clone)]
-struct DesiredBinding {
-    value: BindingValue,
-    user_configured: bool,
-}
-
-#[derive(Clone)]
 struct KeyboardConfig {
     enable: bool,
-    bindings: BTreeMap<String, DesiredBinding>,
+    /// What the user has set, by the ID of the control.
+    bindings: BTreeMap<String, BindingValue>,
     invalid: Vec<(String, String)>,
 }
 
@@ -198,15 +113,7 @@ impl Config for KeyboardConfig {
 
     fn read(settings: &Settings) -> Self {
         let enable = settings.get("enable").unwrap_or(true);
-        let mut bindings: BTreeMap<String, DesiredBinding> = PRESETS
-            .iter()
-            .filter_map(|&(id, val)| {
-                Some((
-                    id.to_string(),
-                    DesiredBinding { value: BindingValue::parse(val)?, user_configured: false },
-                ))
-            })
-            .collect();
+        let mut bindings = BTreeMap::new();
         let mut invalid = Vec::new();
         for raw_key in settings.keys() {
             if raw_key == "enable" {
@@ -217,9 +124,7 @@ impl Config for KeyboardConfig {
             };
             let key = raw_key.replace('"', "");
             match BindingValue::parse(&val) {
-                Some(parsed) => {
-                    bindings.insert(key, DesiredBinding { value: parsed, user_configured: true });
-                }
+                Some(parsed) => _ = bindings.insert(key, parsed),
                 None => invalid.push((key, val)),
             }
         }
@@ -303,8 +208,8 @@ struct Coordinator {
     /// Keyed by `(full_id, label)` so unchanged connections keep their exact bus handle.
     bound: Mutex<Bound>,
     rebuild_lock: Mutex<()>,
-    /// The presets that the user has been told of, see [`Self::describe_presets`].
-    described: Mutex<Vec<&'static str>>,
+    /// The controls that the user has been told of, with their keys, see [`Self::describe`].
+    described: Mutex<Vec<(String, String)>>,
     unmatched_user_ids: Mutex<Vec<String>>,
     warned_unmatched: Mutex<BTreeSet<String>>,
     snapshot: RwLock<Arc<Snapshot>>,
@@ -432,24 +337,23 @@ impl Coordinator {
         }
     }
 
-    /// Tells the user, in the config, of the preset key of each control that is there now, under
-    /// the name that the control has: a game has its keys in the config, and not those of others.
-    fn describe_presets(&self, members: &[MemberInfo]) {
-        let mut ids = Vec::new();
-        let mut settings = Vec::new();
-        for &(id, key) in PRESETS {
-            let control = resolve(id, members).and_then(MemberInfo::control);
-            let Some(control) = control else { continue };
-            let mut setting = Setting::new(id, Some(key.to_string()));
+    /// Tells the user, in the config, of each control that says something of its key, under the
+    /// name that the control has: a game has its keys in the config, and not those of others.
+    fn describe(&self, controls: &[(String, &MemberInfo, Control)]) {
+        let (mut told, mut settings) = (Vec::new(), Vec::new());
+        for (id, _, control) in controls {
+            let Some(key) = &control.key else { continue };
+            let mut setting = Setting::new(id.as_str(), Some(key.clone()));
             for text in &control.texts {
                 setting = setting.text(&text.lang, &text.name, &text.doc);
             }
-            ids.push(id);
+            setting.about.level = control.level;
+            told.push((id.clone(), key.clone()));
             settings.push(setting);
         }
         let mut described = self.described.lock().unwrap();
-        if *described != ids && self.ctx.describe_settings(&settings).is_ok() {
-            *described = ids;
+        if *described != told && self.ctx.describe_settings(&settings).is_ok() {
+            *described = told;
         }
     }
 
@@ -471,33 +375,43 @@ impl Coordinator {
 
         let graph = self.ctx.graph();
         let members = graph.members(None);
-        self.describe_presets(&members);
+        let controls = controls(&members);
+        self.describe(&controls);
 
         struct Resolved<'a> {
-            id: &'a str,
+            id: String,
             member: &'a MemberInfo,
-            value: &'a BindingValue,
+            value: BindingValue,
             user_configured: bool,
         }
 
         let mut resolved = Vec::new();
         let mut unmatched_user_ids = Vec::new();
-        let mut unbindable = Vec::new();
+        let mut complaints = Vec::new();
 
-        for (id, desired) in &config.bindings {
-            if desired.value == BindingValue::Disabled {
-                continue;
+        let mut by_user = Vec::new();
+        for (id, value) in &config.bindings {
+            let member = resolve(id, &members);
+            by_user.extend(member);
+            match member {
+                _ if *value == BindingValue::Disabled => {}
+                Some(member) => {
+                    let (id, value) = (id.clone(), value.clone());
+                    resolved.push(Resolved { id, member, value, user_configured: true });
+                }
+                None => unmatched_user_ids.push(id.clone()),
             }
-            let matched = resolve(id, &members);
-            match matched {
-                Some(member) => resolved.push(Resolved {
-                    id,
-                    member,
-                    value: &desired.value,
-                    user_configured: desired.user_configured,
-                }),
-                None if desired.user_configured => unmatched_user_ids.push(id.clone()),
-                None => {}
+        }
+        for (id, member, control) in controls {
+            let Some(key) = control.key.filter(|_| !by_user.contains(&member)) else { continue };
+            match BindingValue::parse(&key) {
+                Some(BindingValue::Disabled) => {}
+                Some(value) => {
+                    resolved.push(Resolved { id, member, value, user_configured: false })
+                }
+                None => {
+                    complaints.push((id.clone(), format!("there is no key '{key}' for '{id}'")))
+                }
             }
         }
 
@@ -522,13 +436,15 @@ impl Coordinator {
             let Some(&(svc_gen, iface)) = live_snapshot.get(&item.member.service) else {
                 continue;
             };
-            let Some((kind, label)) = binding_kind(item.member, item.value) else {
+            let Some((kind, label)) = binding_kind(item.member, &item.value) else {
                 if item.user_configured {
-                    unbindable.push(item.id.to_string());
+                    let id = item.id.clone();
+                    complaints
+                        .push((id, format!("'{}' is not a control that takes this key", item.id)));
                 }
                 continue;
             };
-            let map_key = (item.id.to_string(), label.clone());
+            let map_key = (item.id.clone(), label.clone());
             next_keys.insert(map_key.clone());
 
             let keep = bound.get(&map_key).is_some_and(|(existing_gen, existing_kind, _)| {
@@ -538,7 +454,7 @@ impl Coordinator {
                 continue;
             }
 
-            let handle = match (kind, item.value) {
+            let handle = match (kind, &item.value) {
                 (BoundKind::Button(down_byte), BindingValue::Key(key)) => {
                     match iface.state_as(&item.member.name, &label) {
                         Ok(state) => Some(BoundHandle::Button { key: *key, state, down_byte }),
@@ -574,9 +490,9 @@ impl Coordinator {
 
         {
             let mut warned = self.warned_unmatched.lock().unwrap();
-            for id in unbindable {
-                if warned.insert(id.clone()) {
-                    self.ctx.log(format!("'{id}' is not a control that takes this key"));
+            for (id, why) in complaints {
+                if warned.insert(id) {
+                    self.ctx.log(why);
                 }
             }
         }
@@ -613,6 +529,21 @@ impl Coordinator {
             }
         }
     }
+}
+
+/// All controls of `members` by ID, those of a service together and in their order.
+fn controls(members: &[MemberInfo]) -> Vec<(String, &MemberInfo, Control)> {
+    let mut services: Vec<&str> = members.iter().map(|member| known_as(&member.service)).collect();
+    services.dedup();
+    let mut all: Vec<_> = members
+        .iter()
+        .filter_map(|member| Some((member.id(), member, member.control()?)))
+        .collect();
+    all.sort_by_cached_key(|(id, member, control)| {
+        let service = known_as(&member.service);
+        (services.iter().position(|other| *other == service), control.order, id.clone())
+    });
+    all
 }
 
 /// How a key or the mouse works a control. Only described controls are bound, and only in a way
@@ -1118,7 +1049,7 @@ mod tests {
     }
 
     #[test]
-    fn presets_match_declared_controls_and_do_not_collide_within_a_game() {
+    fn the_controls_of_the_games_have_keys_that_do_not_collide_within_one() {
         let bus: &'static bus::Bus = Box::leak(Box::default());
         let doc = Arc::new(TomlDoc::default());
         let context: &'static Context = Box::leak(Box::new(Context::new(bus, doc)));
@@ -1283,14 +1214,14 @@ mod tests {
             ControlKind::Pressure => control.group.clone(),
             _ => id.to_string(),
         };
-        for &(id, raw_val) in PRESETS {
-            assert!(!id.starts_with("io4.") && !id.starts_with("slider."), "raw preset: {id}");
-            let member = resolve(id, &members)
-                .unwrap_or_else(|| panic!("preset '{id}' not declared by any service"));
-            let ctrl = member.control().unwrap_or_else(|| panic!("preset '{id}' has no Control"));
-            assert_eq!(ctrl.level, Level::Normal, "preset '{id}' must be Normal");
+        let mut of: BTreeMap<&str, BTreeSet<String>> = BTreeMap::new();
+        for (id, member, ctrl) in &controls(&members) {
+            let Some(raw_val) = &ctrl.key else { continue };
+            assert!(!id.starts_with("io4.") && !id.starts_with("slider."), "a raw one: {id}");
+            assert_eq!(ctrl.level, Level::Normal, "'{id}' must be Normal");
+            of.entry(known_as(&member.service)).or_default().insert(id.clone());
 
-            let val = BindingValue::parse(raw_val).expect("preset value parses");
+            let val = BindingValue::parse(raw_val).expect("a key");
             match (ctrl.kind, val) {
                 (ControlKind::Axis, BindingValue::Mouse) => {}
                 (ControlKind::Button | ControlKind::Pressure, BindingValue::Key(k)) => {
@@ -1299,14 +1230,17 @@ mod tests {
                     let game = sins_plugin::graph::known_as(&member.service).to_string();
                     let keys = per_service_keys.entry(game).or_default();
                     assert!(
-                        keys.iter().all(|(key, of)| *key != k.0 || *of == among(id, &ctrl)),
+                        keys.iter().all(|(key, of)| *key != k.0 || *of == among(id, ctrl)),
                         "key collision on {id} ({raw_val})"
                     );
-                    keys.insert((k.0, among(id, &ctrl)));
+                    keys.insert((k.0, among(id, ctrl)));
                 }
-                other => panic!("mismatch on preset '{id}': {other:?}"),
+                other => panic!("mismatch on '{id}': {other:?}"),
             }
         }
+        let want = [("cabinet", 3), ("chuni", 6 + 32), ("mai2", 18), ("mu3", 11)];
+        let count: Vec<_> = of.iter().map(|(service, ids)| (*service, ids.len())).collect();
+        assert_eq!(count, want);
         context.instances.stop_all(context);
         let _ = std::fs::remove_dir_all(&folder);
     }
@@ -1401,13 +1335,13 @@ mod tests {
                     "test",
                     io4.target("switch.0.9"),
                     RefTransform::Identity,
-                    sins_plugin::control::Control::button(),
+                    sins_plugin::control::Control::button().key("F1"),
                 )?;
                 exp.control(
                     "coin",
                     io4.target("coin"),
                     RefTransform::Identity,
-                    sins_plugin::control::Control::button(),
+                    sins_plugin::control::Control::button().key("F3"),
                 )?;
                 Ok(())
             });
@@ -1596,7 +1530,7 @@ mod tests {
                     "coin",
                     io4.target("coin"),
                     RefTransform::Identity,
-                    sins_plugin::control::Control::button(),
+                    sins_plugin::control::Control::button().key("F3"),
                 )?;
                 Ok(())
             });

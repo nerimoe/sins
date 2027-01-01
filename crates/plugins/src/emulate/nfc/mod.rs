@@ -448,6 +448,7 @@ impl Emulator for NfcReader {
                 .group("card")
                 .group_texts(&[("en", "Card Reader"), ("zh", "读卡器"), ("ja", "カードリーダー")])
                 .order(0)
+                .key("Enter")
                 .text("en", "Scan card", "While held, the card is on the reader.")
                 .text("zh", "刷卡", "按住时，卡片视为放在读卡器上。")
                 .text(

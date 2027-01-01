@@ -170,7 +170,8 @@ mod tests {
             .order(3)
             .text("en", "Lever", "Cabinet lever")
             .text("zh", "摇杆", "")
-            .group_text("en", "Player 1");
+            .group_text("en", "Player 1")
+            .key("Mouse");
         let command = CommandRecord {
             opcode: 0x42,
             unit: 1,

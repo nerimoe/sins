@@ -37,7 +37,8 @@
 //! - `State`: `functions` (`MergeMode::Keyed`), what functions of DLLs answer games, see
 //!   `Sins::set_functions`. The same goes for them
 //! - `State`: `sins.settings.declared`, what running plugins say about their settings: a TOML array
-//!   of `[key, default, comment]` for settings and `[table, comment]` for sections (`MergeMode::Latest`)
+//!   of `[key, [default], comment]` for settings, or `[key, [], comment]` for those without a default,
+//!   and `[table, comment]` for sections (`MergeMode::Latest`)
 //! - `State`: `sins.settings.unused`, the keys of the config that nothing uses, and
 //!   `sins.settings.dropped`, those that are to be removed from it, one per line: set before
 //!   `sins.settings.declared`, for whoever writes the config
@@ -267,9 +268,9 @@ impl CoreBridge {
         let state = self.handles.lock().unwrap().as_ref().map(|h| h.settings_declared.clone());
         let Some(state) = state else { return };
         let items = declared.iter().map(|item| match item {
-            Declared::Setting { key, value, comment } => TomlValue::Array(vec![
+            Declared::Setting { key, default, comment } => TomlValue::Array(vec![
                 TomlValue::Str(key.clone()),
-                value.clone(),
+                TomlValue::Array(default.iter().cloned().collect()),
                 TomlValue::Str(comment.clone()),
             ]),
             Declared::Section { table, comment } => TomlValue::Array(vec![

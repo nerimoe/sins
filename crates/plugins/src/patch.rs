@@ -27,6 +27,25 @@
 //!   such as `6ad0af0b`. That is the same in every copy of a build, however it was unpacked, which
 //!   the entry point is not.
 //!
+//! A patch may have a number for the user to choose, such as the seconds of a timer. `min` and `max`
+//! of the patch say from where to where, and `##` in `replace` where it goes: a byte of it each,
+//! the lowest first, all of one number next to each other. What `find` has there may be anything.
+//!
+//! ```toml
+//! [[patch]]
+//! id = "map_seconds"
+//! name = "Time to choose a map"
+//! min = 1
+//! max = 127
+//!
+//! [[patch.change]]
+//! find    = "6A 0A 6A ?? 8B CF E8"
+//! replace = "?? ?? ?? ##"
+//! ```
+//!
+//! Such a patch is made once the number is another than the file of the game has, and all else that
+//! it changes is changed then, too.
+//!
 //! A patch is made as a whole or not at all. Patches of one id are one patch, in several ways:
 //! the first that fits counts. One with a key that is not known here is left out, and the others
 //! count: it may be for a newer sins, and mean something else without that key.
@@ -43,7 +62,7 @@
 //! The programs are those that sins starts itself: with `launch` turned off, there are none to
 //! patch, and the DLLs of a game are none.
 //!
-//! Each patch is a setting of `[patch.set]`, on or off, and without the user saying anything it
+//! Each patch is a setting of `[patch.set]`, on or off or its number, and without the user saying anything it
 //! is as the file of the game has it: a patch that the file comes with stays, and can be turned
 //! off as well. A patch that does not fit is not offered, and the log says why. A program that is
 //! packed comes here as what it unpacks to (`crackproof.rs`).
@@ -60,7 +79,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Arc, Mutex};
 
 use sins_plugin::launch::{Launch, Program};
-use sins_plugin::settings::{Setting, Table};
+use sins_plugin::settings::{Raw, Setting, Table};
 use sins_plugin::sins::Sins;
 use sins_plugin::web::{Http, Page, Response, WebUi};
 use sins_plugin::{config, text, Ctx, MergeMode, Plugin, Result, State, Update, When};
@@ -75,6 +94,8 @@ const ONLINE: &str = "online";
 /// The patch files that sins itself points to.
 const PATCHES: &str = "https://raw.githubusercontent.com/nerimoe/sins-patches/main";
 const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
+/// Of a number in the code of a game.
+const MAX_DIGITS: usize = 4;
 
 /// What went as it should, or why it did not.
 type Said<T> = std::result::Result<T, String>;
@@ -94,13 +115,13 @@ config! {
             ja = "サーバー上のパッチファイルのフォルダーのアドレス。複数指定でき、いずれも https:// のアドレスに限ります。sins は起動のたびに、ゲームの各プログラムのパッチファイルをすべてのアドレスから取得し、適用できるパッチを以下に並べます。同じパッチが複数ある場合は先のものを使い、sins\\patches にあるファイルはどのアドレスよりも優先されます。空のリストなら、それらのファイルだけを使います。",
         )]
         url: Vec<String> = [PATCHES],
-        #[name(en = "Patches", zh = "各补丁的开关", ja = "各パッチの設定")]
+        #[name(en = "Patches", zh = "各补丁的设置", ja = "各パッチの設定")]
         #[doc(
-            en = "Each patch of the patch files, on or off. A patch that is not set here stays as the file of the game has it. Takes effect when the game starts again.",
-            zh = "补丁文件中各补丁的开关。未在此设置的补丁保持游戏文件中的原状。重新启动游戏后生效。",
-            ja = "パッチファイルの各パッチのオン・オフ。ここで設定しないパッチは、ゲームのファイルのままです。ゲームの再起動後に反映されます。",
+            en = "Each patch of the patch files: on or off, or the number that it is to have. A patch that is not set here stays as the file of the game has it. Takes effect when the game starts again.",
+            zh = "补丁文件中的各个补丁：开关，或补丁使用的数值。未在此设置的补丁保持游戏文件中的原状。重新启动游戏后生效。",
+            ja = "パッチファイルの各パッチのオン・オフ、またはパッチに使う数値。ここで設定しないパッチは、ゲームのファイルのままです。ゲームの再起動後に反映されます。",
         )]
-        set: Table<bool>,
+        set: Table<Raw>,
     }
 }
 
@@ -211,16 +232,36 @@ struct Change {
     /// What is there without the patch and with it, of one length.
     off: Pattern,
     on: Pattern,
+    /// Which of the bytes are the number of the patch: without it, `on` says nothing of them.
+    number: Range<usize>,
     count: usize,
     at: Option<u32>,
+}
+
+/// Where a number goes: its first byte, and how many it has.
+type Digits = (u32, usize);
+
+/// Which bytes of `text`, which is in hex, are `##`, and `text` with `??` there.
+fn number_in(text: &str) -> Said<(Range<usize>, String)> {
+    let digits: String = text.chars().filter(|c| !c.is_whitespace()).collect();
+    let Some(first) = digits.find('#') else { return Ok((0..0, digits)) };
+    let len = digits[first..].bytes().take_while(|c| *c == b'#').count();
+    let rest = digits.replacen(&"#".repeat(len), &"?".repeat(len), 1);
+    if first % 2 != 0 || len % 2 != 0 || rest.contains('#') {
+        return Err("the '##' of a number are whole bytes next to each other".to_string());
+    }
+    if len / 2 > MAX_DIGITS {
+        return Err(format!("a number has at most {MAX_DIGITS} bytes"));
+    }
+    Ok((first / 2..(first + len) / 2, rest))
 }
 
 impl Change {
     fn of(table: &toml::Table, build: Option<u32>) -> Said<Self> {
         known_keys(table, &["find", "replace", "count", "at"])?;
-        let bytes = |key: &str| {
-            let text = text_of(table, key)?.ok_or(format!("a change has no '{key}'"))?;
-            pattern(text).ok_or(format!("'{key}' is not in hex: {text}"))
+        let text = |key: &str| text_of(table, key)?.ok_or(format!("a change has no '{key}'"));
+        let bytes = |key: &str, hex: &str| {
+            pattern(hex).ok_or(format!("'{key}' is not in hex: {}", hex.trim()))
         };
         let number = |key: &str| match table.get(key) {
             None => Ok(None),
@@ -230,16 +271,19 @@ impl Change {
                 .map(Some)
                 .ok_or(format!("'{key}' is no such number")),
         };
-        let (off, instead) = (bytes("find")?, bytes("replace")?);
+        let (mut off, (number_at, instead)) =
+            (bytes("find", text("find")?)?, number_in(text("replace")?)?);
+        let instead = bytes("replace", &instead)?;
         let (at, count) = (number("at")?, number("count")?);
         if instead.len() > off.len() {
             return Err("'replace' is longer than 'find'".to_string());
         }
+        off[number_at.clone()].fill(None);
         let mut on = off.clone();
         for (byte, instead) in on.iter_mut().zip(instead) {
             *byte = instead.or(*byte);
         }
-        if off == on {
+        if off == on && number_at.is_empty() {
             return Err("'replace' changes nothing".to_string());
         }
         if at.is_some() && build.is_none() {
@@ -254,14 +298,17 @@ impl Change {
         if at.is_none() && (longest(&off).is_empty() || longest(&on).is_empty()) {
             return Err("'find' is any bytes".to_string());
         }
-        Ok(Self { off, on, count: count.unwrap_or(1) as usize, at })
+        Ok(Self { off, on, number: number_at, count: count.unwrap_or(1) as usize, at })
     }
 
     /// Where `image` has this, whether that has the patch or not: only the bytes that the patch
-    /// changes, each part of them that is in one piece.
-    fn spots(&self, image: &Image) -> Said<Vec<Spot>> {
-        let mut spots = Vec::new();
+    /// changes, each part of them that is in one piece. And where its number is.
+    fn spots(&self, image: &Image) -> Said<(Vec<Spot>, Vec<Digits>)> {
+        let (mut spots, mut numbers) = (Vec::new(), Vec::new());
         for first in self.places(image)? {
+            if !self.number.is_empty() {
+                numbers.push((first + self.number.start as u32, self.number.len()));
+            }
             let has = image.at(first, self.off.len()).ok_or(format!("{first:x} is not there"))?;
             let mut last: Option<Spot> = None;
             for (n, ((off, on), has)) in self.off.iter().zip(&self.on).zip(has).enumerate() {
@@ -282,7 +329,7 @@ impl Change {
             }
             spots.extend(last);
         }
-        Ok(spots)
+        Ok((spots, numbers))
     }
 
     fn places(&self, image: &Image) -> Said<Vec<u32>> {
@@ -333,19 +380,26 @@ struct Definition {
     /// Empty if the file does not say.
     name: String,
     about: String,
+    /// From where to where its number may be, if it has one.
+    range: Option<(i64, i64)>,
     build: Option<u32>,
     changes: Vec<Change>,
 }
 
 impl Definition {
-    fn of(id: &str, table: &toml::Table) -> Said<Self> {
-        known_keys(table, &["id", "name", "about", "build", "change"])?;
+    /// `first` is the one before it with the same id, if there is one: another way to do a patch
+    /// need not say again what it is.
+    fn of(id: &str, table: &toml::Table, first: Option<&Self>) -> Said<Self> {
+        known_keys(table, &["id", "name", "about", "min", "max", "build", "change"])?;
         // It is a key of the config.
         let plain = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_';
         if id.is_empty() || !id.bytes().all(plain) {
             return Err("an 'id' is of a to z, 0 to 9 and '_'".to_string());
         }
-        let text = |key: &str| Ok::<_, String>(text_of(table, key)?.unwrap_or_default().trim());
+        let text = |key: &str, first: Option<&String>| {
+            let own = text_of(table, key)?.map(str::trim).filter(|text| !text.is_empty());
+            Ok::<_, String>(own.or(first.map(|text| &text[..])).unwrap_or_default().to_string())
+        };
         let build = text_of(table, "build")?
             .map(|build| u32::from_str_radix(build, 16).map_err(|_| format!("no build: {build}")))
             .transpose()?;
@@ -354,9 +408,28 @@ impl Definition {
         let change = |change: &toml::Value| {
             Change::of(change.as_table().ok_or("a change is no table")?, build)
         };
-        let changes = changes.iter().map(change).collect::<Said<_>>()?;
-        let (name, about) = (text("name")?.to_string(), text("about")?.to_string());
-        Ok(Self { id: id.to_string(), name, about, build, changes })
+        let changes = changes.iter().map(change).collect::<Said<Vec<_>>>()?;
+        let limit = |key: &str| {
+            let limit = table.get(key).map(|value| value.as_integer().filter(|n| *n >= 0));
+            limit.map(|limit| limit.ok_or(format!("'{key}' is no such number"))).transpose()
+        };
+        let range = match (limit("min")?, limit("max")?) {
+            (Some(min), Some(max)) if min < max => Some((min, max)),
+            (None, None) => first.and_then(|first| first.range),
+            _ => return Err("a number has a 'min' and a 'max' above it".to_string()),
+        };
+        let digits = changes.iter().map(|c| c.number.len()).filter(|len| *len > 0).min();
+        match (range, digits) {
+            (None, Some(_)) => return Err("its number has no 'min' and no 'max'".to_string()),
+            (Some(_), None) => return Err("nothing in it is the number, which is ##".to_string()),
+            (Some((_, max)), Some(len)) if max >> (8 * len) != 0 => {
+                return Err(format!("{max} does not fit into {len} bytes"));
+            }
+            _ => {}
+        }
+        let name = text("name", first.map(|first| &first.name))?;
+        let about = text("about", first.map(|first| &first.about))?;
+        Ok(Self { id: id.to_string(), name, about, range, build, changes })
     }
 }
 
@@ -379,20 +452,9 @@ fn definitions(text: &str) -> Said<(Vec<Definition>, Vec<String>)> {
     for (n, patch) in list.iter().enumerate() {
         let table = patch.as_table().ok_or("a patch is no table")?;
         let id = table.get("id").and_then(toml::Value::as_str).unwrap_or_default();
-        match Definition::of(id, table) {
-            Ok(mut patch) => {
-                // Another way to do a patch need not say again what it is.
-                if let Some(first) = taken.iter().find(|first| first.id == patch.id) {
-                    for (own, first) in
-                        [(&mut patch.name, &first.name), (&mut patch.about, &first.about)]
-                    {
-                        if own.is_empty() {
-                            own.clone_from(first);
-                        }
-                    }
-                }
-                taken.push(patch);
-            }
+        let first = taken.iter().find(|first| first.id == id);
+        match Definition::of(id, table, first) {
+            Ok(patch) => taken.push(patch),
             Err(why) if id.is_empty() => left.push(format!("patch {}: {why}", n + 1)),
             Err(why) => left.push(format!("'{id}': {why}")),
         }
@@ -424,7 +486,35 @@ fn on_disk(spots: &[Spot], image: &Image) -> Said<bool> {
         }
         found = Some(on);
     }
-    found.ok_or_else(|| "it has no places".to_string())
+    // A patch may be nothing but its number.
+    Ok(found.unwrap_or(true))
+}
+
+/// The number of a patch in the program, and where it is.
+#[derive(Debug)]
+struct Number {
+    /// As the file of the game has it.
+    on_disk: i64,
+    range: (i64, i64),
+    at: Vec<Digits>,
+}
+
+impl Number {
+    /// `None` without any. `Err` if it is not the same everywhere.
+    fn of(at: Vec<Digits>, range: (i64, i64), image: &Image) -> Said<Self> {
+        let mut on_disk = None;
+        for (at, len) in &at {
+            let mut bytes = [0; 8];
+            let has = image.at(*at, *len).ok_or(format!("{at:x} is not in the file"))?;
+            bytes[..*len].copy_from_slice(has);
+            let here = i64::from_le_bytes(bytes);
+            if on_disk.is_some_and(|before| before != here) {
+                return Err(format!("its number is {here} at {at:x}, and another elsewhere"));
+            }
+            on_disk = Some(here);
+        }
+        Ok(Self { on_disk: on_disk.ok_or("its number is nowhere")?, range, at })
+    }
 }
 
 /// The name of a program as the keys of the config have it: lower case letters, digits and `_`.
@@ -445,28 +535,52 @@ struct Offer {
     about: String,
     spots: Vec<Spot>,
     on_disk: bool,
+    number: Option<Number>,
 }
 
 impl Offer {
-    /// Has the patch on or off in `file`, which is the program as `image` has it but for other
+    /// What it is as the file of the game has it.
+    fn usual(&self) -> Raw {
+        match &self.number {
+            Some(number) => Raw::Int(number.on_disk),
+            None => Raw::Bool(self.on_disk),
+        }
+    }
+
+    /// Has the patch as `to` says in `file`, which is the program as `image` has it but for other
     /// patches, unless it is so already. `Err` says where another patch is in the way.
-    fn turn(&self, on: bool, image: &Image, file: &mut [u8]) -> Said<()> {
-        if on == self.on_disk {
+    fn turn(&self, to: &Raw, image: &Image, file: &mut [u8]) -> Said<()> {
+        if *to == self.usual() {
             return Ok(());
         }
-        let place = |spot: &Spot| image.place(spot.at, spot.on.len());
-        let sides = |spot: &Spot| match on {
-            true => (spot.off.clone(), spot.on.clone()),
-            false => (spot.on.clone(), spot.off.clone()),
+        let (on, number) = match (to, &self.number) {
+            (Raw::Bool(on), None) => (*on, None),
+            (Raw::Int(n), Some(number)) if (number.range.0..=number.range.1).contains(n) => {
+                (true, Some((n.to_le_bytes(), &number.at)))
+            }
+            (_, None) => return Err("it is true or false".to_string()),
+            (_, Some(Number { range: (min, max), .. })) => {
+                return Err(format!("it is a number from {min} to {max}"));
+            }
         };
-        for spot in &self.spots {
-            if place(spot).and_then(|place| file.get(place)) != Some(&sides(spot).0[..]) {
-                return Err(format!("another patch has changed {:x}", spot.at));
+        // What there is to write, and where, which is as the file of the game has it until then.
+        let mut all: Vec<(u32, Vec<u8>)> = Vec::new();
+        if on != self.on_disk {
+            let side = |spot: &Spot| if on { spot.on.clone() } else { spot.off.clone() };
+            all.extend(self.spots.iter().map(|spot| (spot.at, side(spot))));
+        }
+        for (bytes, at) in &number {
+            all.extend(at.iter().map(|(at, len)| (*at, bytes[..*len].to_vec())));
+        }
+        for (at, bytes) in &all {
+            let now = image.place(*at, bytes.len()).and_then(|place| file.get(place));
+            if now.is_none() || now != image.at(*at, bytes.len()) {
+                return Err(format!("another patch has changed {at:x}"));
             }
         }
-        for spot in &self.spots {
-            if let Some(place) = place(spot).and_then(|place| file.get_mut(place)) {
-                place.copy_from_slice(&sides(spot).1);
+        for (at, bytes) in &all {
+            if let Some(place) = image.place(*at, bytes.len()).and_then(|at| file.get_mut(at)) {
+                place.copy_from_slice(bytes);
             }
         }
         Ok(())
@@ -475,7 +589,13 @@ impl Offer {
     /// `file` is the patch file that it comes from.
     fn setting(&self, file: &str) -> Setting {
         let name = format!("{}: {}", self.program, self.name);
-        let mut setting = Setting::new(format!("set.{}", self.key), Some(self.on_disk));
+        let key = format!("set.{}", self.key);
+        let mut setting = match &self.number {
+            Some(number) => {
+                Setting { range: number.range, ..Setting::new(key, Some(number.on_disk)) }
+            }
+            None => Setting::new(key, Some(self.on_disk)),
+        };
         for lang in ["en", "zh", "ja"] {
             let from = text!(lang, en = "From {file}", zh = "来自 {file}", ja = "提供元：{file}",);
             let about = [&self.about[..], &from].join("\n");
@@ -495,8 +615,8 @@ fn offers(
 ) -> Said<(Vec<Offer>, Vec<String>)> {
     let (patches, mut said) = definitions(text)?;
     let mut offers: Vec<Offer> = Vec::new();
-    let (mut unfit, mut others) = (Vec::new(), BTreeSet::new());
-    for Definition { id, name: called, about, build, changes } in patches {
+    let (mut unfit, mut others) = (Vec::<(String, String)>::new(), BTreeSet::new());
+    for Definition { id, name: called, about, range, build, changes } in patches {
         if offers.iter().any(|offer| offer.id == id) {
             continue;
         }
@@ -504,10 +624,18 @@ fn offers(
             others.insert(id);
             continue;
         }
-        let spots: Said<Vec<_>> = changes.iter().map(|change| change.spots(image)).collect();
-        let spots = spots.map(|spots| spots.concat());
-        match spots.and_then(|spots| Ok((on_disk(&spots, image)?, spots))) {
-            Ok((on_disk, spots)) => offers.push(Offer {
+        let fits = || {
+            let (mut spots, mut numbers) = (Vec::new(), Vec::new());
+            for change in &changes {
+                let (more, at) = change.spots(image)?;
+                spots.extend(more);
+                numbers.extend(at);
+            }
+            let number = range.map(|range| Number::of(numbers, range, image)).transpose()?;
+            Ok((on_disk(&spots, image)?, spots, number))
+        };
+        match fits() {
+            Ok((on_disk, spots, number)) => offers.push(Offer {
                 key: format!("{}_{id}", slug(name)),
                 program: name.to_string(),
                 name: if called.is_empty() { id.clone() } else { called },
@@ -515,6 +643,7 @@ fn offers(
                 about,
                 spots,
                 on_disk,
+                number,
             }),
             Err(why) => unfit.push((id, why)),
         }
@@ -655,14 +784,14 @@ impl Known {
         self.files.iter().flat_map(|file| &file.offers)
     }
 
-    /// `file`, which this is about, with the patches on and off that are `wanted` so, or `None`
+    /// `file`, which this is about, with the patches as they are `wanted`, or `None`
     /// if it has them so.
-    fn made(&self, file: &[u8], wanted: &BTreeMap<String, bool>) -> Option<Vec<u8>> {
+    fn made(&self, file: &[u8], wanted: &BTreeMap<String, Raw>) -> Option<Vec<u8>> {
         let image = Image::of(file)?;
         let mut made = file.to_vec();
         for offer in self.offers() {
-            let on = wanted.get(&offer.key).copied().unwrap_or(offer.on_disk);
-            if let Err(why) = offer.turn(on, &image, &mut made) {
+            let Some(to) = wanted.get(&offer.key) else { continue };
+            if let Err(why) = offer.turn(to, &image, &mut made) {
                 dprintf!("Patch: {}: '{}' is left as it is: {why}\n", self.name, offer.name);
             }
         }
@@ -670,8 +799,8 @@ impl Known {
     }
 }
 
-/// The addresses, and the patches that the user has turned on or off.
-type Wanted = (Vec<String>, BTreeMap<String, bool>);
+/// The addresses, and how the user wants the patches.
+type Wanted = (Vec<String>, BTreeMap<String, Raw>);
 
 enum Wake {
     /// Something that is said of the patches is another.
@@ -710,9 +839,13 @@ impl Patcher {
             for Checked { shown, offers, said, usable } in files {
                 let mut said = said.clone();
                 let turned = offers.iter().filter_map(|offer| {
-                    let on = *wanted.get(&offer.key)?;
-                    let how = if on { "on" } else { "off" };
-                    (on != offer.on_disk).then(|| format!("{} {how}", offer.name))
+                    let how = wanted.get(&offer.key).filter(|to| **to != offer.usual())?;
+                    Some(match how {
+                        Raw::Bool(true) => format!("{} on", offer.name),
+                        Raw::Bool(false) => format!("{} off", offer.name),
+                        Raw::Int(n) => format!("{} {n}", offer.name),
+                        _ => return None,
+                    })
                 });
                 let turned: Vec<String> = turned.collect();
                 if !turned.is_empty() {
@@ -1027,7 +1160,7 @@ mod tests {
         // As the file has it, there is nothing to change; the other way, each place is.
         let turned = |offer: &Offer, on: bool| {
             let mut made = file.clone();
-            offer.turn(on, &image, &mut made).map(|()| made)
+            offer.turn(&Raw::Bool(on), &image, &mut made).map(|()| made)
         };
         assert_eq!(turned(&offers[0], false).as_ref(), Ok(&file));
         let on = turned(&offers[0], true).unwrap();
@@ -1035,12 +1168,92 @@ mod tests {
         assert_eq!(on.iter().zip(&file).filter(|(a, b)| a != b).count(), 2);
         // Nor is a place changed that another patch has changed already.
         let mut made = on;
-        let twice = offers[0].turn(true, &image, &mut made);
+        let twice = offers[0].turn(&Raw::Bool(true), &image, &mut made);
         assert_eq!(twice, Err("another patch has changed 1010".to_string()));
         // One that the file comes with can be turned off.
         assert_eq!(turned(&offers[1], true).as_ref(), Ok(&file));
         assert_eq!(turned(&offers[1], false).unwrap()[0x420], 0x00);
         assert_eq!(offers[1].setting("a.toml").key, "set.game_1_shared_sound");
+    }
+
+    #[test]
+    fn a_patch_may_have_a_number_that_the_user_chooses() {
+        let mut file = program(1);
+        // A limit of 7 songs, which something else holds down as well, and two timers of 30.
+        file[0x240..0x246].copy_from_slice(&[0xb8, 7, 0, 0, 0, 0xc3]);
+        file[0x260..0x263].copy_from_slice(&[0x3b, 0x0f, 0x47]);
+        file[0x280..0x283].copy_from_slice(&[0x6a, 30, 0x8b]);
+        file[0x290..0x293].copy_from_slice(&[0x6a, 30, 0x8b]);
+        let image = Image::of(&file).unwrap();
+        let of = |rest: &str| {
+            offers("Game.exe", &image, &format!("[[patch]]\nid = 'p'\n{rest}"), &[]).unwrap()
+        };
+        let songs = "min = 1\nmax = 99\n[[patch.change]]\nfind = 'B8 07 00 00 00 C3'\n\
+                     replace = '?? ## ## ## ##'\n\
+                     [[patch.change]]\nfind = '3B 0F 47'\nreplace = '?? 90 90'";
+        let (songs, said) = of(songs);
+        assert!(said.is_empty(), "{said:?}");
+        let turned = |offer: &Offer, to: Raw| {
+            let mut made = file.clone();
+            offer.turn(&to, &image, &mut made).map(|()| made)
+        };
+        let setting = songs[0].setting("a.toml");
+        assert_eq!((setting.default, setting.range), (Some(Raw::Int(7)), (1, 99)));
+        assert_eq!(turned(&songs[0], Raw::Int(7)).as_ref(), Ok(&file));
+        let made = turned(&songs[0], Raw::Int(50)).unwrap();
+        assert_eq!(made[0x240..0x246], [0xb8, 50, 0, 0, 0, 0xc3]);
+        assert_eq!(made[0x260..0x263], [0x3b, 0x90, 0x90]);
+        for wrong in [Raw::Int(0), Raw::Int(100), Raw::Bool(true)] {
+            let why = "it is a number from 1 to 99".to_string();
+            assert_eq!(turned(&songs[0], wrong), Err(why));
+        }
+
+        // A file that somebody has changed already has another number, which is one all the same.
+        let image = Image::of(&made).unwrap();
+        let text = "[[patch]]\nid = 'p'\nmin = 1\nmax = 99\n[[patch.change]]\n\
+                    find = 'B8 07 00 00 00 C3'\nreplace = '?? ## ## ## ##'";
+        let (again, _) = offers("Game.exe", &image, text, &[]).unwrap();
+        assert_eq!(again[0].usual(), Raw::Int(50));
+
+        let timer = "[[patch.change]]\ncount = 2\nfind = '6A 1E 8B'\nreplace = '?? ##'";
+        let (timer, said) = of(&format!("min = 1\nmax = 127\n{timer}"));
+        assert!(said.is_empty(), "{said:?}");
+        let made = turned(&timer[0], Raw::Int(99)).unwrap();
+        assert_eq!((made[0x281], made[0x291]), (99, 99));
+        assert_eq!(made.iter().zip(&file).filter(|(a, b)| a != b).count(), 2);
+
+        // What goes together, and what does not.
+        let change = |replace: &str| {
+            format!("[[patch.change]]\nfind = '6A ?? 8B ?? ?? ??'\nreplace = '{replace}'")
+        };
+        for (patch, is) in [
+            (change("?? ##"), "its number has no 'min' and no 'max'"),
+            (
+                format!("min = 1\nmax = 9\n{}", change("?? 00")),
+                "nothing in it is the number, which is ##",
+            ),
+            (format!("min = 1\n{}", change("?? ##")), "a number has a 'min' and a 'max' above it"),
+            (
+                format!("min = 9\nmax = 9\n{}", change("?? ##")),
+                "a number has a 'min' and a 'max' above it",
+            ),
+            (format!("min = -1\nmax = 9\n{}", change("?? ##")), "'min' is no such number"),
+            (format!("min = 1\nmax = 256\n{}", change("?? ##")), "256 does not fit into 1 bytes"),
+            (
+                format!("min = 1\nmax = 9\n{}", change("## ?? ##")),
+                "the '##' of a number are whole bytes next to each other",
+            ),
+            (
+                format!("min = 1\nmax = 9\n{}", change("?# #?")),
+                "the '##' of a number are whole bytes next to each other",
+            ),
+            (
+                format!("min = 1\nmax = 9\n{}", change("## ## ## ## ##")),
+                "a number has at most 4 bytes",
+            ),
+        ] {
+            assert_eq!(of(&patch).1, [format!("'p': {is}")], "{patch}");
+        }
     }
 
     #[test]
@@ -1164,7 +1377,7 @@ mod tests {
         let shown = Program { path: r"D:\a\Game.exe", file: &file };
         let urls = ["https://a.b/c/", "", "https://a.b/d", "https://a.b/c"].map(String::from);
         let known = || Known::of(&shown, &folder, &urls).unwrap();
-        let wanted = |patch: &str| BTreeMap::from([(patch.to_string(), true)]);
+        let wanted = |patch: &str| BTreeMap::from([(patch.to_string(), Raw::Bool(true))]);
         let patch = |id: &str, to: &str| {
             format!("[[patch]]\nid = '{id}'\nchange = [{{ find = '75 3F', replace = '{to}' }}]\n")
         };
@@ -1189,7 +1402,8 @@ mod tests {
         assert_eq!(all.made(&file, &BTreeMap::new()), None);
         assert_eq!(all.made(&file, &wanted("game_x")).unwrap()[0x210], 0x04);
         // Two that are in the way of each other: the first is made.
-        let two = BTreeMap::from(["game_w", "game_y"].map(|key| (key.to_string(), true)));
+        let two =
+            BTreeMap::from(["game_w", "game_y"].map(|key| (key.to_string(), Raw::Bool(true))));
         assert_eq!(all.made(&file, &two).unwrap()[0x210], 0x05);
         // One that does not fit leaves it to the next, and one that is no patch file says so.
         put(folder.join(r"Someone\game.exe.toml"), &patch("x", "04").replace("75", "76"));

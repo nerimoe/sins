@@ -93,8 +93,16 @@ impl Said {
 /// What a plugin has said about its settings, for the config.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Declared {
-    Setting { key: String, value: TomlValue, comment: String },
-    Section { table: String, comment: String },
+    /// `default` is `None` where the plugin has to know whether it is set.
+    Setting {
+        key: String,
+        default: Option<TomlValue>,
+        comment: String,
+    },
+    Section {
+        table: String,
+        comment: String,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1145,8 +1153,8 @@ impl Instances {
         Some(self.values(context, &spec))
     }
 
-    /// What plugins say about their settings, for the config: those with defaults and the
-    /// sections, with what users read about them in `lang`. Built-in plugins come first. Those of
+    /// What plugins say about their settings and sections, for the config, with what users read
+    /// about them in `lang`. Built-in plugins come first. Those of
     /// running plugins, and of those that are turned off: a plugin that is off until it is turned
     /// on would be nowhere in the file otherwise, and nobody would know that it is there.
     pub fn declared(&self, lang: &str) -> Vec<Declared> {
@@ -1175,13 +1183,10 @@ impl Instances {
                     key => format!("{}.{key}", spec.name),
                 };
                 let comment = config::comment(&setting.texts, setting.level, lang);
-                match (&setting.default, setting.kind) {
-                    (_, config::SECTION) => all.push(Declared::Section { table: key, comment }),
-                    (Some(value), _) => {
-                        all.push(Declared::Setting { key, value: value.clone(), comment })
-                    }
-                    (None, _) => {}
-                }
+                all.push(match setting.kind {
+                    config::SECTION => Declared::Section { table: key, comment },
+                    _ => Declared::Setting { key, default: setting.default.clone(), comment },
+                });
             }
         }
         all
@@ -2655,7 +2660,10 @@ mod tests {
 
         assert_eq!(configure(""), ["tunable 1 COM5 a+b false None"]);
         let show = |declared: &Declared| match declared {
-            Declared::Setting { key, value, comment } => format!("{key} {value:?} {comment}"),
+            Declared::Setting { key, default: Some(value), comment } => {
+                format!("{key} {value:?} {comment}")
+            }
+            Declared::Setting { key, default: None, comment } => format!("{key} {comment}"),
             Declared::Section { table, comment } => format!("[{table}] {comment}"),
         };
         let declared = |lang| c.instances.declared(lang).iter().map(show).collect::<Vec<_>>();
@@ -2667,6 +2675,7 @@ mod tests {
                 "tunable.level Int(1) 等级\nCan change".into(),
                 format!("tunable.port Str(\"COM5\") Cannot\n{}", warning("zh")),
                 "tunable.tags Array([Str(\"a\"), Str(\"b\")]) ".into(),
+                "tunable.note ".into(),
             ]
         );
         assert_eq!(

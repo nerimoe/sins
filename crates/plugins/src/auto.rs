@@ -12,7 +12,8 @@
 //!
 //! sins reads the file again once plugins have started. Then, whenever sins starts, `auto` writes the
 //! file again as plugins declare their settings (`sins.settings.declared`): in their order, with what
-//! they say about them in the language of the config, and with defaults for what is missing. What
+//! they say about them in the language of the config, and with defaults for what is missing, as comments.
+//! One without a default is there as `# <key> =`, so that it is known to be there. What
 //! is set stays, and so do settings that no running plugin declares, along with their comments.
 //! What nothing uses (`sins.settings.unused`) is turned off at the end of the file, until
 //! something uses it again, and what its plugin says can be nothing to it
@@ -92,7 +93,7 @@ impl Plugin for Auto {
 
 /// What was declared, by key and by table, in which language, and what was not to stay.
 type Seen = (
-    BTreeMap<String, (TomlValue, String)>,
+    BTreeMap<String, (Option<TomlValue>, String)>,
     BTreeMap<String, String>,
     String,
     (BTreeSet<String>, BTreeSet<String>),
@@ -138,10 +139,10 @@ impl Writer {
         }
         let added = String::from_utf8_lossy(&self.import.run(&[]).1).into_owned();
         let doc = TomlDoc::parse(&added);
-        let entries: Vec<Default> = doc
+        let entries: Vec<Entry> = doc
             .keys()
             .iter()
-            .filter_map(|key| Some((key.clone(), doc.peek(key)?.clone(), String::new())))
+            .map(|key| (key.clone(), doc.peek(key).cloned(), String::new()))
             .collect();
         let nothing = (BTreeMap::new(), BTreeSet::new());
         if let Some(text) = merge_missing_keys_into_toml(&header, &entries, &nothing.0, &nothing.1)
@@ -223,13 +224,13 @@ impl Writer {
     }
 }
 
-/// A setting: key, value, and what it means.
-type Default = (String, TomlValue, String);
+/// A setting: key, value if there is one, and what it means.
+type Entry = (String, Option<TomlValue>, String);
 
 /// What running plugins say about their settings, see `sins.settings.declared`.
 #[derive(Default)]
 pub struct Declared {
-    settings: Vec<Default>,
+    settings: Vec<Entry>,
     /// What users read about a table, by table.
     sections: BTreeMap<String, String>,
     /// The keys that nothing uses, see `sins.settings.unused`.
@@ -247,8 +248,8 @@ impl Declared {
         for item in items {
             let TomlValue::Array(parts) = item else { continue };
             match <[TomlValue; 3]>::try_from(parts) {
-                Ok([TomlValue::Str(key), value, TomlValue::Str(doc)]) => {
-                    declared.settings.push((key, value, doc))
+                Ok([TomlValue::Str(key), TomlValue::Array(mut default), TomlValue::Str(doc)]) => {
+                    declared.settings.push((key, default.pop(), doc))
                 }
                 Ok(_) => {}
                 Err(parts) => {
@@ -466,27 +467,27 @@ fn refresh(
         true => None,
         false => doc.peek(key).or_else(|| back.get(key).copied()),
     };
-    let mut entries: Vec<Default> = declared
+    let mut entries: Vec<Entry> = declared
         .settings
         .iter()
-        .map(|(key, value, comment)| {
-            let value = value_of(key).cloned().unwrap_or_else(|| value.clone());
-            (key.clone(), value, comment.clone())
+        .map(|(key, default, comment)| {
+            let value = value_of(key).or(default.as_ref());
+            (key.clone(), value.cloned(), comment.clone())
         })
         .collect();
     // What the player has not set is written as a comment, so that it is plain what they have.
     let defaults: BTreeSet<String> =
         keys.iter().filter(|key| value_of(key).is_none()).map(|key| key.to_string()).collect();
     let others = set.iter().copied().chain(back.keys().map(String::as_str));
-    let others: Vec<Default> = others
+    let others: Vec<Entry> = others
         .filter(|key| !entries.iter().any(|e| e.0 == *key))
         .filter_map(|key| {
             let comment = comments.keys.get(key).map(|c| uncomment(c)).unwrap_or_default();
-            Some((key.to_string(), value_of(key)?.clone(), comment))
+            Some((key.to_string(), Some(value_of(key)?.clone()), comment))
         })
         .collect();
     for other in others {
-        let alike = |(key, ..): &Default| {
+        let alike = |(key, ..): &Entry| {
             key.split('.').zip(other.0.split('.')).take_while(|(a, b)| a == b).count()
         };
         let best = entries.iter().map(alike).max().unwrap_or(0);
@@ -614,7 +615,7 @@ Common cases
 /// nothing needed to be added.
 pub fn merge_missing_keys_into_toml(
     existing: &str,
-    entries: &[Default],
+    entries: &[Entry],
     sections: &BTreeMap<String, String>,
     defaults: &BTreeSet<String>,
 ) -> Option<String> {
@@ -636,7 +637,11 @@ pub fn merge_missing_keys_into_toml(
         }
         lines.extend(doc.lines().map(|line| format!("# {line}").trim_end().to_string()));
         let hash = if defaults.contains(full_key) { "# " } else { "" };
-        lines.push(format!("{hash}{leaf} = {}", val.to_toml()));
+        lines.push(match val {
+            Some(val) => format!("{hash}{leaf} = {}", val.to_toml()),
+            // It is for the user to say: there is nothing to follow.
+            None => format!("# {leaf} ="),
+        });
     }
     if table_order.is_empty() {
         return None;
@@ -767,8 +772,9 @@ mod tests {
         .unwrap();
         let declared = Declared {
             settings: vec![
-                ("a.port".into(), TomlValue::Int(1), "端口\n读卡器所在的口".into()),
-                ("a.on".into(), TomlValue::Bool(true), "启用".into()),
+                ("a.port".into(), Some(TomlValue::Int(1)), "端口\n读卡器所在的口".into()),
+                ("a.on".into(), Some(TomlValue::Bool(true)), "启用".into()),
+                ("a.limit".into(), None, "上限\n不设置则没有".into()),
             ],
             sections: [("a".to_string(), "甲".to_string())].into(),
             ..Declared::default()
@@ -790,6 +796,7 @@ mod tests {
             "# Off for now\n[gone]",
             "# Do not forget\nx = 1",
             "# 启用\n# on = true",
+            "# 上限\n# 不设置则没有\n# limit =",
         ] {
             assert!(text.contains(line), "{line}\n{text}");
         }
@@ -819,6 +826,17 @@ mod tests {
             AutoAction::NoOp
         );
         assert!(TomlDoc::parse(&std::fs::read_to_string(&cfg).unwrap()).get_bool("a.on", false));
+        // So it is with what has no default, and it is there to read again once it is not set.
+        for (set, now) in [("# limit =", "limit = 3"), ("limit = 3", "")] {
+            let text = std::fs::read_to_string(&cfg).unwrap();
+            assert!(text.contains(set), "{text}");
+            std::fs::write(&cfg, text.replace(set, now)).unwrap();
+            let same = version_line("1.2.3", "abcdef0123");
+            refresh(&cfg, &declared, "zh", None, &same);
+            let text = std::fs::read_to_string(&cfg).unwrap();
+            let want = if now.is_empty() { "# limit =" } else { now };
+            assert!(text.contains(&format!("# 上限\n# 不设置则没有\n{want}\n")), "{text}");
+        }
         // What sins does not understand, it does not touch.
         std::fs::write(&cfg, "[a]\nport = { x = 1 }\n").unwrap();
         assert_eq!(
@@ -838,7 +856,7 @@ mod tests {
             "[a]\nport = 5\n\n# Mine\n[gone]\nname = \"x # y\"\nlist = [1, 2]\n\n[off]\nenable = false\n",
         )
         .unwrap();
-        let settings = vec![("a.port".to_string(), TomlValue::Int(1), "Port".to_string())];
+        let settings = vec![("a.port".to_string(), Some(TomlValue::Int(1)), "Port".to_string())];
         let unused = ["gone.name", "gone.list"].map(str::to_string).into();
         let declared = Declared { settings: settings.clone(), unused, ..Declared::default() };
         let version = version_line("1.2.3", "");
@@ -858,7 +876,7 @@ mod tests {
 
         // The plugin is back, and so are its settings: one that it declares, one that it does not.
         let mut settings = settings;
-        settings.push(("gone.name".into(), TomlValue::Str("default".into()), "Name".into()));
+        settings.push(("gone.name".into(), Some(TomlValue::Str("default".into())), "Name".into()));
         let declared = Declared { settings, ..Declared::default() };
         assert_eq!(refresh(&cfg, &declared, "en", None, &version), AutoAction::Completed);
         let text = std::fs::read_to_string(&cfg).unwrap();
@@ -883,8 +901,8 @@ mod tests {
              #~ devices.io4.enable = true\n",
         )
         .unwrap();
-        let settings: Vec<Default> = ["io4", "nfc"]
-            .map(|id| (format!("devices.{id}"), TomlValue::Bool(true), String::new()))
+        let settings: Vec<Entry> = ["io4", "nfc"]
+            .map(|id| (format!("devices.{id}"), Some(TomlValue::Bool(true)), String::new()))
             .into();
         let keys = |keys: &[&str]| keys.iter().map(|key| key.to_string()).collect();
         let declared = |unused: &[&str], dropped: &[&str]| Declared {
@@ -937,12 +955,16 @@ mod tests {
         let entries = vec![
             (
                 "network_card.hold_ms".to_string(),
-                TomlValue::Int(1000),
+                Some(TomlValue::Int(1000)),
                 "How long\nit stays".to_string(),
             ),
-            ("net_router.rules".to_string(), TomlValue::Str("a=1\nb=2".to_string()), String::new()),
-            ("net_router.log".to_string(), TomlValue::Bool(false), String::new()),
-            ("net_router.sub.port".to_string(), TomlValue::Int(8080), String::new()),
+            (
+                "net_router.rules".to_string(),
+                Some(TomlValue::Str("a=1\nb=2".to_string())),
+                String::new(),
+            ),
+            ("net_router.log".to_string(), Some(TomlValue::Bool(false)), String::new()),
+            ("net_router.sub.port".to_string(), Some(TomlValue::Int(8080)), String::new()),
         ];
         let merged =
             merge_missing_keys_into_toml(existing, &entries, &BTreeMap::new(), &BTreeSet::new())

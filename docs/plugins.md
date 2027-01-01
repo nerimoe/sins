@@ -21,7 +21,7 @@ The bus exposes **two primitives** — **State** and **Hook** (`Event` was unifi
 
 | Concept | Semantics |
 |---|---|
-| **Member (`State`, `Hook`)** | What a service provides, optionally carrying opaque descriptor bytes (`sins_plugin::control::Control`, encoded as `SINS\x01`, with localized `group_texts`, describes `ControlKind`, `Level`, `group`, `order`, and i18n `Text`). A control is what plugins set for the game to read (`Button`, `Pressure`, `Axis`, `Analog`); what the game sets for plugins to read is described the same way, with a kind of its own (`Lamp`, a byte that is 1 while it is on, and `Colors`, R, G and B of each light), and `ControlKind::is_output` tells the two apart. |
+| **Member (`State`, `Hook`)** | What a service provides, optionally carrying opaque descriptor bytes (`sins_plugin::control::Control`, encoded as `SINS\x01`, with localized `group_texts`, describes `ControlKind`, `Level`, `group`, `order`, and i18n `Text`). A control is what plugins set for the game to read (`Button`, `Pressure`, `Axis`, `Analog`); what the game sets for plugins to read is described the same way, with a kind of its own (`Lamp`, a byte that is 1 while it is on, and `Colors`, R, G and B of each light), and `ControlKind::is_output` tells the two apart. A control may say which key of the keyboard it has unless the user says another (`Control::key`, `"F9"`, `"Mouse"` for an axis, or `""` for none): the user is then told of it in `[keyboard]`. It need not be anything that the cabinet has: a control of a plugin's own, such as one that turns something of it on, is pressed in the same ways. |
 | **Full ID** | What configuration, pages, `[sins] ignore` and `sins.exe --describe` name a member by: `<name>.<member>`, where `<name>` is the name of its service up to a `/` in it (`sins_plugin::graph::id_of`). What follows the `/` only tells services apart that have their members under one name, each of them there on its own: the controls of a cabinet are in one service for each part of it, `mai2/io` for those on its IO board or `chuni/slider`, and are `mai2.p1_button1` and `chuni.slider.1.up` whichever board that is. A plugin waits for the service (`when`) and names it as it is, `ctx.service("mai2/io")`. Among the services that share a name, a name is one member: a second one of it is not added, and the log says so. |
 | **Ref & `RefTransform`** | A `State` whose backing storage and subscribers belong to another service's `State`, with a declarative core-executed transform (`RefTransform::Identity`, `BitRemap`, or `IntConvert` — no plugin callbacks). Encodes on `set`, decodes on `value`/`sources`/`subscribe`, and preserves caller identity, priority, and connection label. |
 | **Connection & Handles** | `Interface::state(name)` returns the plugin's shared unlabelled handle (connected lazily on first `set`, never closed by drop); `Interface::state_as(name, label)` opens a separate labelled connection `(plugin, via service.member, label)`, visible immediately and closed when all clones drop. |
@@ -94,7 +94,7 @@ A plugin registers with what it says of itself, as TOML, and with the function t
 name = "example"           # these three only for a plugin that is not a DLL of its own,
 version = "1.2.0"          # which says them in what it exports
 update_url = "https://example.com/example.json"
-min_sins = "0.6.3"
+min_sins = "0.6.5"
 provides = ["example"]
 uses = ["nfc"]
 resident = true
@@ -681,7 +681,15 @@ Everything is little endian and without padding unless noted. The `sins-sega` cr
 
 Other files that the game reads go the same way once a plugin has named them with `launch.set_files(&[path])` (state `files`), such as the DLLs in `*_Data\Managed` of a game made with Unity. What has become of one is in a temporary file while sins runs, and every program that `launch` starts finds that when it opens the one that was named, or has Windows load it with `LoadLibrary`, loaders of mods in it included, under the path that it has always had. Only the DLLs that a program cannot start without stay as they are: Windows loads them before sins is there. Handlers get programs and files alike, so look at the name or at what is in it.
 
-The built-in plugins `crackproof` and `patch` use nothing else:
+What has to run in the game itself goes into a DLL of the kind of the game, x86 or x64, which `launch` loads before the game runs. A plugin has it in itself, and puts it into a file with `extract`, or names one that is there:
+
+```rust
+use sins_plugin::launch::{extract, Launch};
+
+launch.set_game_dlls(&[extract("example", include_bytes!("game.dll"))?])?;
+```
+
+The built-in plugins `crackproof` and `patch` use nothing but `on_program` and the like:
 
 ```rust
 ctx.when(|_, launch: Launch| {
@@ -730,10 +738,10 @@ Defining a hook (`Export::hook` / `Export::exclusive_hook`, or `sins_add_hook`) 
 | `sins` `exit` | event | Exit code `u32` |
 | `sins.hook.ready` | event | Nothing |
 | `sins.file.written` | event | The path of a file of `watched` that a process of the game has written to, as the game opened it once `paths` has been applied. Writes that follow each other closely may come as one |
-| `sins.settings.declared` | value | A list of `[key, default, comment]` for settings and `[table, comment]` for sections, with comments in the language of the config |
+| `sins.settings.declared` | value | A list of `[key, [default], comment]` for settings, `[key, [], comment]` for those without a default, and `[table, comment]` for sections, with comments in the language of the config |
 | `sins.settings.unused` | value | The keys of the config that nothing uses, one per line: no plugin that sins has, running or not, has said anything about them. Set before `sins.settings.declared`. `auto` turns them off in `sins.toml` (`#~ key = value` at the end), and brings them back once something uses them |
 | `sins.settings.dropped` | value | The keys of the config that are to be removed from it, one per line: the plugin whose section they are in says that they can be nothing to it (`Ctx::unused_settings`). Set before `sins.settings.declared`. `auto` removes them from the file |
 | `launch.process.started` / `launch.process.exited` | event | `daemon`, `game` or `single`, a tab, then the ID of the process, a tab and its command line / the exit code in decimal |
 | `commands` of `mux.<device>` | event | Opcode, unit, address, status (`u32` each), flags `u8` (bit 0 = `answered`, bit 1 = `mirrored`), request length `u16`, request, reply. See `command::CommandRecord` |
 
-**Values of settings**, as `sins.settings.declared` has them in a list of `[key, value, comment]`: `0x01` + `u8` for booleans, `0x02` + `i64` for numbers, `0x03` + UTF-8 for texts, and `0x04` + (`u32` length, value) per item for lists.
+**Values of settings**, as `sins.settings.declared` has them in its lists: `0x01` + `u8` for booleans, `0x02` + `i64` for numbers, `0x03` + UTF-8 for texts, and `0x04` + (`u32` length, value) per item for lists.

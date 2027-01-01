@@ -5,6 +5,7 @@ use std::sync::{mpsc, Arc};
 
 use bus::Bus;
 use plugins::{Core, Host};
+use sins_plugin::launch::extract;
 use winhook::dprintf;
 
 fn quote_arg(arg: &str) -> String {
@@ -45,7 +46,7 @@ fn extract_hooks() -> Result<Vec<String>, String> {
         ("sins_hook-x64", include_bytes!(env!("SINS_HOOK_X64"))),
         ("sins_hook-x86", include_bytes!(env!("SINS_HOOK_X86"))),
     ];
-    let paths = HOOKS.iter().map(|(name, hook)| winhook::dll::extract(name, hook));
+    let paths = HOOKS.iter().map(|(name, hook)| extract(name, hook).map_err(|e| e.0));
     paths.map(|path| path.map(|path| path.to_string_lossy().into_owned())).collect()
 }
 

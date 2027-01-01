@@ -299,6 +299,17 @@ value! {
 }
 number! { i8 i16 i32 u8 u16 u32 u64 usize }
 
+/// Whatever the user has written, for a [`Table`] whose keys are not all of one kind.
+impl Value for Raw {
+    const KIND: u8 = abi::VALUE_ANY;
+    fn from_raw(raw: &Raw) -> Result<Self, String> {
+        Ok(raw.clone())
+    }
+    fn to_raw(&self) -> Raw {
+        self.clone()
+    }
+}
+
 impl<T: Value> Value for Vec<T> {
     const KIND: u8 = abi::VALUE_LIST;
     fn from_raw(raw: &Raw) -> Result<Self, String> {

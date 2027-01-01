@@ -472,13 +472,15 @@ struct ButtonSpec {
     section: &'static str,
     section_texts: GroupTexts,
     order: u16,
+    /// The one of the keyboard that it has unless the user says another.
+    key: &'static str,
     en: &'static str,
     zh: &'static str,
     ja: &'static str,
 }
 
 macro_rules! btn {
-    ($name:literal, $player:expr, $id:literal, $al:expr, $sec:literal, $sec_texts:expr, $ord:expr, $en:literal, $zh:literal, $ja:literal) => {
+    ($name:literal, $player:expr, $id:literal, $al:expr, $sec:literal, $sec_texts:expr, $ord:expr, $key:literal, $en:literal, $zh:literal, $ja:literal) => {
         ButtonSpec {
             name: $name,
             player: $player,
@@ -487,6 +489,7 @@ macro_rules! btn {
             section: $sec,
             section_texts: $sec_texts,
             order: $ord,
+            key: $key,
             en: $en,
             zh: $zh,
             ja: $ja,
@@ -503,6 +506,7 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
         "1P",
         GROUP_1P,
         0,
+        "W",
         "P1 Button 1",
         "1P 按键 1",
         "1P ボタン 1"
@@ -515,6 +519,7 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
         "1P",
         GROUP_1P,
         1,
+        "E",
         "P1 Button 2",
         "1P 按键 2",
         "1P ボタン 2"
@@ -527,6 +532,7 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
         "1P",
         GROUP_1P,
         2,
+        "D",
         "P1 Button 3",
         "1P 按键 3",
         "1P ボタン 3"
@@ -539,6 +545,7 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
         "1P",
         GROUP_1P,
         3,
+        "C",
         "P1 Button 4",
         "1P 按键 4",
         "1P ボタン 4"
@@ -551,6 +558,7 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
         "1P",
         GROUP_1P,
         4,
+        "X",
         "P1 Button 5",
         "1P 按键 5",
         "1P ボタン 5"
@@ -563,6 +571,7 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
         "1P",
         GROUP_1P,
         5,
+        "Z",
         "P1 Button 6",
         "1P 按键 6",
         "1P ボタン 6"
@@ -575,6 +584,7 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
         "1P",
         GROUP_1P,
         6,
+        "A",
         "P1 Button 7",
         "1P 按键 7",
         "1P ボタン 7"
@@ -587,6 +597,7 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
         "1P",
         GROUP_1P,
         7,
+        "Q",
         "P1 Button 8",
         "1P 按键 8",
         "1P ボタン 8"
@@ -599,6 +610,7 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
         "1P",
         GROUP_1P,
         8,
+        "3",
         "P1 Select",
         "1P 选择键",
         "1P セレクト"
@@ -611,6 +623,7 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
         "2P",
         GROUP_2P,
         9,
+        "Numpad8",
         "P2 Button 1",
         "2P 按键 1",
         "2P ボタン 1"
@@ -623,6 +636,7 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
         "2P",
         GROUP_2P,
         10,
+        "Numpad9",
         "P2 Button 2",
         "2P 按键 2",
         "2P ボタン 2"
@@ -635,6 +649,7 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
         "2P",
         GROUP_2P,
         11,
+        "Numpad6",
         "P2 Button 3",
         "2P 按键 3",
         "2P ボタン 3"
@@ -647,6 +662,7 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
         "2P",
         GROUP_2P,
         12,
+        "Numpad3",
         "P2 Button 4",
         "2P 按键 4",
         "2P ボタン 4"
@@ -659,6 +675,7 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
         "2P",
         GROUP_2P,
         13,
+        "Numpad2",
         "P2 Button 5",
         "2P 按键 5",
         "2P ボタン 5"
@@ -671,6 +688,7 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
         "2P",
         GROUP_2P,
         14,
+        "Numpad1",
         "P2 Button 6",
         "2P 按键 6",
         "2P ボタン 6"
@@ -683,6 +701,7 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
         "2P",
         GROUP_2P,
         15,
+        "Numpad4",
         "P2 Button 7",
         "2P 按键 7",
         "2P ボタン 7"
@@ -695,6 +714,7 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
         "2P",
         GROUP_2P,
         16,
+        "Numpad7",
         "P2 Button 8",
         "2P 按键 8",
         "2P ボタン 8"
@@ -707,6 +727,7 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
         "2P",
         GROUP_2P,
         17,
+        "NumpadMultiply",
         "P2 Select",
         "2P 选择键",
         "2P セレクト"
@@ -716,12 +737,48 @@ const MAI2_BUTTONS: &[ButtonSpec] = &[
 /// The files of O.N.G.E.K.I. name each switch of the board by where it is, and all of them among
 /// those of its one player: what each is, only the game knows.
 const MU3_BUTTONS: &[ButtonSpec] = &[
-    btn!("left1", 0, "switch_player_0_00", false, "1P", GROUP_1P, 0, "Left 1", "左 1", "左 1"),
-    btn!("left2", 0, "switch_player_0_05", false, "1P", GROUP_1P, 1, "Left 2", "左 2", "左 2"),
-    btn!("left3", 0, "switch_player_0_04", false, "1P", GROUP_1P, 2, "Left 3", "左 3", "左 3"),
-    btn!("right1", 0, "switch_player_0_01", false, "1P", GROUP_1P, 3, "Right 1", "右 1", "右 1"),
-    btn!("right2", 0, "switch_player_1_00", false, "1P", GROUP_1P, 4, "Right 2", "右 2", "右 2"),
-    btn!("right3", 0, "switch_player_0_15", false, "1P", GROUP_1P, 5, "Right 3", "右 3", "右 3"),
+    btn!("left1", 0, "switch_player_0_00", false, "1P", GROUP_1P, 0, "A", "Left 1", "左 1", "左 1"),
+    btn!("left2", 0, "switch_player_0_05", false, "1P", GROUP_1P, 1, "S", "Left 2", "左 2", "左 2"),
+    btn!("left3", 0, "switch_player_0_04", false, "1P", GROUP_1P, 2, "D", "Left 3", "左 3", "左 3"),
+    btn!(
+        "right1",
+        0,
+        "switch_player_0_01",
+        false,
+        "1P",
+        GROUP_1P,
+        3,
+        "J",
+        "Right 1",
+        "右 1",
+        "右 1"
+    ),
+    btn!(
+        "right2",
+        0,
+        "switch_player_1_00",
+        false,
+        "1P",
+        GROUP_1P,
+        4,
+        "K",
+        "Right 2",
+        "右 2",
+        "右 2"
+    ),
+    btn!(
+        "right3",
+        0,
+        "switch_player_0_15",
+        false,
+        "1P",
+        GROUP_1P,
+        5,
+        "L",
+        "Right 3",
+        "右 3",
+        "右 3"
+    ),
     btn!(
         "left_side",
         0,
@@ -730,6 +787,7 @@ const MU3_BUTTONS: &[ButtonSpec] = &[
         "1P",
         GROUP_1P,
         6,
+        "Q",
         "Left Side",
         "左侧键",
         "左サイド"
@@ -742,6 +800,7 @@ const MU3_BUTTONS: &[ButtonSpec] = &[
         "1P",
         GROUP_1P,
         7,
+        "E",
         "Right Side",
         "右侧键",
         "右サイド"
@@ -754,6 +813,7 @@ const MU3_BUTTONS: &[ButtonSpec] = &[
         "1P",
         GROUP_1P,
         8,
+        "U",
         "Left Menu",
         "左菜单",
         "左メニュー"
@@ -766,6 +826,7 @@ const MU3_BUTTONS: &[ButtonSpec] = &[
         "1P",
         GROUP_1P,
         9,
+        "O",
         "Right Menu",
         "右菜单",
         "右メニュー"
@@ -773,12 +834,12 @@ const MU3_BUTTONS: &[ButtonSpec] = &[
 ];
 
 const CHUNI_IR_BUTTONS: &[ButtonSpec] = &[
-    btn!("ir1", 0, "photo_sensor_6", true, "ir", GROUP_IR, 0, "AIR 1", "红外 1", "AIR 1"),
-    btn!("ir2", 0, "photo_sensor_5", true, "ir", GROUP_IR, 1, "AIR 2", "红外 2", "AIR 2"),
-    btn!("ir3", 0, "photo_sensor_4", true, "ir", GROUP_IR, 2, "AIR 3", "红外 3", "AIR 3"),
-    btn!("ir4", 0, "photo_sensor_3", true, "ir", GROUP_IR, 3, "AIR 4", "红外 4", "AIR 4"),
-    btn!("ir5", 0, "photo_sensor_2", true, "ir", GROUP_IR, 4, "AIR 5", "红外 5", "AIR 5"),
-    btn!("ir6", 0, "photo_sensor_1", true, "ir", GROUP_IR, 5, "AIR 6", "红外 6", "AIR 6"),
+    btn!("ir1", 0, "photo_sensor_6", true, "ir", GROUP_IR, 0, "4", "AIR 1", "红外 1", "AIR 1"),
+    btn!("ir2", 0, "photo_sensor_5", true, "ir", GROUP_IR, 1, "5", "AIR 2", "红外 2", "AIR 2"),
+    btn!("ir3", 0, "photo_sensor_4", true, "ir", GROUP_IR, 2, "6", "AIR 3", "红外 3", "AIR 3"),
+    btn!("ir4", 0, "photo_sensor_3", true, "ir", GROUP_IR, 3, "7", "AIR 4", "红外 4", "AIR 4"),
+    btn!("ir5", 0, "photo_sensor_2", true, "ir", GROUP_IR, 4, "8", "AIR 5", "红外 5", "AIR 5"),
+    btn!("ir6", 0, "photo_sensor_1", true, "ir", GROUP_IR, 5, "9", "AIR 6", "红外 6", "AIR 6"),
 ];
 
 /// Where the controls of the first CHUNITHM are, which has no amdaemon and so no files for it:
@@ -1329,6 +1390,7 @@ fn fill<G: Game>(
                 .group(spec.section)
                 .group_texts(spec.section_texts)
                 .order(spec.order)
+                .key(spec.key)
                 .text("en", spec.en, "")
                 .text("zh", spec.zh, "")
                 .text("ja", spec.ja, ""),
@@ -1340,16 +1402,19 @@ fn fill<G: Game>(
         |order: u16| Control::button().group("cabinet").group_texts(GROUP_CABINET).order(order);
     let [(test_of, test), (service_of, service)] = G::SWITCHES;
     if let Some(member) = board.input("cabinet.test", test_of, test) {
-        let about =
-            about(base).text("en", "Test", "").text("zh", "测试", "").text("ja", "テスト", "");
+        let about = about(base).key("F1").text("en", "Test", "").text("zh", "测试", "").text(
+            "ja",
+            "テスト",
+            "",
+        );
         cabinet.control("test", io4.target(&member), RefTransform::Identity, about)?;
     }
     if let Some(member) = board.input("cabinet.service", service_of, service) {
-        let about = about(base + 1).text("en", "Service", "").text("zh", "服务", "").text(
-            "ja",
-            "サービス",
-            "",
-        );
+        let about = about(base + 1)
+            .key("F2")
+            .text("en", "Service", "")
+            .text("zh", "服务", "")
+            .text("ja", "サービス", "");
         cabinet.control("service", io4.target(&member), RefTransform::Identity, about)?;
     }
     // The coin switch of the board, which the files have no name for: amdaemon counts the coins
@@ -1358,7 +1423,7 @@ fn fill<G: Game>(
         "coin",
         io4.target("coin"),
         RefTransform::Identity,
-        about(base + 2).text("en", "Insert coin", "").text("zh", "投币", "").text(
+        about(base + 2).key("F3").text("en", "Insert coin", "").text("zh", "投币", "").text(
             "ja",
             "コイン投入",
             "",
@@ -1395,6 +1460,7 @@ fn fill<G: Game>(
                     .group("lever")
                     .group_texts(GROUP_LEVER)
                     .order(10)
+                    .key("Mouse")
                     .text("en", "Lever", "")
                     .text("zh", "摇杆", "")
                     .text("ja", "レバー", ""),
@@ -1424,6 +1490,8 @@ fn on_slider<G: Game>(ctx: Ctx, slider: Slider) -> Result<()> {
     // The upper and the lower cell of each column, from the left: how the cabinet has the cells
     // of the board laid out.
     let parts = [(".up", ", upper", " 上", " 上"), (".down", ", lower", " 下", " 下")];
+    // As segatools has them: a key for two columns of the slider, both cells of each.
+    const KEYS: [&str; 8] = ["S", "D", "F", "G", "H", "J", "K", "L"];
     for column in 1..=ChuniSlider::COLUMNS {
         for (at, (part, en, zh, ja)) in parts.into_iter().enumerate() {
             svc.control(
@@ -1434,6 +1502,7 @@ fn on_slider<G: Game>(ctx: Ctx, slider: Slider) -> Result<()> {
                     .group("slider")
                     .group_texts(GROUP_SLIDER)
                     .order((5 + column * 2 + at) as u16)
+                    .key(KEYS[(column - 1) / 2])
                     .text("en", &format!("Slider {column}{en}"), "")
                     .text("zh", &format!("滑条 {column}{zh}"), "")
                     .text("ja", &format!("スライダー {column}{ja}"), ""),
