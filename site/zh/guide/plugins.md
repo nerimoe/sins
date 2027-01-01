@@ -33,7 +33,7 @@ SDHD\
 
 ## 给游戏本体加载的 DLL
 
-需要加载进游戏进程或 amdaemon 进程的 DLL（相当于 segatools 的 `inject -k`），写在 `[launch]` 的 `game_dlls` 与 `daemon_dlls` 中。
+需要加载进游戏进程或 amdaemon 进程的 DLL（相当于 segatools 的 `inject -k`），写在 `[launch]` 的 `game_dlls` 与 `daemon_dlls` 中。插件也可以自带这样的 DLL，此时只需放入插件，不用填写。
 
 ## 关闭与替换
 

@@ -23,7 +23,9 @@ hero:
 
 sins 是 sins is not segatools 的缩写。它模拟机台的系统与硬件，让游戏按原来的方式运行。手台、键盘和读卡器可以同时使用，每一部分都能用插件扩展或替换。与 segatools 的区别见[为什么用 sins](/guide/why)。
 
-sins 不改变游戏的玩法，这类功能由 Mod 提供，两者可以一起使用，见[与 Mod 和其他工具的区别](/guide/compare)。
+电脑繁忙时输入依然稳定，实测数据见[输入延迟](/guide/why#输入延迟)。
+
+sins 自身不改变游戏的玩法，这类功能由 Mod 或第三方插件提供，见[与 Mod 和其他工具的区别](/guide/compare)。
 
 <div class="home-cards">
 
@@ -81,7 +83,7 @@ maimai DX、オンゲキ、CHUNITHM。各版本的实测情况见[支持的游�
 
 ## 编写插件
 
-插件是运行在 `sins.exe` 中的 64 位 DLL，可以用 Rust 或 C / C++ 编写：提供输入、订阅状态、应答游戏发给设备的单条指令，或接管整台设备。
+插件是运行在 `sins.exe` 中的 64 位 DLL，可以用 Rust 或 C / C++ 编写：提供输入、订阅状态、应答游戏发给设备的单条指令，接管整台设备，或把自己的代码加载进游戏。
 
 ```rust
 impl Plugin for MyPlugin {

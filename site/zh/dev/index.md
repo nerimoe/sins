@@ -19,6 +19,7 @@ sins 尚未发布 1.0，接口仍可能变动。插件 DLL 中写有它用到 si
 - **应答指令**：应答游戏发给设备的某一条指令。
 - **接管设备**：把一整台设备接到真实硬件上。
 - **修改将要运行的程序**：例如支持另一种壳，或打自己的补丁。内置的脱壳与补丁用的是同一个接口。
+- **在游戏进程中运行代码**：把自己的 DLL 加载进游戏，见[下文](#在游戏进程中运行代码)。
 - **提供服务**：给其他插件使用的状态，或一个新游戏的机台描述。
 - **提供页面**：在设置页中增加自己的一页。
 
@@ -89,6 +90,24 @@ impl Plugin for MyPlugin {
 ```bat
 cl /nologo /utf-8 /W3 /O2 /LD /I include lights.c /Fe:lights.dll
 ```
+
+## 在游戏进程中运行代码
+
+插件本体运行在 `sins.exe` 中。需要在游戏里执行的部分，例如挂钩游戏的函数、在画面上绘制，单独编译成一个 DLL，由插件交给 `launch`。sins 在游戏自己的代码运行之前加载它：
+
+```rust
+use sins_plugin::launch::{extract, Launch};
+
+// launch: Launch，来自插件的 Uses
+launch.set_game_dlls(&[extract("example", include_bytes!("game.dll"))?])?;
+```
+
+- 这个 DLL 的位数必须与游戏一致：CHUNITHM 是 32 位，maimai DX 与オンゲキ是 64 位。
+- `extract` 把插件内嵌的 DLL 写成文件，DLL 已经在磁盘上时直接给出路径。
+- sins 只负责加载。挂钩函数、查找地址，以及与插件本体通信，由 DLL 自己实现。
+- 它与游戏在同一个进程中，它崩溃时游戏也会崩溃。
+
+只需要改几个固定的字节时，用[补丁](/guide/patches)更简单。
 
 ## 调试
 
