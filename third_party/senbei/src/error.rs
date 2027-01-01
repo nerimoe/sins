@@ -229,8 +229,8 @@ pub enum UnpackError {
         exe: Box<UnpackError>,
     },
 
-    #[error("what comes out is no managed DLL: {0}")]
-    NotManaged(&'static str),
+    #[error("what comes out is not whole: {0}")]
+    NotWhole(&'static str),
 
     #[error("internal panic: {message}")]
     InternalPanic { message: String },

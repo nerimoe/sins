@@ -1,7 +1,7 @@
 # Senbei, as sins has it
 
-The part of [Senbei](https://github.com/Momoko-Ayase/Senbei) that unpacks an EXE, or a DLL of
-.NET, that is packed with CrackProof, as one crate with one function, `unpack`.
+The part of [Senbei](https://github.com/Momoko-Ayase/Senbei) that unpacks an EXE or a DLL
+that is packed with CrackProof, as one crate with one function, `unpack`.
 
 sins unpacks a packed program of a game with it when it starts the game, and runs what it
 unpacks to: see `crates/plugins/src/crackproof.rs`.
@@ -9,7 +9,7 @@ unpacks to: see `crates/plugins/src/crackproof.rs`.
 ## Where it comes from
 
 Commit `e2a7a58769520924eeeaad9dd9380f5647977a9f` of Senbei, version 1.4.1. How a program is
-unpacked is as it is there, step for step. What sins has no use for is not here: DLLs of native code, Android,
+unpacked is as it is there, step for step. What sins has no use for is not here: Android,
 inspecting and checking files, profiles and traces, progress, and messages in several languages.
 
 | Here | In Senbei |
@@ -25,9 +25,9 @@ Two things are different. An unpacked EXE keeps its table of base relocations an
 sins puts the program into a process that Windows has made of the packed file, at an address of
 Windows' choosing, and has to move it there by that table.
 
-And whether a DLL came out whole, or has to be unpacked as an EXE is, goes by what the runtime of
-.NET reads first (`src/managed.rs`), and not by all the checks that Senbei has. The DLL is then
-marked as one without native code, which it was before it was packed: what changes assemblies as
+And whether a DLL came out whole, or has to be unpacked as an EXE is, goes by what Windows
+(`src/native.rs`) or the runtime of .NET (`src/managed.rs`) needs first, and not by all the checks
+that Senbei has. A DLL of .NET is then marked as one without native code, which it was before it was packed: what changes assemblies as
 files, such as the preloader of BepInEx, refuses to write one that is not.
 
 To take something from a later Senbei, make the same change here, and compare what both make of

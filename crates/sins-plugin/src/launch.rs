@@ -68,8 +68,9 @@ impl Launch {
     }
 
     /// Has the game find what plugins make of these `files`, by [`Self::on_program`] and the like,
-    /// when it opens them. They are those that it opens as files: a DLL of Windows, which the game
-    /// has Windows load, is none of them. They replace what this plugin has named before.
+    /// when it opens them, or has Windows load them as a DLL (`LoadLibrary`). A DLL that a program
+    /// cannot start without is loaded by Windows before sins is there, and stays as it is. They
+    /// replace what this plugin has named before.
     pub fn set_files(&self, files: &[&str]) -> Result<()> {
         self.state("files")?.set(files.join("\n").as_bytes());
         self.look_again()

@@ -12,6 +12,7 @@ use windows_sys::Win32::System::LibraryLoader::{
     LoadLibraryExW, LoadLibraryW,
 };
 
+use crate::path::{parse_line, redirect};
 use crate::pe::{hook_table_apply, HookSymbol};
 
 struct DllRedir {
@@ -44,6 +45,38 @@ fn search_redir(name: &str) -> Option<HMODULE> {
         }
     }
     None
+}
+
+/// Files that are elsewhere, and where, see [`dll_hook_push_files`].
+static FILES: OnceLock<Vec<(String, String)>> = OnceLock::new();
+
+/// Where the DLL that a program asks for by `name` is instead, if it is one of [`FILES`].
+///
+/// Windows looks for one that is named without a folder in several, which a program can add to, as
+/// Unity does with that of its plugins. So its name is enough, unless Windows would come to
+/// another one first: one that is loaded, or one next to the program that is where it should be.
+fn moved(name: &str) -> Option<Vec<u16>> {
+    let files = FILES.get()?;
+    let at = |path: &str| files.iter().find_map(|(from, to)| redirect(path, from, to));
+    let to = if name.contains(['\\', '/']) {
+        at(name)?
+    } else {
+        let file = if name.contains('.') { name.to_string() } else { format!("{name}.dll") };
+        let is_it = |(from, _): &&(String, String)| {
+            from.rsplit('\\').next().is_some_and(|last| last.eq_ignore_ascii_case(&file))
+        };
+        let (_, to) = files.iter().find(is_it)?;
+        let wide: Vec<u16> = file.encode_utf16().chain([0]).collect();
+        if !unsafe { GetModuleHandleW(wide.as_ptr()) }.is_null() {
+            return None;
+        }
+        let near = std::env::current_exe().ok()?.with_file_name(&file);
+        match near.is_file() {
+            true => at(&near.to_string_lossy())?,
+            false => to.clone(),
+        }
+    };
+    Some(to.encode_utf16().chain([0]).collect())
 }
 
 fn is_redir_mod(hmod: HMODULE) -> bool {
@@ -104,6 +137,11 @@ unsafe extern "system" fn hook_load_library_a(name: *const u8) -> HMODULE {
         SetLastError(ERROR_SUCCESS);
         return m;
     }
+    if let Some(path) = moved(&s) {
+        let next: unsafe extern "system" fn(*const u16) -> HMODULE =
+            std::mem::transmute(NEXT_LOAD_LIBRARY_W);
+        return next(path.as_ptr());
+    }
     let next: unsafe extern "system" fn(*const u8) -> HMODULE =
         std::mem::transmute(NEXT_LOAD_LIBRARY_A);
     next(name)
@@ -118,6 +156,11 @@ unsafe extern "system" fn hook_load_library_w(name: *const u16) -> HMODULE {
     if let Some(m) = search_redir(&s) {
         SetLastError(ERROR_SUCCESS);
         return m;
+    }
+    if let Some(path) = moved(&s) {
+        let next: unsafe extern "system" fn(*const u16) -> HMODULE =
+            std::mem::transmute(NEXT_LOAD_LIBRARY_W);
+        return next(path.as_ptr());
     }
     let next: unsafe extern "system" fn(*const u16) -> HMODULE =
         std::mem::transmute(NEXT_LOAD_LIBRARY_W);
@@ -138,6 +181,11 @@ unsafe extern "system" fn hook_load_library_ex_a(
         SetLastError(ERROR_SUCCESS);
         return m;
     }
+    if let Some(path) = moved(&s) {
+        let next: unsafe extern "system" fn(*const u16, HANDLE, u32) -> HMODULE =
+            std::mem::transmute(NEXT_LOAD_LIBRARY_EX_W);
+        return next(path.as_ptr(), file, flags);
+    }
     let next: unsafe extern "system" fn(*const u8, HANDLE, u32) -> HMODULE =
         std::mem::transmute(NEXT_LOAD_LIBRARY_EX_A);
     next(name, file, flags)
@@ -156,6 +204,11 @@ unsafe extern "system" fn hook_load_library_ex_w(
     if let Some(m) = search_redir(&s) {
         SetLastError(ERROR_SUCCESS);
         return m;
+    }
+    if let Some(path) = moved(&s) {
+        let next: unsafe extern "system" fn(*const u16, HANDLE, u32) -> HMODULE =
+            std::mem::transmute(NEXT_LOAD_LIBRARY_EX_W);
+        return next(path.as_ptr(), file, flags);
     }
     let next: unsafe extern "system" fn(*const u16, HANDLE, u32) -> HMODULE =
         std::mem::transmute(NEXT_LOAD_LIBRARY_EX_W);
@@ -234,6 +287,16 @@ pub fn dll_hook_insert_hooks(target: HMODULE) {
     ];
     unsafe {
         hook_table_apply(target, "kernel32.dll", &syms);
+    }
+}
+
+/// From now on, Windows loads the DLLs that are elsewhere from there. `lines` are as
+/// [`crate::path::path_hook_push_lines`] has them, one for each file, which says what is wrong with
+/// any.
+pub fn dll_hook_push_files<'a>(lines: impl Iterator<Item = &'a str>) {
+    let files: Vec<_> = lines.filter_map(|line| parse_line(line).ok()).collect();
+    if !files.is_empty() && FILES.set(files).is_ok() {
+        dll_hook_init();
     }
 }
 

@@ -1543,6 +1543,21 @@ impl<'a> Unpacker<'a> {
 
         // Old-layout CrackProof binaries are /FIXED: the shell discards the relocation table and
         // clears DllCharacteristics. Both stay here as the header restore produced them.
+        let is_dll = (get_u16(&u.decompressed, pe_off2.wrapping_add(22)) & 0x2000) != 0;
+        if !new_layout && is_dll {
+            // Old-layout DLL: keep whatever BaseReloc the header restore
+            // produced and make sure DYNAMIC_BASE is set (same as run_pe32).
+            let mut dll_chars = get_u16(&u.decompressed, pe_off2.wrapping_add(0x5E));
+            if dll_chars == 0 {
+                dll_chars = 0x0040; // IMAGE_DLLCHARACTERISTICS_DYNAMIC_BASE
+            }
+            write_u16(
+                &mut u.decompressed,
+                pe_off2.wrapping_add(0x5E),
+                dll_chars as u32,
+            );
+        }
+
         Ok(u.decompressed)
     }
 

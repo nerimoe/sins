@@ -78,6 +78,8 @@ extern "system" fn pre_startup() -> u32 {
     for wrong in winhook::path::path_hook_push_lines(files.lines()) {
         dprintf!("Files: {wrong}\n");
     }
+    // Some are DLLs that it has Windows load.
+    winhook::dll::dll_hook_push_files(files.lines());
 
     // A process that opens some devices itself and leaves all else to amdaemon gets those and
     // no more of sins than that: no table of plugins, and nothing of the platform.

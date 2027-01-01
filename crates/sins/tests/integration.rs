@@ -1,7 +1,7 @@
 //! End-to-end integration tests running a fake game process through the real `sins.exe`,
 //! embedded `sins_hook.dll`, named-pipe IPC, built-in plugins, and `test_plugin.dll`.
 
-use std::ffi::c_void;
+use std::ffi::{c_void, CString};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::ptr;
@@ -663,6 +663,25 @@ fn fake_game_reads_changed() {
     let upper = file.to_string_lossy().to_uppercase().replace('\\', "/");
     assert_eq!(std::fs::read(upper).unwrap(), now);
     assert_ne!(std::fs::read(file.with_file_name("other.dll")).unwrap(), now);
+}
+
+/// Windows loads what plugins have made of a DLL, which is none as it is.
+#[test]
+#[ignore]
+fn fake_game_loads_changed() {
+    let dll = std::env::current_dir().unwrap().join("late_dll.dll");
+    let other = dll.with_file_name("other.dll");
+    assert!(unsafe { LoadLibraryA(ansi(&other).as_ptr().cast()) }.is_null());
+    // Windows finds it in this folder by its name, as it finds those of Unity in theirs.
+    assert!(unsafe { LoadLibraryA(c"other.dll".as_ptr().cast()) }.is_null());
+    let loaded = unsafe { LoadLibraryA(c"late_dll".as_ptr().cast()) };
+    assert!(!loaded.is_null());
+    assert_eq!(unsafe { LoadLibraryA(ansi(&dll).as_ptr().cast()) }, loaded);
+    assert_eq!(unsafe { LoadLibraryA(c"late_dll.dll".as_ptr().cast()) }, loaded);
+}
+
+fn ansi(path: &Path) -> CString {
+    CString::new(path.to_string_lossy().as_bytes()).unwrap()
 }
 
 /// A dump comes without this, and amdaemon does not go on without it.
@@ -1744,6 +1763,26 @@ fn plugins_change_files_that_the_game_reads() {
         assert!(!log.contains("Files: ") && !log.contains("as it is: "), "{log}");
     }
     assert_eq!(std::fs::read(data.join("code.dll")).unwrap(), before);
+}
+
+#[test]
+fn plugins_change_dlls_that_the_game_has_windows_load() {
+    let dir = TestDir::new("changed_dll");
+    dir.install_test_plugin();
+    let mut dll = std::fs::read(example_dll("late_dll")).unwrap();
+    let start: String = dll[..12].iter().map(|byte| format!("{byte:02x}")).collect();
+    dll[..4].copy_from_slice(&[0x11, 0x22, 0x33, 0x44]);
+    for name in ["late_dll.dll", "other.dll"] {
+        std::fs::write(dir.0.join(name), &dll).unwrap();
+    }
+    let launch = TestDir::launch_of("fake_game_loads_changed");
+    dir.write_config(&format!(
+        "{BASE_CONFIG}\n[amdaemon]\nenable = false\n{launch}[test_plugin]\n\
+         change_program = '11223344{}>{}'\nchange_file = 'late_dll.dll'\ngame_devices = 'com7'\n",
+        &start[8..],
+        &start[..8]
+    ));
+    dir.run_with(&[]);
 }
 
 #[test]

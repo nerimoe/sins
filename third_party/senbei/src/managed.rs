@@ -1,6 +1,7 @@
 //! What makes a DLL one of .NET, as far as it takes to tell that it came out whole.
 
 use crate::crypto::primitives::{get_u16, get_u32, write_u32};
+use crate::native::place;
 use crate::pe;
 
 /// `IMAGE_DIRECTORY_ENTRY_COM_DESCRIPTOR`.
@@ -21,12 +22,6 @@ pub fn clr_rva(file: &[u8]) -> u32 {
         true => get_u32(file, at),
         false => 0,
     }
-}
-
-/// Where `size` bytes at `rva` are in `file`.
-fn place(file: &[u8], headers: pe::Headers, rva: u32, size: u32) -> Option<u32> {
-    let at = pe::rva_to_offset(file, headers, rva).ok()?;
-    (at.checked_add(size as usize)? <= file.len()).then_some(at as u32)
 }
 
 /// Checks that `file` has what the runtime reads first, its CLR header and the root of its
