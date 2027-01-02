@@ -20,7 +20,7 @@ sins 在目录中找到 `segatools.ini` 后，只在生成 `sins.toml` 的这一
 | `segatools.ini` | `sins.toml`，首次运行时生成 |
 | `[aime] enable=0`，游戏直接连接读卡器 | `[devices]` 中的 `nfc = false` |
 | `[aimeio] path=` 等 IO DLL | 放进 `sins\plugins` 文件夹 |
-| `inject -k` 加载的 DLL | `[launch]` 的 `game_dlls` / `daemon_dlls` |
+| `inject -k` 加载的 DLL | 放进 `sins\game`；给 amdaemon 的写在 `[launch]` 的 `daemon_dlls` 中 |
 | `[unity] targetAssembly=` 加载 BepInEx | 自动加载游戏文件夹中的 BepInEx，见[怎样使用 BepInEx](./faq#怎样使用-bepinex) |
 | 每个游戏一套 hook DLL | 同一个 `sins.exe` |
 

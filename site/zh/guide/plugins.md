@@ -23,17 +23,34 @@ SDHD\
 游戏目录下直接名为 `plugins` 的文件夹属于 MelonLoader，sins 的文件夹都在 `sins` 里。
 :::
 
-## 可以放进去的东西
+## 放在哪里
 
-| 类型 | 说明 |
+| 手里的文件 | 放在哪里 |
 |---|---|
-| sins 插件 | 为 sins 编写的 64 位 DLL。32 位的游戏同样使用 64 位的插件，因为插件运行在 `sins.exe` 中 |
-| segatools 的 IO DLL | `aimeio`、`mai2io`、`mu3io`、`chuniio`，64 位与 32 位均可 |
-| `.toml` 文件 | 修改插件对机台的描述，例如某块板在哪个端口 |
+| sins 插件（64 位 DLL） | `sins\plugins`。32 位的游戏同样使用 64 位的插件，因为插件运行在 `sins.exe` 中 |
+| segatools 的 IO DLL：`aimeio`、`mai2io`、`mu3io`、`chuniio` | `sins\plugins`，64 位与 32 位均可 |
+| 修改机台描述的 `.toml` 文件，例如某块板在哪个端口 | `sins\plugins` |
+| 直接加载进游戏的 Mod（`.dll` 或 `.asi`），例如 duolinguo | `sins\game`，见[下文](#直接加载进游戏的-mod) |
+| BepInEx | 游戏的 exe 所在的文件夹，见[怎样使用 BepInEx](./faq#怎样使用-bepinex) |
 
-## 给游戏本体加载的 DLL
+## 直接加载进游戏的 Mod
 
-需要加载进游戏进程或 amdaemon 进程的 DLL（相当于 segatools 的 `inject -k`），写在 `[launch]` 的 `game_dlls` 与 `daemon_dlls` 中。插件也可以自带这样的 DLL，此时只需放入插件，不用填写。
+有些 Mod 不是 sins 插件，而是直接在游戏进程中运行的 DLL，在 segatools 上用 `inject -k` 加载。把它放进 `sins\game` 即可，不需要修改配置：
+
+```txt
+SDHD\
+├─ sins.exe
+└─ sins\
+   ├─ plugins\
+   └─ game\
+      └─ duolinguo.dll
+```
+
+- 按文件名顺序加载，重新启动游戏后生效。
+- 与游戏位数不一致的，以及无法加载的，会被跳过并写入日志，游戏照常启动。
+- 需要暂时停用全部 Mod 时，关闭 `[game_folder]`。
+
+需要加载进 amdaemon 进程的 DLL，把路径写在 `[launch]` 的 `daemon_dlls` 中。
 
 ## 关闭与替换
 

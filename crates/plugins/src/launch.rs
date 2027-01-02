@@ -24,6 +24,7 @@
 //!   no game.
 //! - `game_dlls`, `daemon_dlls`: more DLLs to load into the game or the daemon, one path per line,
 //!   as `[launch]` has them too. Only those of the kind of the process are loaded.
+//!   One that cannot be loaded is left out, and the log says so.
 //!
 //! Its hook `daemon` runs when it is about to start the processes: a plugin that knows what to
 //! start before the game sets it, as a command line. With `sins.exe --describe` it starts nothing.
@@ -545,26 +546,32 @@ struct Processes {
     files: Files,
 }
 
+/// What is loaded into a process.
+#[derive(Default)]
+struct Dlls {
+    others: Vec<String>,
+    /// That of sins.
+    hook: Option<String>,
+}
+
 impl Processes {
-    /// The DLLs for a process of `arch`: the hook of that kind, then those from the command line
-    /// and those for its role, of that kind.
-    fn dlls(
-        &self,
-        arch: Arch,
-        hook: &Hooked,
-        role: Role,
-    ) -> std::result::Result<Vec<String>, String> {
-        let mut dlls = Vec::new();
+    /// The DLLs for a process of `arch`: those from the command line and those for its role, of
+    /// that kind, and the hook of that kind, if it gets one.
+    fn dlls(&self, arch: Arch, hook: &Hooked, role: Role) -> std::result::Result<Dlls, String> {
+        let mut dlls = Dlls::default();
         if *hook != Hooked::Devices(Vec::new()) || !self.files.lines.is_empty() {
             let found = self.hooks.iter().find(|dll| Arch::of_dll(dll) == Some(arch));
-            dlls.push(found.cloned().ok_or_else(|| format!("sins has no hook for {arch} games"))?);
+            dlls.hook =
+                Some(found.cloned().ok_or_else(|| format!("sins has no hook for {arch} games"))?);
         }
         for dll in self.dlls.iter().chain(&self.roles[role as usize]) {
             match Arch::of_dll(dll) {
                 Some(kind) if kind != arch => {
                     dprintf!("Launch: not loading {dll}, which is {kind}, into a {arch} game\n")
                 }
-                _ => dlls.push(dll.clone()),
+                Some(_) => dlls.others.push(dll.clone()),
+                // Windows would show the user a message of its own, and wait for an answer.
+                None => dprintf!("Launch: going on without {dll}, which is not there or no DLL\n"),
             }
         }
         Ok(dlls)
@@ -789,7 +796,7 @@ impl Child {
     fn spawn(
         cmdline: &str,
         made: Option<Vec<u8>>,
-        dlls: impl FnOnce(Arch) -> std::result::Result<Vec<String>, String>,
+        dlls: impl FnOnce(Arch) -> std::result::Result<Dlls, String>,
         job: HANDLE,
         debug_mode: bool,
         role: Role,
@@ -879,13 +886,21 @@ impl Child {
                 Ok(dlls) => dlls,
                 Err(e) => return cleanup(e),
             };
-            if arch != Arch::NATIVE && !dlls.is_empty() {
+            if arch != Arch::NATIVE && (dlls.hook.is_some() || !dlls.others.is_empty()) {
                 if let Err(e) = run_to_entry(pi.hProcess, pi.hThread) {
                     return cleanup(format!("cannot start {cmdline}: {e}"));
                 }
             }
-            for dll in &dlls {
-                if let Err(e) = inject_dll(pi.hProcess, arch, dll) {
+            for dll in &dlls.others {
+                match inject_dll(pi.hProcess, arch, dll) {
+                    Ok(()) => dprintf!("Launch: {dll} is in the {role:?}\n"),
+                    Err(e) => dprintf!("Launch: going on without {dll}: {e}\n"),
+                }
+            }
+            // Of those that hook the entry point of the program, the last one comes first there:
+            // the others find the functions of Windows as sins has them.
+            if let Some(hook) = &dlls.hook {
+                if let Err(e) = inject_dll(pi.hProcess, arch, hook) {
                     return cleanup(e);
                 }
             }

@@ -352,12 +352,15 @@ unsafe fn entry_point(hproc: HANDLE) -> std::result::Result<usize, String> {
     Ok(base + rva as usize)
 }
 
-/// Lets a new x86 process run up to its entry point and stops it there. A new process has nothing
-/// but ntdll, and the hook needs the kernel32 of its kind, which only x86 code loads.
+/// Lets a new x86 process run up to its entry point and stops it right before that. A new process
+/// has nothing but ntdll, and the hook needs the kernel32 of its kind, which only x86 code loads.
+///
+/// DLLs that are loaded then may put a hook of their own at the entry point, and what does so takes
+/// a thread that is there already past it (MinHook does). So the thread waits at a jump to there.
 ///
 /// # Safety
 /// `hproc` and `hthread` are a process that was created suspended and its main thread, with full
-/// access. The thread stays suspended at the entry point.
+/// access. The thread stays suspended.
 pub unsafe fn run_to_entry(hproc: HANDLE, hthread: HANDLE) -> std::result::Result<(), String> {
     const SPIN: [u8; 2] = [0xEB, 0xFE]; // jmp $
     let entry = entry_point(hproc)?;
@@ -366,10 +369,10 @@ pub unsafe fn run_to_entry(hproc: HANDLE, hthread: HANDLE) -> std::result::Resul
     ResumeThread(hthread);
 
     let deadline = Instant::now() + Duration::from_secs(30);
+    let mut context: WOW64_CONTEXT = std::mem::zeroed();
     let result = loop {
         std::thread::sleep(Duration::from_millis(1));
         SuspendThread(hthread);
-        let mut context: WOW64_CONTEXT = std::mem::zeroed();
         context.ContextFlags = WOW64_CONTEXT_CONTROL;
         if Wow64GetThreadContext(hthread, &mut context) != 0 && context.Eip as usize == entry {
             break Ok(());
@@ -384,7 +387,26 @@ pub unsafe fn run_to_entry(hproc: HANDLE, hthread: HANDLE) -> std::result::Resul
     };
     // Stopped either way, and back the way it was.
     patch_remote(hproc, entry, &saved)?;
-    result
+    result?;
+
+    let size = 5;
+    let before =
+        VirtualAllocEx(hproc, ptr::null(), size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+    if before.is_null() {
+        return Err(format!("VirtualAllocEx failed: {}", GetLastError()));
+    }
+    patch_remote(hproc, before as usize, &jump_x86(before as u32, entry as u32))?;
+    context.Eip = before as u32;
+    if Wow64SetThreadContext(hthread, &context) == 0 {
+        return Err(format!("Wow64SetThreadContext failed: {}", GetLastError()));
+    }
+    Ok(())
+}
+
+/// `jmp to`, for x86 code at `at`.
+fn jump_x86(at: u32, to: u32) -> [u8; 5] {
+    let [a, b, c, d] = to.wrapping_sub(at.wrapping_add(5)).to_le_bytes();
+    [0xE9, a, b, c, d]
 }
 
 /// `LoadLibraryW` of an x86 process, from the export table of its kernel32.
@@ -428,7 +450,7 @@ unsafe fn load_library_x86(hproc: HANDLE) -> std::result::Result<usize, String> 
 /// Loads `dll_path` into the process, which is of `arch`, and waits until it is loaded.
 ///
 /// # Safety
-/// `hproc` is a process with full access. An x86 one has gotten to its entry point, see
+/// `hproc` is a process with full access. An x86 one has gotten up to its entry point, see
 /// [`run_to_entry`].
 pub unsafe fn inject_dll(
     hproc: HANDLE,

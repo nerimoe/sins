@@ -1703,6 +1703,39 @@ fn the_hook_goes_into_a_32_bit_game_too() {
     assert!(log.contains("Transport: hooked HID"), "{log}");
 }
 
+/// What is in the folder `game` goes into the game and nowhere else, and one that takes over the
+/// entry point of the program gets it, after sins. What cannot be loaded does not matter.
+#[test]
+fn dlls_in_the_folder_of_the_game_are_loaded_into_it() {
+    let system = std::env::var("SystemRoot").unwrap();
+    for (target, windows) in
+        [("i686-pc-windows-msvc", "SysWOW64"), ("x86_64-pc-windows-msvc", "System32")]
+    {
+        let dir = TestDir::new("game_dlls");
+        let folder = dir.0.join("game");
+        std::fs::create_dir_all(&folder).unwrap();
+        let built = Command::new("rustc")
+            .args(["--edition", "2021", "--crate-type", "cdylib", "--target", target])
+            .arg(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/dll/entry_mod.rs"))
+            .arg("-o")
+            .arg(folder.join("entry.asi"))
+            .status()
+            .unwrap();
+        assert!(built.success());
+        std::fs::write(folder.join("broken.dll"), b"MZ").unwrap();
+        dir.write_config(&format!(
+            "{BASE_CONFIG}\n[amdaemon]\nenable = false\n\
+             [launch]\ngame_new_console = false\ngame = '{system}\\{windows}\\cmd.exe /c exit 0'\n"
+        ));
+        let log = dir.run_with(&[]);
+        let sins = log.find("End  sins hook startup").expect(&log);
+        let entry = log.find("entry_mod: at the entry point").expect(&log);
+        assert!(sins < entry, "{target}: {log}");
+        assert!(!log.contains("entry_mod: a thread is there already"), "{target}: {log}");
+        assert!(log.contains("going on without") && log.contains("broken.dll"), "{log}");
+    }
+}
+
 /// A DLL for a controller says what is wrong with it by printing, and one of 32 bits does so in a
 /// process that nobody sees.
 #[test]

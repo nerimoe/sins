@@ -27,7 +27,7 @@ use crate::host::{Context, Loader, UserData, Version};
 use crate::instances::{self, Spec};
 use crate::{
     allnet, amdaemon, amvideo, auto, bepinex, clock, config, crackproof, data, devices, display,
-    dns, duolinguo, dvd, emulate, frame, games, http, keyboard, keychip, launch, legacy, manage,
+    dns, dvd, emulate, frame, game_folder, games, http, keyboard, keychip, launch, legacy, manage,
     manifest, migrate, mux, netenv, patch, pcbid, real, relay, system, system_info, update, vfs,
     webui, windows,
 };
@@ -257,7 +257,7 @@ impl Unknown {
 
     /// Why it is not used, if no loader takes it.
     pub fn why(&self) -> &str {
-        self.why.as_deref().unwrap_or("it is not a plugin")
+        self.why.as_deref().unwrap_or(NO_PLUGIN)
     }
 
     /// Whether the loader that runs as the plugin `id` has been asked about it; it has now.
@@ -286,7 +286,7 @@ impl Unknown {
 
     /// Others may be anything, so there is no need to mention them.
     pub fn is_dll(&self) -> bool {
-        !self.exports.is_empty()
+        self.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll"))
     }
 
     pub fn file_name(&self) -> String {
@@ -549,6 +549,10 @@ pub fn files(dir: &Path) -> Vec<PathBuf> {
     paths
 }
 
+/// What is said of a DLL that no loader takes.
+pub const NO_PLUGIN: &str =
+    "it is not a plugin; a DLL for the game itself goes into the folder 'game' next to this one";
+
 /// The file at `path` in the plugins folder, for the loaders to be asked about, or `Err` with
 /// why it is nothing that can be used. `order` is its place among the files, which the plugins
 /// from it have among plugins.
@@ -604,6 +608,7 @@ fn builtin() -> impl Iterator<Item = fn(&mut Registrar<'_>)> {
             register::<update::Updater>,
             register::<crackproof::CrackProof>,
             register::<bepinex::BepInEx>,
+            register::<game_folder::GameFolder>,
             register::<patch::Patch>,
             register::<devices::DeviceTable>,
             register::<launch::Launch>,
@@ -632,7 +637,7 @@ fn builtin() -> impl Iterator<Item = fn(&mut Registrar<'_>)> {
         &http::ALL,
         webui::ALL,
         &migrate::ALL,
-        &[legacy::register, duolinguo::register, data::register],
+        &[legacy::register, data::register],
     ];
     all.into_iter().flatten().copied()
 }

@@ -14,7 +14,6 @@ mod data;
 mod devices;
 mod display;
 mod dns;
-mod duolinguo;
 mod dvd;
 mod emulate;
 mod exports;
@@ -22,6 +21,7 @@ mod folder;
 mod frame;
 #[cfg(test)]
 mod functions;
+mod game_folder;
 mod games;
 mod host;
 mod http;

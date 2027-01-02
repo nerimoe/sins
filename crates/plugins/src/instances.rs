@@ -2899,7 +2899,7 @@ mod tests {
         ]);
         c.instances.settle(c);
         assert_eq!(c.instances.running(), ["handled", "loader"]);
-        let unknown = [("c.dll".to_string(), "it is not a plugin".to_string())];
+        let unknown = [("c.dll".to_string(), crate::loader::NO_PLUGIN.to_string())];
         assert_eq!(c.instances.unknown_files(), unknown);
         c.instances.stop_all(c);
     }
@@ -3055,7 +3055,7 @@ mod tests {
         assert_eq!(c.instances.sources().len(), 1);
         // What no loader makes anything of leaves what runs as it is.
         std::fs::write(&a, "broken").unwrap();
-        assert_eq!(c.instances.changed(c, &a, order), Err("it is not a plugin".to_string()));
+        assert_eq!(c.instances.changed(c, &a, order), Err(crate::loader::NO_PLUGIN.to_string()));
         assert_eq!(c.instances.running(), ["a", "loader"]);
 
         // The other file was left, and is looked at anew now that it has changed.
@@ -3091,7 +3091,7 @@ mod tests {
         ];
         c.instances.arrive(c, Vec::new(), files);
         assert_eq!(c.instances.running(), ["handled", "loader"]);
-        let unknown = [("c.dll".to_string(), "it is not a plugin".to_string())];
+        let unknown = [("c.dll".to_string(), crate::loader::NO_PLUGIN.to_string())];
         assert_eq!(c.instances.unknown_files(), unknown);
         c.instances.stop_all(c);
     }
