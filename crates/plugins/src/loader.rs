@@ -257,7 +257,7 @@ impl Unknown {
 
     /// Why it is not used, if no loader takes it.
     pub fn why(&self) -> &str {
-        self.why.as_deref().unwrap_or(NO_PLUGIN)
+        self.why.as_deref().unwrap_or("it is not a plugin")
     }
 
     /// Whether the loader that runs as the plugin `id` has been asked about it; it has now.
@@ -286,7 +286,7 @@ impl Unknown {
 
     /// Others may be anything, so there is no need to mention them.
     pub fn is_dll(&self) -> bool {
-        self.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll"))
+        !self.exports.is_empty()
     }
 
     pub fn file_name(&self) -> String {
@@ -548,10 +548,6 @@ pub fn files(dir: &Path) -> Vec<PathBuf> {
     paths.sort_by_key(|p| p.to_string_lossy().to_lowercase());
     paths
 }
-
-/// What is said of a DLL that no loader takes.
-pub const NO_PLUGIN: &str =
-    "it is not a plugin; a DLL for the game itself goes into the folder 'game' next to this one";
 
 /// The file at `path` in the plugins folder, for the loaders to be asked about, or `Err` with
 /// why it is nothing that can be used. `order` is its place among the files, which the plugins
