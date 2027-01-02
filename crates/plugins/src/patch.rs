@@ -46,6 +46,10 @@
 //! Such a patch is made once the number is another than the file of the game has, and all else that
 //! it changes is changed then, too.
 //!
+//! A patch that the game does not run without on a normal PC says `default = true`, or the number that
+//! it is to have: it is so unless somebody says otherwise. A sins that does not know this key
+//! leaves such a patch out, so the same patch without the key goes after it.
+//!
 //! A patch is made as a whole or not at all. Patches of one id are one patch, in several ways:
 //! the first that fits counts. One with a key that is not known here is left out, and the others
 //! count: it may be for a newer sins, and mean something else without that key.
@@ -57,17 +61,21 @@
 //!   github.com/nerimoe/sins-patches unless the user says otherwise. sins asks it for `<url>/<file>`
 //!   for each program that it starts, once each time sins runs, and again when the page of the
 //!   plugin says so. What comes is kept in `sins\patches\online`, a folder for each address. A
-//!   game does not wait for it: it gets the patches that are there when it starts.
+//!   game does not wait for it: it gets the patches that are there when it starts. Only where
+//!   there is no patch file at all for a program, as the first time, it waits a few seconds.
 //!
 //! The programs are those that sins starts itself: with `launch` turned off, there are none to
 //! patch, and the DLLs of a game are none.
 //!
-//! Each patch is a setting of `[patch.set]`, on or off or its number, and without the user saying anything it
+//! Each patch is a setting of `[patch.set]`, on or off or its number. What the user says there counts,
+//! then what a plugin says (state `set`), then the `default` of the patch. Without any of them it
 //! is as the file of the game has it: a patch that the file comes with stays, and can be turned
 //! off as well. A patch that does not fit is not offered, and the log says why. A program that is
 //! packed comes here as what it unpacks to (`crackproof.rs`).
 //!
 //! - Setting `url`, and `set.<program>_<id>` for each patch.
+//! - State `set` (`MergeMode::Keyed`): how plugins need patches to be, one `<program>_<id> = <value>`
+//!   per line, as in `[patch.set]`. Of several for one patch, that of the plugin loaded last counts.
 //! - State `items`: what the page shows, one patch file per line,
 //!   `<program>\t<patch file>\t<state>\t<note>`, the state being `none`, `ready`, `fetching` or
 //!   `failed`, and the patch file where it is in the folder, or its address. State `folder`: where
@@ -76,7 +84,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc, Mutex};
+use std::sync::{mpsc, Arc, Condvar, Mutex};
+use std::time::{Duration, Instant};
 
 use sins_plugin::launch::{Launch, Program};
 use sins_plugin::settings::{Raw, Setting, Table};
@@ -94,6 +103,8 @@ const ONLINE: &str = "online";
 /// The patch files that sins itself points to.
 const PATCHES: &str = "https://raw.githubusercontent.com/nerimoe/sins-patches/main";
 const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
+/// How long a program waits for its first patch files.
+const PATIENCE: Duration = Duration::from_secs(5);
 /// Of a number in the code of a game.
 const MAX_DIGITS: usize = 4;
 
@@ -117,9 +128,9 @@ config! {
         url: Vec<String> = [PATCHES],
         #[name(en = "Patches", zh = "各补丁的设置", ja = "各パッチの設定")]
         #[doc(
-            en = "Each patch of the patch files: on or off, or the number that it is to have. A patch that is not set here stays as the file of the game has it. Takes effect when the game starts again.",
-            zh = "补丁文件中的各个补丁：开关，或补丁使用的数值。未在此设置的补丁保持游戏文件中的原状。重新启动游戏后生效。",
-            ja = "パッチファイルの各パッチのオン・オフ、またはパッチに使う数値。ここで設定しないパッチは、ゲームのファイルのままです。ゲームの再起動後に反映されます。",
+            en = "Each patch of the patch files: on or off, or the number that it is to have. A patch that is not set here is as its plugin or patch file says, or else as the file of the game has it. Takes effect when the game starts again.",
+            zh = "补丁文件中的各个补丁：开关，或补丁使用的数值。未在此设置的补丁以插件或补丁文件指定的为准，都没有指定时保持游戏文件中的原状。重新启动游戏后生效。",
+            ja = "パッチファイルの各パッチのオン・オフ、またはパッチに使う数値。ここで設定しないパッチは、プラグインやパッチファイルの指定に従い、指定がなければゲームのファイルのままです。ゲームの再起動後に反映されます。",
         )]
         set: Table<Raw>,
     }
@@ -382,6 +393,8 @@ struct Definition {
     about: String,
     /// From where to where its number may be, if it has one.
     range: Option<(i64, i64)>,
+    /// What it is unless somebody says otherwise, if not what the file of the game has.
+    default: Option<Raw>,
     build: Option<u32>,
     changes: Vec<Change>,
 }
@@ -390,7 +403,7 @@ impl Definition {
     /// `first` is the one before it with the same id, if there is one: another way to do a patch
     /// need not say again what it is.
     fn of(id: &str, table: &toml::Table, first: Option<&Self>) -> Said<Self> {
-        known_keys(table, &["id", "name", "about", "min", "max", "build", "change"])?;
+        known_keys(table, &["id", "name", "about", "min", "max", "default", "build", "change"])?;
         // It is a key of the config.
         let plain = |c: u8| c.is_ascii_lowercase() || c.is_ascii_digit() || c == b'_';
         if id.is_empty() || !id.bytes().all(plain) {
@@ -427,9 +440,67 @@ impl Definition {
             }
             _ => {}
         }
+        let default = match table.get("default") {
+            None => first.and_then(|first| first.default.clone()),
+            Some(value) => {
+                let default = raw(value).ok_or("'default' is no true or false, and no number")?;
+                takes(range, &default).map_err(|why| format!("'default': {why}"))?;
+                Some(default)
+            }
+        };
         let name = text("name", first.map(|first| &first.name))?;
         let about = text("about", first.map(|first| &first.about))?;
-        Ok(Self { id: id.to_string(), name, about, range, build, changes })
+        Ok(Self { id: id.to_string(), name, about, range, default, build, changes })
+    }
+}
+
+/// How a patch may be.
+fn raw(value: &toml::Value) -> Option<Raw> {
+    match value {
+        toml::Value::Boolean(on) => Some(Raw::Bool(*on)),
+        toml::Value::Integer(n) => Some(Raw::Int(*n)),
+        _ => None,
+    }
+}
+
+/// Whether a patch with a number of `range`, or without one, can be as `to` says, and why if it
+/// cannot.
+fn takes(range: Option<(i64, i64)>, to: &Raw) -> Said<()> {
+    match (to, range) {
+        (Raw::Bool(_), None) => Ok(()),
+        (_, None) => Err("it is true or false".to_string()),
+        (Raw::Int(n), Some((min, max))) if (min..=max).contains(n) => Ok(()),
+        (_, Some((min, max))) => Err(format!("it is a number from {min} to {max}")),
+    }
+}
+
+/// How plugins need patches to be, by their keys, with the name of the plugin. `Err` is what one of
+/// them has said that is no such thing.
+#[derive(Default)]
+struct Needs {
+    of: BTreeMap<String, (Raw, String)>,
+    said: Vec<String>,
+}
+
+impl Needs {
+    /// What `plugin` says counts after what was added before.
+    fn add(&mut self, plugin: &str, text: &str) {
+        for line in text.lines().filter(|line| !line.trim().is_empty()) {
+            let table = line.parse::<toml::Table>().ok().filter(|table| table.len() == 1);
+            let pair = table.and_then(|table| table.into_iter().next());
+            match pair.and_then(|(key, value)| Some((key, raw(&value)?))) {
+                Some((key, to)) => _ = self.of.entry(key).or_insert((to, plugin.to_string())),
+                None => self.said.push(format!("{plugin} says '{line}', which is no patch")),
+            }
+        }
+    }
+
+    fn now(state: &State) -> Self {
+        let mut needs = Self::default();
+        state.sources(|source| {
+            needs.add(source.plugin_name, &String::from_utf8_lossy(source.data));
+        });
+        needs
     }
 }
 
@@ -536,6 +607,18 @@ struct Offer {
     spots: Vec<Spot>,
     on_disk: bool,
     number: Option<Number>,
+    default: Option<Raw>,
+}
+
+/// Who says how a patch is.
+#[derive(Clone, Debug, PartialEq)]
+enum Who {
+    /// The config.
+    User,
+    Plugin(String),
+    PatchFile,
+    /// The file of the game.
+    Game,
 }
 
 impl Offer {
@@ -549,13 +632,25 @@ impl Offer {
 
     /// Whether the patch can be as `to` says, and why if it cannot.
     fn takes(&self, to: &Raw) -> Said<()> {
-        match (to, &self.number) {
-            (Raw::Bool(_), None) => Ok(()),
-            (_, None) => Err("it is true or false".to_string()),
-            (Raw::Int(n), Some(number)) if (number.range.0..=number.range.1).contains(n) => Ok(()),
-            (_, Some(Number { range: (min, max), .. })) => {
-                Err(format!("it is a number from {min} to {max}"))
-            }
+        takes(self.number.as_ref().map(|number| number.range), to)
+    }
+
+    /// How it is unless the user says otherwise, and who says so.
+    fn without_user(&self, needs: &Needs) -> (Raw, Who) {
+        let need = needs.of.get(&self.key).filter(|(to, _)| self.takes(to).is_ok());
+        match (need, &self.default) {
+            (Some((to, plugin)), _) => (to.clone(), Who::Plugin(plugin.clone())),
+            (None, Some(default)) => (default.clone(), Who::PatchFile),
+            (None, None) => (self.usual(), Who::Game),
+        }
+    }
+
+    /// How it is, and who says so. What the user says counts even if the patch cannot be so: it
+    /// is then as the file of the game has it.
+    fn how(&self, wanted: &BTreeMap<String, Raw>, needs: &Needs) -> (Raw, Who) {
+        match wanted.get(&self.key) {
+            Some(to) => (to.clone(), Who::User),
+            None => self.without_user(needs),
         }
     }
 
@@ -594,16 +689,24 @@ impl Offer {
     }
 
     /// `file` is the patch file that it comes from.
-    fn setting(&self, file: &str) -> Setting {
+    fn setting(&self, file: &str, needs: &Needs) -> Setting {
         let name = format!("{}: {}", self.program, self.name);
         let key = format!("set.{}", self.key);
-        let mut setting = match &self.number {
-            Some(number) => {
-                Setting { range: number.range, ..Setting::new(key, Some(number.on_disk)) }
-            }
-            None => Setting::new(key, Some(self.on_disk)),
-        };
+        let (default, who) = self.without_user(needs);
+        let mut setting = Setting::new(key, Some(default));
+        if let Some(number) = &self.number {
+            setting.range = number.range;
+        }
         for lang in ["en", "zh", "ja"] {
+            let who = match &who {
+                Who::Plugin(plugin) => text!(
+                    lang,
+                    en = "The default is that of the plugin {plugin}, which needs it so.",
+                    zh = "默认值由插件 {plugin} 指定，它需要这样设置。",
+                    ja = "既定値はプラグイン {plugin} の指定です（動作に必要な設定）。",
+                ),
+                _ => String::new(),
+            };
             let from = text!(lang, en = "From {file}", zh = "来自 {file}", ja = "提供元：{file}",);
             let range = self.number.as_ref().map(|Number { range: (min, max), .. }| {
                 text!(
@@ -613,7 +716,7 @@ impl Offer {
                     ja = "{min}～{max} で指定します。",
                 )
             });
-            let about = [&self.about[..], &range.unwrap_or_default(), &from];
+            let about = [&self.about[..], &range.unwrap_or_default(), &who, &from];
             let about: Vec<&str> = about.into_iter().filter(|line| !line.is_empty()).collect();
             let about = about.join("\n");
             setting = setting.text(lang, &name, about.trim_start());
@@ -633,7 +736,7 @@ fn offers(
     let (patches, mut said) = definitions(text)?;
     let mut offers: Vec<Offer> = Vec::new();
     let (mut unfit, mut others) = (Vec::<(String, String)>::new(), BTreeSet::new());
-    for Definition { id, name: called, about, range, build, changes } in patches {
+    for Definition { id, name: called, about, range, default, build, changes } in patches {
         if offers.iter().any(|offer| offer.id == id) {
             continue;
         }
@@ -661,6 +764,7 @@ fn offers(
                 spots,
                 on_disk,
                 number,
+                default,
             }),
             Err(why) => unfit.push((id, why)),
         }
@@ -801,18 +905,111 @@ impl Known {
         self.files.iter().flat_map(|file| &file.offers)
     }
 
-    /// `file`, which this is about, with the patches as they are `wanted`, or `None`
-    /// if it has them so.
-    fn made(&self, file: &[u8], wanted: &BTreeMap<String, Raw>) -> Option<Vec<u8>> {
+    /// `file`, which this is about, with the patches as they are to be, or `None` if it has them
+    /// so.
+    fn made(&self, file: &[u8], wanted: &BTreeMap<String, Raw>, needs: &Needs) -> Option<Vec<u8>> {
         let image = Image::of(file)?;
         let mut made = file.to_vec();
         for offer in self.offers() {
-            let Some(to) = wanted.get(&offer.key) else { continue };
-            if let Err(why) = offer.turn(to, &image, &mut made) {
+            let (to, _) = offer.how(wanted, needs);
+            if let Err(why) = offer.turn(&to, &image, &mut made) {
                 dprintf!("Patch: {}: '{}' is left as it is: {why}\n", self.name, offer.name);
             }
         }
         (made != file).then_some(made)
+    }
+}
+
+/// Asks the addresses for patch files, each once. The files come on a thread of its own.
+struct Online {
+    /// To that thread: the address of a patch file, and where it goes. It ends without this.
+    fetch: Mutex<Option<mpsc::Sender<(String, PathBuf)>>>,
+    /// The addresses of patch files that were asked since sins runs, and whether they have
+    /// answered, or never will.
+    asked: Mutex<BTreeMap<String, bool>>,
+    answered: Condvar,
+    /// The plugin stops, or a program has waited in vain: nobody waits any more.
+    given_up: Mutex<bool>,
+}
+
+impl Online {
+    fn new(fetch: mpsc::Sender<(String, PathBuf)>) -> Self {
+        let (asked, answered, given_up) = Default::default();
+        Self { fetch: Mutex::new(Some(fetch)), asked, answered, given_up }
+    }
+
+    /// Asks those of `sources` that were not asked yet. Says which ones.
+    fn ask(&self, sources: &[Source]) -> Vec<String> {
+        let mut new = Vec::new();
+        let fetch = self.fetch.lock().unwrap();
+        let Some(fetch) = fetch.as_ref() else { return new };
+        for Source { path, url, .. } in sources {
+            let Some(url) = url else { continue };
+            let mut asked = self.asked.lock().unwrap();
+            if !asked.contains_key(url) && fetch.send((url.clone(), path.clone())).is_ok() {
+                asked.insert(url.clone(), false);
+                new.push(url.clone());
+            }
+        }
+        new
+    }
+
+    /// `url` has answered, or never will.
+    fn answered(&self, url: &str) {
+        if let Some(answered) = self.asked.lock().unwrap().get_mut(url) {
+            *answered = true;
+        }
+        self.answered.notify_all();
+    }
+
+    /// Whether `url` has been asked and has not answered.
+    fn is_asked(&self, url: &str) -> bool {
+        self.asked.lock().unwrap().get(url) == Some(&false)
+    }
+
+    /// Whether a patch file for `known` may still come.
+    fn comes(&self, known: &Known) -> bool {
+        let asked = self.asked.lock().unwrap();
+        let mut urls = known.sources.iter().filter_map(|source| source.url.as_ref());
+        urls.any(|url| asked.get(url) != Some(&true))
+    }
+
+    /// The plugin stops.
+    fn stop(&self) {
+        *self.fetch.lock().unwrap() = None;
+        // Held, so that nobody begins to wait meanwhile.
+        let _asked = self.asked.lock().unwrap();
+        *self.given_up.lock().unwrap() = true;
+        self.answered.notify_all();
+    }
+
+    /// If `sources` have no patch file yet for the program called `name`, and some may come, waits
+    /// for these for as long as `patience`.
+    fn wait_for_first(&self, name: &str, sources: &[Source], patience: Duration) {
+        let urls: Vec<&String> = sources.iter().filter_map(|source| source.url.as_ref()).collect();
+        if urls.is_empty() || sources.iter().any(|source| source.path.is_file()) {
+            return;
+        }
+        self.ask(sources);
+        let start = Instant::now();
+        let mut asked = self.asked.lock().unwrap();
+        let waits = |asked: &BTreeMap<String, bool>| {
+            urls.iter().any(|url| asked.get(*url) == Some(&false))
+                && !*self.given_up.lock().unwrap()
+        };
+        if !waits(&asked) {
+            return;
+        }
+        dprintf!("Patch: there is no patch file for {name} yet: it waits for the first\n");
+        while waits(&asked) {
+            let Some(left) = patience.checked_sub(start.elapsed()).filter(|left| !left.is_zero())
+            else {
+                dprintf!("Patch: {name} starts without: nothing has come\n");
+                *self.given_up.lock().unwrap() = true;
+                return;
+            };
+            asked = self.answered.wait_timeout(asked, left).unwrap().0;
+        }
     }
 }
 
@@ -841,10 +1038,9 @@ struct Patcher {
     fetched: Mutex<BTreeMap<String, (&'static str, String)>>,
     /// What was said of each program, so that it is said once.
     said: Mutex<BTreeMap<String, Vec<String>>>,
-    /// The addresses of patch files that were asked since sins runs.
-    asked: Mutex<BTreeSet<String>>,
-    /// To the thread that fetches: the address of a patch file, and where it goes.
-    fetch: mpsc::Sender<(String, PathBuf)>,
+    online: Arc<Online>,
+    /// What plugins need, see [`Needs`].
+    set: State,
 }
 
 impl Patcher {
@@ -852,24 +1048,29 @@ impl Patcher {
     fn look(&self) {
         let (mut settings, mut items) = (Vec::new(), Vec::new());
         let wanted = self.wanted.lock().unwrap().1.clone();
-        for Known { name, files, .. } in self.known.lock().unwrap().iter() {
+        let needs = Needs::now(&self.set);
+        let known = self.known.lock().unwrap();
+        self.say("plugins", self.of_needs(&known, &wanted, &needs));
+        for Known { name, files, .. } in known.iter() {
             for Checked { shown, offers, said, usable } in files {
                 let mut said = said.clone();
                 let turned = offers.iter().filter_map(|offer| {
-                    let how = wanted.get(&offer.key).filter(|to| **to != offer.usual())?;
-                    offer.takes(how).ok()?;
-                    Some(match how {
-                        Raw::Bool(true) => format!("{} on", offer.name),
-                        Raw::Bool(false) => format!("{} off", offer.name),
-                        Raw::Int(n) => format!("{} {n}", offer.name),
-                        _ => return None,
-                    })
+                    let (how, who) = offer.how(&wanted, &needs);
+                    if how == offer.usual() || offer.takes(&how).is_err() {
+                        return None;
+                    }
+                    let who = match who {
+                        Who::Plugin(plugin) => format!(" (for {plugin})"),
+                        Who::PatchFile => " (by default)".to_string(),
+                        Who::User | Who::Game => String::new(),
+                    };
+                    Some(format!("{} {}{who}", offer.name, shown_as(&how)))
                 });
                 let turned: Vec<String> = turned.collect();
                 if !turned.is_empty() {
                     said.push(format!("{name}: {}", turned.join(", ")));
                 }
-                settings.extend(offers.iter().map(|offer| offer.setting(shown)));
+                settings.extend(offers.iter().map(|offer| offer.setting(shown, &needs)));
                 let count = offers.len();
                 let (state, note) = match usable {
                     Some(Ok(())) => (
@@ -883,39 +1084,73 @@ impl Patcher {
                     ),
                     Some(Err(why)) => ("failed", why.clone()),
                     // No file is nothing to say, unless one was asked for and did not come.
+                    None if self.online.is_asked(shown) => ("fetching", String::new()),
                     None => {
                         let fetched = self.fetched.lock().unwrap().get(shown).cloned();
                         fetched.unwrap_or(("none", String::new()))
                     }
                 };
-                let mut told = self.said.lock().unwrap();
-                if told.get(shown) != Some(&said) {
-                    for line in &said {
-                        dprintf!("Patch: {shown}: {line}\n");
-                    }
-                    told.insert(shown.clone(), said);
-                }
+                self.say(shown, said);
                 items.push(format!("{name}\t{shown}\t{state}\t{note}"));
             }
         }
+        drop(known);
         let _ = self.ctx.describe_settings(&settings);
         self.items.set(items.join("\n").as_bytes());
     }
 
-    /// Asks the addresses for the patch file of each program that were not asked for it yet. The
-    /// files come on another thread: no game waits for a server.
+    /// Says `said` about `what`, once.
+    fn say(&self, what: &str, said: Vec<String>) {
+        let mut told = self.said.lock().unwrap();
+        if told.get(what).map_or(&[][..], Vec::as_slice) != said {
+            for line in &said {
+                dprintf!("Patch: {what}: {line}\n");
+            }
+            told.insert(what.to_string(), said);
+        }
+    }
+
+    /// What plugins need and do not get, as far as the programs are known that it is about.
+    fn of_needs(
+        &self,
+        known: &[Known],
+        wanted: &BTreeMap<String, Raw>,
+        needs: &Needs,
+    ) -> Vec<String> {
+        let mut said = needs.said.clone();
+        for (key, (to, plugin)) in &needs.of {
+            let need = format!("{plugin} needs '{key}' {}", shown_as(to));
+            match known.iter().flat_map(Known::offers).find(|offer| offer.key == *key) {
+                Some(offer) => match (offer.takes(to), wanted.get(key)) {
+                    (Err(why), _) => said.push(format!("{need}, but {why}")),
+                    (Ok(()), Some(user)) if user != to => {
+                        said.push(format!("{need}, but [patch.set] says otherwise"));
+                    }
+                    _ => {}
+                },
+                None => {
+                    let program = known.iter().find(|known| {
+                        let rest = key.strip_prefix(&slug(&known.name));
+                        rest.is_some_and(|rest| rest.starts_with('_'))
+                    });
+                    // Its patch files may be on their way.
+                    if let Some(program) = program.filter(|known| !self.online.comes(known)) {
+                        said.push(format!(
+                            "{need}, but there is no such patch for {}",
+                            program.name
+                        ));
+                    }
+                }
+            }
+        }
+        said
+    }
+
+    /// Asks the addresses for the patch file of each program that were not asked for it yet.
     fn ask(&self) {
         let sources = |known: &Known| known.sources.clone();
         let sources: Vec<Source> = self.known.lock().unwrap().iter().flat_map(sources).collect();
-        let mut new = false;
-        for Source { path, url, .. } in sources {
-            let Some(url) = url else { continue };
-            if self.asked.lock().unwrap().insert(url.clone()) {
-                self.fetched.lock().unwrap().insert(url.clone(), ("fetching", String::new()));
-                new |= self.fetch.send((url, path)).is_ok();
-            }
-        }
-        if new {
+        if !self.online.ask(&sources).is_empty() {
             self.look();
         }
     }
@@ -935,15 +1170,25 @@ impl Patcher {
             Ok(_) => fetched.remove(&url),
         };
         drop(fetched);
-        if new {
-            self.show_again();
+        // What is new is looked at once the programs are there again.
+        if !new || !self.show_again() {
+            self.look();
         }
-        self.look();
     }
 
     /// What the files have for the programs is found out when `launch` shows them again.
-    fn show_again(&self) {
-        let _ = self.launch.get().map(|launch| launch.look_again());
+    fn show_again(&self) -> bool {
+        self.launch.get().is_some_and(|launch| launch.look_again().is_ok())
+    }
+}
+
+/// How a patch is, for the log.
+fn shown_as(how: &Raw) -> String {
+    match how {
+        Raw::Bool(true) => "on".to_string(),
+        Raw::Bool(false) => "off".to_string(),
+        Raw::Int(n) => n.to_string(),
+        other => format!("{other:?}"),
     }
 }
 
@@ -976,16 +1221,31 @@ impl Plugin for Patch {
 
         // `launch` shows the programs that it is going to start, and gets them with the patches.
         let known: Arc<Mutex<Vec<Known>>> = Arc::default();
+        let set = svc.state("set", MergeMode::Keyed)?;
+        let needed = wake.clone();
+        set.subscribe(move |_| {
+            let _ = needed.send(Wake::Look);
+        })?;
+        let (fetch, jobs) = mpsc::channel::<(String, PathBuf)>();
+        let online = Arc::new(Online::new(fetch));
+        // Nobody plays: the patches may come later.
+        let patience = if sins.setting_up()? { Duration::ZERO } else { PATIENCE };
         let (look, shown, wants, from) =
             (wake.clone(), known.clone(), wanted.clone(), folder.clone());
+        let (needs, first) = (set.clone(), online.clone());
         let launch = ctx.when_service("launch", move |_, launch| {
             let (look, shown, wants, from) =
                 (look.clone(), shown.clone(), wants.clone(), from.clone());
+            let (needs, first) = (needs.clone(), first.clone());
             let launch = Launch(launch);
             launch.on_program(move |program| {
                 let (urls, wanted) = wants.lock().unwrap().clone();
+                if !patience.is_zero() && Image::of(program.file).is_some() {
+                    let sources = sources(&from, &urls, program.name());
+                    first.wait_for_first(program.name(), &sources, patience);
+                }
                 let now = Known::of(program, &from, &urls)?;
-                let made = now.made(program.file, &wanted);
+                let made = now.made(program.file, &wanted, &Needs::now(&needs));
                 let mut known = shown.lock().unwrap();
                 match known.iter_mut().find(|before| before.name == now.name) {
                     Some(before) => *before = now,
@@ -996,7 +1256,6 @@ impl Plugin for Patch {
             })?;
             Ok(launch)
         })?;
-        let (fetch, jobs) = mpsc::channel::<(String, PathBuf)>();
         let patcher = Patcher {
             ctx,
             lang: sins.language().unwrap_or_default(),
@@ -1006,8 +1265,8 @@ impl Plugin for Patch {
             wanted: wanted.clone(),
             fetched: Mutex::default(),
             said: Mutex::default(),
-            asked: Mutex::default(),
-            fetch,
+            online: online.clone(),
+            set,
         };
         // Where there are pages, one of them says which patch files there are, and fetches them.
         let asked = wake.clone();
@@ -1032,7 +1291,7 @@ impl Plugin for Patch {
         // Files are read on a thread of the plugin, whoever asks, and fetched on another, so
         // that a server that takes long keeps no game waiting.
         let cancel = Arc::new(Cancel::new());
-        let (fetching, came) = (cancel.clone(), wake.clone());
+        let (fetching, came, answers) = (cancel.clone(), wake.clone(), online.clone());
         ctx.spawn("patch", move |_| {
             patcher.look();
             patcher.ask();
@@ -1044,7 +1303,7 @@ impl Plugin for Patch {
                     }
                     Ok(Wake::Fetch) => {
                         // The addresses are asked when the programs are there again.
-                        patcher.asked.lock().unwrap().clear();
+                        patcher.online.asked.lock().unwrap().clear();
                         patcher.show_again();
                     }
                     Ok(Wake::Fetched(url, got)) => patcher.fetched(url, got),
@@ -1056,6 +1315,7 @@ impl Plugin for Patch {
         ctx.spawn("patch-fetch", move |_| {
             while let Ok((url, to)) = jobs.recv() {
                 let got = fetch_file(&url, &to, &fetching);
+                answers.answered(&url);
                 let _ = came.send(Wake::Fetched(url, got));
             }
         })?;
@@ -1064,6 +1324,7 @@ impl Plugin for Patch {
         let told = wake.clone();
         ctx.on_stop(move || {
             cancel.abort();
+            online.stop();
             let _ = told.send(Wake::Stop);
         });
         Ok(Self { wanted, wake })
@@ -1191,7 +1452,7 @@ mod tests {
         // One that the file comes with can be turned off.
         assert_eq!(turned(&offers[1], true).as_ref(), Ok(&file));
         assert_eq!(turned(&offers[1], false).unwrap()[0x420], 0x00);
-        assert_eq!(offers[1].setting("a.toml").key, "set.game_1_shared_sound");
+        assert_eq!(offers[1].setting("a.toml", &Needs::default()).key, "set.game_1_shared_sound");
     }
 
     #[test]
@@ -1215,7 +1476,7 @@ mod tests {
             let mut made = file.clone();
             offer.turn(&to, &image, &mut made).map(|()| made)
         };
-        let setting = songs[0].setting("a.toml");
+        let setting = songs[0].setting("a.toml", &Needs::default());
         assert_eq!((setting.default, setting.range), (Some(Raw::Int(7)), (1, 99)));
         assert_eq!(turned(&songs[0], Raw::Int(7)).as_ref(), Ok(&file));
         let made = turned(&songs[0], Raw::Int(50)).unwrap();
@@ -1405,7 +1666,7 @@ mod tests {
         let online = ["https://a.b/c/game.exe.toml", "https://a.b/d/game.exe.toml"];
         assert_eq!(what(&known()), ["game.exe.toml", online[0], online[1]]);
         assert!(known().files.iter().all(|file| file.usable.is_none()));
-        assert_eq!(known().made(&file, &wanted("game_x")), None);
+        assert_eq!(known().made(&file, &wanted("game_x"), &Needs::default()), None);
 
         // That of an address is there with what others have, and the user's comes before all.
         put(folder.join(r"online\a.b+c\game.exe.toml"), &(patch("x", "01") + &patch("y", "02")));
@@ -1417,18 +1678,18 @@ mod tests {
         let keys: Vec<&str> = all.offers().map(|offer| offer.key.as_str()).collect();
         assert_eq!(keys, ["game_x", "game_w", "game_y"]);
         assert_eq!(all.files[2].said, [r"'x' is that of Someone\game.exe.toml"]);
-        assert_eq!(all.made(&file, &BTreeMap::new()), None);
-        assert_eq!(all.made(&file, &wanted("game_x")).unwrap()[0x210], 0x04);
+        assert_eq!(all.made(&file, &BTreeMap::new(), &Needs::default()), None);
+        assert_eq!(all.made(&file, &wanted("game_x"), &Needs::default()).unwrap()[0x210], 0x04);
         // Two that are in the way of each other: the first is made.
         let two =
             BTreeMap::from(["game_w", "game_y"].map(|key| (key.to_string(), Raw::Bool(true))));
-        assert_eq!(all.made(&file, &two).unwrap()[0x210], 0x05);
+        assert_eq!(all.made(&file, &two, &Needs::default()).unwrap()[0x210], 0x05);
         // One that does not fit leaves it to the next, and one that is no patch file says so.
         put(folder.join(r"Someone\game.exe.toml"), &patch("x", "04").replace("75", "76"));
         put(folder.join("game.exe.toml"), "{}");
         let all = known();
         assert!(matches!(all.files[0].usable, Some(Err(_))));
-        assert_eq!(all.made(&file, &wanted("game_x")).unwrap()[0x210], 0x01);
+        assert_eq!(all.made(&file, &wanted("game_x"), &Needs::default()).unwrap()[0x210], 0x01);
         std::fs::remove_dir_all(&folder).unwrap();
     }
 
@@ -1496,6 +1757,93 @@ mod tests {
             fetch_file("http://127.0.0.1:1/a", &folder.join(r"in\a.exe.toml"), &cancel).is_err()
         );
         assert_eq!(kept("a.exe.toml").as_deref(), Some(FILE));
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    /// Who says how a patch is, from the first that counts to the last.
+    #[test]
+    fn a_patch_is_as_the_user_says_or_a_plugin_or_its_file_or_the_game() {
+        let mut file = program(1);
+        file[0x240..0x243].copy_from_slice(&[0x6a, 1, 0x8b]);
+        let image = Image::of(&file).unwrap();
+        let text = "[[patch]]\nid = 'p'\nname = 'P'\ndefault = true\n\
+                    change = [{ find = '75 3F', replace = '90 90' }]\n\
+                    [[patch]]\nid = 'p'\nchange = [{ find = '75 3F', replace = '90 90' }]\n\
+                    [[patch]]\nid = 'q'\nmin = 1\nmax = 9\n\
+                    change = [{ find = '6A 01 8B', replace = '?? ##' }]";
+        let (offers, said) = super::offers("Game.exe", &image, text, &[]).unwrap();
+        assert_eq!(said, [""; 0]);
+        let (p, q) = (&offers[0], &offers[1]);
+        let needs = |said: &[(&str, &str)]| {
+            let mut needs = Needs::default();
+            said.iter().for_each(|(plugin, text)| needs.add(plugin, text));
+            needs
+        };
+        let user = |to: Option<Raw>| to.map(|to| (p.key.clone(), to)).into_iter().collect();
+        let (on, off) = (Raw::Bool(true), Raw::Bool(false));
+        let plugin = |name: &str| Who::Plugin(name.to_string());
+
+        let none = needs(&[]);
+        assert_eq!(p.how(&user(None), &none), (on.clone(), Who::PatchFile));
+        assert_eq!(q.how(&user(None), &none), (Raw::Int(1), Who::Game));
+        // The plugin that comes first has a say, and one that says nothing that fits has none.
+        let some = needs(&[("b", "game_p = false\n\ngame_q = 10"), ("a", "game_p = true\nbad")]);
+        assert_eq!(some.said, ["a says 'bad', which is no patch"]);
+        assert_eq!(p.how(&user(None), &some), (off.clone(), plugin("b")));
+        assert_eq!(q.how(&user(None), &some), (Raw::Int(1), Who::Game));
+        assert_eq!(p.how(&user(Some(on.clone())), &some), (on.clone(), Who::User));
+        // What the user reads is what it is without a word of theirs, and why.
+        let setting = p.setting("a.toml", &some);
+        assert_eq!(setting.default, Some(off));
+        assert!(format!("{setting:?}").contains("默认值由插件 b 指定"));
+        assert_eq!(p.setting("a.toml", &none).default, Some(on));
+
+        for (default, is) in [
+            ("'x'", "'default' is no true or false, and no number"),
+            ("3", "'default': it is true or false"),
+        ] {
+            let text = text.replacen("true", default, 1);
+            assert_eq!(definitions(&text).unwrap().1, [format!("'p': {is}")]);
+        }
+    }
+
+    #[test]
+    fn a_program_without_any_patch_file_waits_for_the_first() {
+        let folder = folder("first");
+        let (fetch, jobs) = mpsc::channel();
+        let online = Arc::new(Online::new(fetch));
+        let urls = ["https://a.b".to_string()];
+        let sources = |name: &str| super::sources(&folder, &urls, name);
+        let long = Duration::from_secs(20);
+        let took = |name: &str, patience: Duration| {
+            let start = Instant::now();
+            online.wait_for_first(name, &sources(name), patience);
+            start.elapsed()
+        };
+
+        // Until it comes, or is known not to.
+        let answers = online.clone();
+        let server = std::thread::spawn(move || {
+            let (url, to): (String, PathBuf) = jobs.recv().unwrap();
+            assert_eq!(url, "https://a.b/a.exe.toml");
+            std::thread::sleep(Duration::from_millis(200));
+            put(to, "# here");
+            answers.answered(&url);
+            jobs
+        });
+        let waited = took("a.exe", long);
+        assert!(waited >= Duration::from_millis(200) && waited < long / 2, "{waited:?}");
+        let jobs = server.join().unwrap();
+        // One that is there is enough, and it is not asked for twice.
+        assert!(took("a.exe", long) < long / 2);
+        assert!(jobs.try_recv().is_err());
+        // In vain, which is enough for all programs.
+        assert!(took("b.exe", Duration::from_millis(100)) >= Duration::from_millis(100));
+        assert!(took("c.exe", long) < long / 2);
+        // The thread that asks ends with the plugin.
+        online.stop();
+        while jobs.try_recv().is_ok() {}
+        assert!(jobs.recv().is_err());
         std::fs::remove_dir_all(&folder).unwrap();
     }
 }

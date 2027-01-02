@@ -66,6 +66,7 @@ pub mod interface;
 pub mod launch;
 pub mod manifest;
 mod mux;
+pub mod patch;
 pub mod plugin;
 #[cfg(test)]
 mod samples;
