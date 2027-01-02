@@ -692,21 +692,12 @@ impl Offer {
     fn setting(&self, file: &str, needs: &Needs) -> Setting {
         let name = format!("{}: {}", self.program, self.name);
         let key = format!("set.{}", self.key);
-        let (default, who) = self.without_user(needs);
+        let (default, _) = self.without_user(needs);
         let mut setting = Setting::new(key, Some(default));
         if let Some(number) = &self.number {
             setting.range = number.range;
         }
         for lang in ["en", "zh", "ja"] {
-            let who = match &who {
-                Who::Plugin(plugin) => text!(
-                    lang,
-                    en = "The default is that of the plugin {plugin}, which needs it so.",
-                    zh = "默认值由插件 {plugin} 指定，它需要这样设置。",
-                    ja = "既定値はプラグイン {plugin} の指定です（動作に必要な設定）。",
-                ),
-                _ => String::new(),
-            };
             let from = text!(lang, en = "From {file}", zh = "来自 {file}", ja = "提供元：{file}",);
             let range = self.number.as_ref().map(|Number { range: (min, max), .. }| {
                 text!(
@@ -716,7 +707,7 @@ impl Offer {
                     ja = "{min}～{max} で指定します。",
                 )
             });
-            let about = [&self.about[..], &range.unwrap_or_default(), &who, &from];
+            let about = [&self.about[..], &range.unwrap_or_default(), &from];
             let about: Vec<&str> = about.into_iter().filter(|line| !line.is_empty()).collect();
             let about = about.join("\n");
             setting = setting.text(lang, &name, about.trim_start());
@@ -1792,10 +1783,9 @@ mod tests {
         assert_eq!(p.how(&user(None), &some), (off.clone(), plugin("b")));
         assert_eq!(q.how(&user(None), &some), (Raw::Int(1), Who::Game));
         assert_eq!(p.how(&user(Some(on.clone())), &some), (on.clone(), Who::User));
-        // What the user reads is what it is without a word of theirs, and why.
+        // What the user reads is what it is without a word of theirs.
         let setting = p.setting("a.toml", &some);
         assert_eq!(setting.default, Some(off));
-        assert!(format!("{setting:?}").contains("默认值由插件 b 指定"));
         assert_eq!(p.setting("a.toml", &none).default, Some(on));
 
         for (default, is) in [
