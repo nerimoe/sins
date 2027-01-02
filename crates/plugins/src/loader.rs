@@ -286,7 +286,7 @@ impl Unknown {
 
     /// Others may be anything, so there is no need to mention them.
     pub fn is_dll(&self) -> bool {
-        !self.exports.is_empty()
+        self.path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dll"))
     }
 
     pub fn file_name(&self) -> String {

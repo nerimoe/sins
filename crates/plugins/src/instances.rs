@@ -2896,10 +2896,14 @@ mod tests {
             Unknown::for_test("a.dll", vec!["handle".into()]),
             Unknown::for_test("b.dll", vec!["skip".into()]),
             Unknown::for_test("c.dll", vec!["other".into()]),
+            Unknown::for_test("d.DLL", vec![]),
+            Unknown::for_test("e.txt", vec![]),
         ]);
         c.instances.settle(c);
         assert_eq!(c.instances.running(), ["handled", "loader"]);
-        let unknown = [("c.dll".to_string(), "it is not a plugin".to_string())];
+        // Every DLL, and no other file.
+        let unknown =
+            ["c.dll", "d.DLL"].map(|name| (name.to_string(), "it is not a plugin".to_string()));
         assert_eq!(c.instances.unknown_files(), unknown);
         c.instances.stop_all(c);
     }
