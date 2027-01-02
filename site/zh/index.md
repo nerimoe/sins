@@ -19,13 +19,25 @@ hero:
       link: /guide/from-segatools
 ---
 
+## 为什么用 sins
+
+segatools 的每种输入接口只能指定一个 DLL，接口之外的功能要靠改它的源码，于是出现了许多互不相通的修改版。sins 把每一部分都做成插件，从结构上避免这些问题。
+
+| | segatools | sins |
+|---|---|---|
+| 接上手台后 | 键盘能否使用，取决于手台的 DLL | 键盘、手台、读卡器同时可用 |
+| 增加功能 | 接口之外的功能需要换用修改版 | 放入一个插件，与其他插件共存 |
+| 电脑繁忙时 | 99.9% 的输入在 6.7–61 毫秒内到达 | 使用原生插件时，在 1.2 毫秒内到达 |
+| 配置 | 每个游戏一套文件，手动编辑 `segatools.ini` | 同一个 `sins.exe`，配置自动生成，可在浏览器中修改 |
+| 带壳的原版文件 | 需要另备脱壳文件 | 直接使用 |
+
+延迟由模拟程序测得，条件见[输入延迟](/guide/why#输入延迟)。现有的 segatools IO DLL 可以继续使用，迁移后也能[换回 segatools](/guide/from-segatools)。
+
+详细的说明，以及什么时候仍应使用 segatools，见[为什么用 sins](/guide/why)。
+
 ## 能做什么
 
-sins 是 sins is not segatools 的缩写。它模拟机台的系统与硬件，让游戏按原来的方式运行。手台、键盘和读卡器可以同时使用，每一部分都能用插件扩展或替换。与 segatools 的区别见[为什么用 sins](/guide/why)。
-
-电脑繁忙时输入依然稳定，实测数据见[输入延迟](/guide/why#输入延迟)。
-
-sins 自身不改变游戏的玩法，这类功能由 Mod 或第三方插件提供，见[与 Mod 和其他工具的区别](/guide/compare)。
+sins 是 sins is not segatools 的缩写。它模拟机台的系统与硬件，让游戏按原来的方式运行。它自身不改变游戏的玩法，这类功能由 Mod 或第三方插件提供，见[与 Mod 和其他工具的区别](/guide/compare)。
 
 <div class="home-cards">
 
