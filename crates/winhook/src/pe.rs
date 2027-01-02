@@ -6,7 +6,7 @@ use std::sync::{Mutex, Once};
 use windows_sys::core::HRESULT;
 use windows_sys::Win32::Foundation::{FreeLibrary, GetLastError, E_FAIL, HANDLE, HMODULE, S_OK};
 use windows_sys::Win32::System::Diagnostics::Debug::{
-    FlushInstructionCache, IMAGE_DIRECTORY_ENTRY_IMPORT,
+    FlushInstructionCache, IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT, IMAGE_DIRECTORY_ENTRY_IMPORT,
 };
 use windows_sys::Win32::System::LibraryLoader::{
     GetModuleHandleA, GetModuleHandleExW, GetModuleHandleW, GetProcAddress,
@@ -19,6 +19,7 @@ use windows_sys::Win32::System::SystemServices::{
     IMAGE_NT_SIGNATURE,
 };
 use windows_sys::Win32::System::Threading::GetCurrentProcess;
+use windows_sys::Win32::System::WindowsProgramming::IMAGE_DELAYLOAD_DESCRIPTOR;
 
 use crate::iobuf::hr_from_win32;
 
@@ -243,6 +244,10 @@ fn import_matches(import_name: &str, dll_name: &str, is_kernel32: bool) -> bool 
 /// The hooks that are for every module, for the modules that come later.
 static FOR_ALL: Mutex<Vec<(String, Vec<HookSymbol>)>> = Mutex::new(Vec::new());
 
+/// The same for the imports of a module that come when it first uses them, see
+/// [`hook_delayed_apply`].
+static DELAYED_FOR_ALL: Mutex<Vec<(String, Vec<HookSymbol>)>> = Mutex::new(Vec::new());
+
 /// What the loader tells of a DLL, to those who asked with `LdrRegisterDllNotification`.
 #[repr(C)]
 struct DllNotification {
@@ -277,7 +282,19 @@ unsafe extern "system" fn dll_loaded(reason: u32, dll: *const DllNotification, _
         return;
     }
     let tables = FOR_ALL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    apply((*dll).base, &tables);
+    apply((*dll).base, &tables, changes);
+    drop(tables);
+    let tables = DELAYED_FOR_ALL.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    apply((*dll).base, &tables, delayed_changes);
+}
+
+/// Has the loader tell [`dll_loaded`] from now on.
+unsafe fn hear_of_dlls() {
+    static ASKED: Once = Once::new();
+    ASKED.call_once(|| {
+        let mut cookie = ptr::null_mut();
+        LdrRegisterDllNotification(0, dll_loaded, ptr::null(), &mut cookie);
+    });
 }
 
 /// Patches the imports from `dll_name` in `target`, or in every module if null: those loaded so
@@ -301,16 +318,30 @@ pub unsafe fn hook_table_apply(target: HMODULE, dll_name: &str, syms: &[HookSymb
                 tables.push((dll_name.to_string(), syms.to_vec()));
             }
         }
-        static ASKED: Once = Once::new();
-        ASKED.call_once(|| {
-            let mut cookie = ptr::null_mut();
-            LdrRegisterDllNotification(0, dll_loaded, ptr::null(), &mut cookie);
-        });
+        hear_of_dlls();
         // Other threads may unload some of them before it is their turn.
         let held = other_modules().into_iter().filter_map(|module| Held::of(module));
-        return held.map(|module| apply(module.0, &[(dll_name, syms)])).sum();
+        return held.map(|module| apply(module.0, &[(dll_name, syms)], changes)).sum();
     }
-    apply(target, &[(dll_name, syms)])
+    apply(target, &[(dll_name, syms)], changes)
+}
+
+/// Patches what every module imports from `dll_name` with delay, now and later: a module of Windows
+/// that few programs need all of gets most of its imports when it first uses them. Only for what is
+/// called by such modules, as the hook is then between parts of Windows. They cannot be hooked by
+/// others, so hooks with a link are not for this: a hook calls the function itself.
+///
+/// # Safety
+/// `syms` fit the functions that they replace.
+pub unsafe fn hook_delayed_apply(dll_name: &str, syms: &[HookSymbol]) -> usize {
+    debug_assert!(syms.iter().all(|sym| sym.link.is_none()));
+    DELAYED_FOR_ALL
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .push((dll_name.to_string(), syms.to_vec()));
+    hear_of_dlls();
+    let held = other_modules().into_iter().filter_map(|module| Held::of(module));
+    held.map(|module| apply(module.0, &[(dll_name, syms)], delayed_changes)).sum()
 }
 
 /// An entry of an import table that is to be changed.
@@ -322,14 +353,15 @@ struct Change {
     links: Vec<(*mut *const c_void, usize)>,
 }
 
-/// Patches the imports of `target` with all of `tables`, each a DLL and what to put in place of
-/// its functions, one table after the other. Returns how many entries were changed.
+/// Patches the imports of `target` that `changes` finds with all of `tables`, each a DLL and what to
+/// put in place of its functions, one table after the other. Returns how many entries were changed.
 ///
 /// A page at a time, as that takes few calls of the system: some games load and unload a DLL many
 /// times a second (CHUNITHM does it 90 times with d3dcompiler_43.dll).
 unsafe fn apply<N: AsRef<str>, S: AsRef<[HookSymbol]>>(
     target: HMODULE,
     tables: &[(N, S)],
+    changes: unsafe fn(HMODULE, &[(N, S)]) -> Vec<Change>,
 ) -> usize {
     const PAGE: usize = 0x1000;
     loop {
@@ -432,6 +464,51 @@ unsafe fn changes<N: AsRef<str>, S: AsRef<[HookSymbol]>>(
             }
             ilt = ilt.add(1);
             iat = iat.add(1);
+        }
+    }
+    changes
+}
+
+/// What [`apply`] has to change of the imports that come with delay. Until one is first used, its
+/// place has code that finds the function and puts it there: with a hook there, that never runs.
+unsafe fn delayed_changes<N: AsRef<str>, S: AsRef<[HookSymbol]>>(
+    target: HMODULE,
+    tables: &[(N, S)],
+) -> Vec<Change> {
+    let mut changes = Vec::new();
+    let Some((base, nt)) = get_nt_headers(target) else {
+        return changes;
+    };
+    let dir = (*nt).OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_DELAY_IMPORT as usize];
+    if dir.VirtualAddress == 0 || dir.Size == 0 {
+        return changes;
+    }
+    let mut desc = base.add(dir.VirtualAddress as usize) as *const IMAGE_DELAYLOAD_DESCRIPTOR;
+    while (*desc).DllNameRVA != 0 {
+        let import = &*desc;
+        desc = desc.add(1);
+        // Without this, it is from the days of Visual C++ 6, with addresses in place of offsets.
+        if import.Attributes.AllAttributes & 1 == 0 {
+            continue;
+        }
+        let import_name = CStr::from_ptr(base.add(import.DllNameRVA as usize).cast());
+        let import_name = import_name.to_string_lossy();
+        for (_, syms) in
+            tables.iter().filter(|(dll, _)| import_name.eq_ignore_ascii_case(dll.as_ref()))
+        {
+            let mut ilt = base.add(import.ImportNameTableRVA as usize) as *const usize;
+            let mut iat = base.add(import.ImportAddressTableRVA as usize) as *mut usize;
+            while *ilt != 0 {
+                if *ilt & (1 << (usize::BITS - 1)) == 0 {
+                    let by_name = base.add(*ilt) as *const IMAGE_IMPORT_BY_NAME;
+                    let name = CStr::from_ptr(ptr::addr_of!((*by_name).Name).cast()).to_bytes();
+                    let sym = syms.as_ref().iter().find(|sym| sym.name.as_bytes() == name);
+                    if let Some(to) = sym.map(|sym| sym.patch as usize).filter(|to| *to != *iat) {
+                        changes.push(Change { at: iat, from: *iat, to, links: Vec::new() });
+                    }
+                }
+                (ilt, iat) = (ilt.add(1), iat.add(1));
+            }
         }
     }
     changes
@@ -564,7 +641,11 @@ mod tests {
             // So it does when they come together, as for a DLL that is loaded later.
             put(real);
             assert_eq!(
-                apply(module, &[("kernel32.dll", hook(first)), ("kernel32.dll", hook(second))]),
+                apply(
+                    module,
+                    &[("kernel32.dll", hook(first)), ("kernel32.dll", hook(second))],
+                    changes
+                ),
                 1
             );
             assert_eq!(*at, second as usize);
@@ -637,5 +718,24 @@ mod tests {
         assert!(!import_matches(file_set, "kernel32.dll", true));
         assert!(!import_matches(file_set, "advapi32.dll", false));
         assert!(!import_matches("ntdll.dll", "kernel32.dll", false));
+    }
+
+    /// Schannel gets crypt32 with delay, in every Windows that sins runs on.
+    #[test]
+    fn imports_that_come_with_delay_are_hooked_before_and_after_their_first_use() {
+        use windows_sys::Win32::System::LibraryLoader::LoadLibraryA;
+        unsafe extern "system" fn first() {}
+        unsafe extern "system" fn second() {}
+        unsafe {
+            let schannel = LoadLibraryA(c"schannel.dll".as_ptr().cast());
+            assert!(!schannel.is_null());
+            for patch in [first as *const c_void, second as *const c_void] {
+                // One that nobody calls here.
+                let syms = [HookSymbol::new("CertFindChainInStore", patch, None)];
+                assert_eq!(apply(schannel, &[("CRYPT32.dll", syms)], delayed_changes), 1);
+                assert_eq!(apply(schannel, &[("crypt32.dll", syms)], delayed_changes), 0);
+                assert_eq!(apply(schannel, &[("other.dll", syms)], delayed_changes), 0);
+            }
+        }
     }
 }

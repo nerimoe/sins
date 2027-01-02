@@ -125,6 +125,11 @@ extern "system" fn pre_startup() -> u32 {
     for wrong in winhook::connect::connect_hook_push_lines(addresses.iter().map(String::as_str)) {
         dprintf!("Addresses: {wrong}\n");
     }
+    // And of whom to trust besides those that Windows does.
+    let certificates = doc.get_string_list("certificates");
+    for wrong in winhook::certs::certs_hook_push_lines(certificates.iter().map(String::as_str)) {
+        dprintf!("Certificates: {wrong}\n");
+    }
     let network = doc.get_string_list("network");
     if let Err(why) = platform::netenv::install_lines(network.iter().map(String::as_str)) {
         dprintf!("Network: {why}\n");

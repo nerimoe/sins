@@ -11,6 +11,7 @@ pub const HOOK_DEVICES: &str = "SINS_HOOK_DEVICES";
 pub const HOOK_FILES: &str = "SINS_HOOK_FILES";
 
 pub mod ansi;
+pub mod certs;
 pub mod connect;
 pub mod dll;
 pub mod dns;

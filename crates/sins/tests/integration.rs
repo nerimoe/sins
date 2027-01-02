@@ -308,6 +308,75 @@ fn fake_game_relay() {
     assert_ne!(from.port(), stream.local_addr().unwrap().port());
 }
 
+const TEST_ROOT: &str = include_str!("certs/ca.pem");
+/// For `server.test`, by the one above.
+const TEST_SERVER: &str = include_str!("certs/server.pem");
+
+/// The one line of a certificate that `certificates` of `sins` has.
+fn certificate_line(pem: &str) -> String {
+    pem.lines().filter(|line| !line.starts_with("-----")).collect()
+}
+
+/// What Windows has against the certificate for `server.test`, and whether our root is among those
+/// that a program reads from Windows.
+fn what_windows_says_of_certificates() -> (u32, bool) {
+    use windows_sys::Win32::Security::Cryptography::{
+        CertCloseStore, CertCreateCertificateContext, CertEnumCertificatesInStore,
+        CertFreeCertificateChain, CertFreeCertificateContext, CertGetCertificateChain,
+        CertOpenSystemStoreA, CryptStringToBinaryA, CERT_CHAIN_PARA, CRYPT_STRING_ANY,
+        X509_ASN_ENCODING,
+    };
+    let der = |pem: &str| unsafe {
+        let (mut der, mut len) = (vec![0; pem.len()], pem.len() as u32);
+        let none = ptr::null_mut();
+        let at = der.as_mut_ptr();
+        let size = pem.len() as u32;
+        assert!(
+            CryptStringToBinaryA(pem.as_ptr(), size, CRYPT_STRING_ANY, at, &mut len, none, none)
+                != 0
+        );
+        der.truncate(len as usize);
+        der
+    };
+    unsafe {
+        let server = der(TEST_SERVER);
+        let server =
+            CertCreateCertificateContext(X509_ASN_ENCODING, server.as_ptr(), server.len() as u32);
+        let mut para: CERT_CHAIN_PARA = std::mem::zeroed();
+        para.cbSize = std::mem::size_of::<CERT_CHAIN_PARA>() as u32;
+        let mut chain = ptr::null_mut();
+        let none = ptr::null_mut();
+        assert!(
+            CertGetCertificateChain(0, server, ptr::null(), none, &para, 0, none, &mut chain) != 0,
+            "no chain"
+        );
+        let wrong = (*chain).TrustStatus.dwErrorStatus;
+        CertFreeCertificateChain(chain);
+        CertFreeCertificateContext(server);
+
+        let root = der(TEST_ROOT);
+        let store = CertOpenSystemStoreA(0, c"Root".as_ptr().cast());
+        let (mut count, mut found) = (0, false);
+        let mut cert = CertEnumCertificatesInStore(store, ptr::null());
+        while !cert.is_null() {
+            let there =
+                std::slice::from_raw_parts((*cert).pbCertEncoded, (*cert).cbCertEncoded as usize);
+            (count, found) = (count + 1, found || there == root);
+            cert = CertEnumCertificatesInStore(store, cert);
+        }
+        CertCloseStore(store, 0);
+        // Those of Windows are there in any case.
+        assert!(count > usize::from(found), "{count}");
+        (wrong, found)
+    }
+}
+
+#[test]
+#[ignore = "fake game: run by sins.exe"]
+fn fake_game_trusts_more() {
+    assert_eq!(what_windows_says_of_certificates(), (0, true));
+}
+
 /// With `[relay]`, the server of the game that the startup server names is at the relay as well.
 #[test]
 #[ignore]
@@ -1431,6 +1500,24 @@ fn servers_and_the_shop_network_are_plugins_that_can_be_turned_off() {
     for plugin in ["dns", "netenv"] {
         assert!(log.contains(&format!("Plugins: {plugin} is not used: it is disabled")), "{log}");
     }
+}
+
+/// The game does, and nobody else: this test is a process of the same PC.
+#[test]
+fn the_game_trusts_the_certificates_that_a_plugin_names() {
+    let (wrong, found) = what_windows_says_of_certificates();
+    assert!(wrong != 0 && !found, "{wrong:x}");
+    let dir = TestDir::new("certificates");
+    std::fs::write(
+        dir.0.join("plugins").join("server.toml"),
+        format!("[sins]\ncertificates = ['{}', 'bad']\n", certificate_line(TEST_ROOT)),
+    )
+    .unwrap();
+    dir.write_config(BASE_CONFIG);
+    let log = dir.run("fake_game_trusts_more");
+    assert_eq!(log.matches("Certificates: 'bad…': ").count(), 1, "{log}");
+    let (wrong, found) = what_windows_says_of_certificates();
+    assert!(wrong != 0 && !found, "{wrong:x}");
 }
 
 #[test]

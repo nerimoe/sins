@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 use std::net::Ipv4Addr;
 use std::ops::Deref;
 
-use crate::{Flow, Import, Interface, Result, State, Subscription};
+use crate::{Error, Flow, Import, Interface, Result, State, Subscription};
 
 /// The plugin that is sins itself, and offers [`Sins`]. Other plugins cannot have its name.
 const SINS: &str = "sins";
@@ -154,7 +154,7 @@ impl Sins {
     }
 
     /// Changes what a game is told as it starts: `registry`, `paths`, `names`, `addresses`,
-    /// `network`, `pc`, and `functions`, as all plugins together have them. Runs whenever a process with the hook asks.
+    /// `certificates`, `network`, `pc`, and `functions`, as all plugins together have them. Runs whenever a process with the hook asks.
     /// This is for what applies to whatever others say, such as to lead every server elsewhere;
     /// a plugin that has something to say of its own sets it ([`Self::set_names`] and the like),
     /// where others may know better.
@@ -278,6 +278,21 @@ impl Sins {
         let lines: Vec<String> =
             addresses.iter().map(|(from, to)| format!("{from} {to}")).collect();
         state.set(lines.join("\n").as_bytes());
+        Ok(())
+    }
+
+    /// Makes the game trust these root certificates, besides those that Windows does: for a server
+    /// that is its own authority. Each is a file, in DER or in PEM, where it may have several.
+    /// Only the processes of the game trust them, and Windows is left as it is. Whoever has the
+    /// key of one can pass for any server to the game. They replace what this plugin has set
+    /// before, and are gone when it stops. Games go by them from when they start; those of all
+    /// plugins count.
+    pub fn set_certificates(&self, files: &[&[u8]]) -> Result<()> {
+        let mut lines = Vec::new();
+        for file in files {
+            lines.extend(certificates(file)?);
+        }
+        self.interface.state("certificates")?.set(lines.join("\n").as_bytes());
         Ok(())
     }
 
@@ -559,6 +574,37 @@ impl RegValue {
     }
 }
 
+/// The certificates in `file`, each in base64 on a line.
+fn certificates(file: &[u8]) -> Result<Vec<String>> {
+    // DER starts like this, and no text does.
+    if file.first() == Some(&0x30) && file.get(1).is_some_and(|len| len & 0x80 != 0) {
+        return Ok(vec![base64(file)]);
+    }
+    let text = String::from_utf8_lossy(file);
+    let parts = text.split("-----BEGIN CERTIFICATE-----").skip(1);
+    let found: Vec<String> = parts
+        .filter_map(|part| part.split_once("-----END CERTIFICATE-----"))
+        .map(|(body, _)| body.split_whitespace().collect())
+        .collect();
+    match found.is_empty() {
+        true => Err(Error("there is no certificate in it, neither in DER nor in PEM".into())),
+        false => Ok(found),
+    }
+}
+
+fn base64(data: &[u8]) -> String {
+    const DIGITS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
+    for chunk in data.chunks(3) {
+        let n = chunk.iter().fold(0u32, |n, &b| n << 8 | u32::from(b)) << (8 * (3 - chunk.len()));
+        for i in 0..4 {
+            let digit = DIGITS[(n >> (18 - 6 * i)) as usize & 63] as char;
+            out.push(if i <= chunk.len() { digit } else { '=' });
+        }
+    }
+    out
+}
+
 /// What a game is told as it starts, see [`Sins::on_tables`]: tables of lines, which are those of the
 /// state with the same name.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -602,5 +648,22 @@ pub struct DipSwitch(pub State);
 impl DipSwitch {
     pub fn set(&self, on: bool) {
         self.0.set(&[u8::from(on)]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_certificate_is_in_der_or_in_pem() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+        assert_eq!(certificates(&[0x30, 0x82, 0x01]).unwrap(), ["MIIB"]);
+        let one = "-----BEGIN CERTIFICATE-----\r\nMIIB\r\nAAAA\r\n-----END CERTIFICATE-----\r\n";
+        let two = format!("whose it is\r\n{one}{one}");
+        assert_eq!(certificates(two.as_bytes()).unwrap(), ["MIIBAAAA", "MIIBAAAA"]);
+        assert!(certificates(b"").is_err() && certificates(b"0 is text").is_err());
     }
 }

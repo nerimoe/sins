@@ -27,6 +27,9 @@
 //!   `<name> <where>` per line, see `Sins::set_names`. The same goes for them
 //! - `State`: `addresses` (`MergeMode::Keyed`), where connections of games to an address go instead,
 //!   one `<from> <to>` per line, see `Sins::set_addresses`. The same goes for them
+//! - `State`: `certificates` (`MergeMode::Keyed`), root certificates that games trust besides those
+//!   that Windows does, one per line (DER, in base64), see `Sins::set_certificates`. The same goes
+//!   for them
 //! - `State`: `ignored` (`MergeMode::Latest`), the sources that states do not hear, one
 //!   `<state> <plugin> [<label>]` per line, see [`bus::Ignore`]. Those of every plugin count, and
 //!   at once
@@ -42,7 +45,7 @@
 //! - `State`: `sins.settings.unused`, the keys of the config that nothing uses, and
 //!   `sins.settings.dropped`, those that are to be removed from it, one per line: set before
 //!   `sins.settings.declared`, for whoever writes the config
-//! - `Hook`: `tables`, which changes the seven above as all plugins together have them, before a game
+//! - `Hook`: `tables`, which changes those above that games get as all plugins together have them, before a game
 //!   gets them: lines of `<table> <line>`, see `Sins::on_tables`
 //! - `Hook`: `handshake`, run when a process with the hook connects, before it learns its devices
 //!   and settings, for those who tell it something then, such as `devices`
@@ -126,8 +129,18 @@ pub(crate) fn set_hooks(hooks: &[String]) {
 }
 
 /// What plugins tell games of the cabinet: a state of `sins` each, which a game gets as it starts.
-const TABLES: [&str; 9] =
-    ["registry", "paths", "names", "addresses", "network", "pc", "functions", "watched", "d3d9"];
+const TABLES: [&str; 10] = [
+    "registry",
+    "paths",
+    "names",
+    "addresses",
+    "certificates",
+    "network",
+    "pc",
+    "functions",
+    "watched",
+    "d3d9",
+];
 
 struct SinsHandles {
     hook_ready: State,
